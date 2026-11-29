@@ -25,6 +25,7 @@ const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct SoleilPanel {
     zoom: f64,
+    pan: egui::Vec2,
     incoming: Receiver<Acquired>,
     photo: Option<RgbaImage>,
     status: Status,
@@ -47,6 +48,7 @@ impl Default for SoleilPanel {
         });
         Self {
             zoom: 1.0,
+            pan: egui::Vec2::ZERO,
             incoming: rx,
             photo: None,
             status: Status::Loading,
@@ -95,8 +97,18 @@ impl Panel for SoleilPanel {
         );
         let zoom_max = sun_zoom_limit(room.width().min(room.height()), opening);
         self.zoom = self.zoom.clamp(ZOOM_MIN, zoom_max);
-        let hover = ui.interact(room, ui.scope_id().with("sun-zoom"), egui::Sense::hover());
+        let hover = ui.interact(
+            room,
+            ui.scope_id().with("sun-zoom"),
+            egui::Sense::click_and_drag(),
+        );
         magnify(ui, hover.hovered(), &mut self.zoom, zoom_max);
+        if hover.dragged_by(egui::PointerButton::Primary) {
+            self.pan += hover.drag_delta();
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if hover.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
 
         let cb = egui::Rect::from_min_size(
             egui::pos2(full.left() + 16.0, full.top() + 86.0),
@@ -107,7 +119,7 @@ impl Panel for SoleilPanel {
             egui::Checkbox::new(&mut observation.north_down, "Nord vers le bas"),
         );
         let reset = reset_zoom_rect(ui, full);
-        place_reset_button(ui, reset, &mut self.zoom);
+        place_reset_button(ui, reset, &mut self.zoom, &mut self.pan);
         viewpoint_picker(
             ui,
             observation,
@@ -125,7 +137,8 @@ impl Panel for SoleilPanel {
                 self.zoom,
             );
             let display = egui::vec2(side, side);
-            let image_rect = egui::Rect::from_center_size(room.center(), display);
+            self.pan = clamp_pan(room, display, self.pan);
+            let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
             ui.painter().with_clip_rect(room).image(
                 texture.id(),
                 image_rect,
@@ -244,8 +257,8 @@ fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
     )
 }
 
-fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64) {
-    let enabled = (*zoom - 1.0).abs() > 1.0e-3;
+fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: &mut egui::Vec2) {
+    let enabled = (*zoom - 1.0).abs() > 1.0e-3 || pan.length_sq() > 1.0e-6;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.add_enabled_ui(enabled, |ui| {
             if ui
@@ -253,9 +266,17 @@ fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64) {
                 .clicked()
             {
                 *zoom = 1.0;
+                *pan = egui::Vec2::ZERO;
             }
         });
     });
+}
+
+/// Borne le pan pour qu'une partie du disque reste visible dans `room`.
+fn clamp_pan(room: egui::Rect, display: egui::Vec2, pan: egui::Vec2) -> egui::Vec2 {
+    let max_x = ((display.x - room.width()) * 0.5).max(0.0);
+    let max_y = ((display.y - room.height()) * 0.5).max(0.0);
+    egui::vec2(pan.x.clamp(-max_x, max_x), pan.y.clamp(-max_y, max_y))
 }
 
 fn image_room(full: egui::Rect) -> egui::Rect {
@@ -324,7 +345,7 @@ fn paint_header(
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        format!("{orientation}  {source}  Molette pour zoomer."),
+        format!("{orientation}  {source}  Molette pour zoomer, glisser pour déplacer."),
         egui::FontId::proportional(14.0),
         DIM,
     );
@@ -496,5 +517,14 @@ mod tests {
         assert!((sun_zoom_limit(room, earth) - 8.0).abs() < 1e-9);
         let full = sun_diameter_points(room, mercury, mercury);
         assert!((sun_zoom_limit(room, full) - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clamp_pan_zero_when_image_fits_and_limits_when_larger() {
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let fits = clamp_pan(room, egui::vec2(200.0, 200.0), egui::vec2(50.0, 40.0));
+        assert_eq!(fits, egui::Vec2::ZERO);
+        let limited = clamp_pan(room, egui::vec2(600.0, 500.0), egui::vec2(200.0, -180.0));
+        assert_eq!(limited, egui::vec2(100.0, -100.0));
     }
 }
