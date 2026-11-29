@@ -10,6 +10,7 @@
 //! reste un disque vert, Neptune un disque bleu plus sombre.
 
 use image::{RgbaImage, imageops::rotate180};
+use rayon::prelude::*;
 
 use crate::bodies::Body;
 use crate::ephemeris::{self, Appearance};
@@ -162,21 +163,8 @@ pub fn cast_of(body: Body) -> Cast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glare {
     None,
-    /// Halo modéré. Le disque garde ses bandes ou ses mers.
-    Soft,
     /// Grand halo et limbe fondu dans le ciel.
     Wash,
-}
-
-pub fn glare_of(body: Body, gain: f64, illuminated: f64) -> Glare {
-    if gain <= 1.2 || illuminated < 0.02 {
-        return Glare::None;
-    }
-    match body {
-        Body::Mercury | Body::Venus => Glare::Wash,
-        Body::Uranus | Body::Neptune => Glare::None,
-        _ => Glare::Soft,
-    }
 }
 
 /// `None` : pixels d'origine. Sinon courbe réelle, teinte, puis frange de limbe.
@@ -231,8 +219,10 @@ const MOON_SOFT_SIGMA: f32 = 0.2;
 const MOON_SOFT_RADIUS: i32 = 1;
 /// Opacité du calque Screen de glow Affinity (Lune et Soleil).
 const GLOW_OPACITY: f32 = 0.63;
-/// Rayon du flou de glow à pleine résolution, en pixels.
+/// Rayon max du flou de glow Affinity (Lune), en pixels.
 const GLOW_RADIUS_PX: f32 = 100.0;
+/// Plancher du rayon de glow sur petits disques.
+const GLOW_RADIUS_MIN: f32 = 24.0;
 
 /// Magnitude visuelle du Soleil à 1 UA.
 const SUN_MAG_EARTH: f64 = -26.74;
@@ -280,14 +270,16 @@ pub fn eyepiece(image: &mut egui::ColorImage) {
 ///
 /// À appliquer sur le disque brut (sans courbe photométrique) : c'est le point
 /// de départ des réglages Affinity. Le raster disque n'a qu'une mince marge
-/// (`CANVAS_MARGIN`) : on agrandit d'abord l'image pour que le flou de 100 px
-/// s'éteigne avant le bord, sinon le glow se coupe en carré.
+/// (`CANVAS_MARGIN`) : on agrandit d'abord l'image pour que le glow
+/// s'éteigne avant le bord, sinon il se coupe en carré.
 pub fn moon_eyepiece(image: &mut egui::ColorImage) {
     let [width, height] = image.size;
     if width == 0 || height == 0 {
         return;
     }
-    let pad = glow_pad();
+    let disk_side = width.min(height);
+    let glow_r = moon_glow_radius(disk_side);
+    let pad = glow_pad(disk_side);
     if pad > 0 {
         *image = pad_color_image(image, pad);
     }
@@ -307,7 +299,7 @@ pub fn moon_eyepiece(image: &mut egui::ColorImage) {
     for (dst, &channel) in leveled.iter_mut().zip(soft.iter()) {
         *dst = moon_level(f64::from(channel)) as f32;
     }
-    let glow = glow_rgb(&leveled, width, height, GLOW_RADIUS_PX);
+    let glow = glow_rgb(&leveled, width, height, glow_r);
     write_screen_layers(image, &leveled, &glow, GLOW_OPACITY);
 }
 
@@ -449,86 +441,86 @@ pub fn apply_disk_glare(
     let streak_th = (core_r * (0.12 + 0.05 * glare)).max(glow_r * 0.02);
     let cross_len = glow_r * 0.85;
 
-    for y in 0..height {
-        for x in 0..width {
-            let i = y * width + x;
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let r = (dx * dx + dy * dy).sqrt();
-            if r >= glow_r {
-                continue;
-            }
-            let u = r / core_r;
-            // Enveloppe circulaire dure : 0 exactement à glow_r.
-            let radial = 1.0 - smoothstep_f(glow_r * 0.48, glow_r, r);
-            if radial < 1e-4 {
-                continue;
-            }
-
-            let bloom = w_near / (1.0 + u * u)
-                + w_mid / (1.0 + (u * 0.72).powi(2)).powf(1.55);
-            let ang = dy.atan2(dx);
-            let cross = soft_cross(ang, r, cross_len, (core_r * 0.11).max(glow_r * 0.02)) * w_cross;
-            let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
-            let haze = ((bloom + cross + streak) * radial).max(0.0);
-            if haze < 1.5e-4 {
-                continue;
-            }
-
-            let lum = (haze / (1.0 + 0.45 * haze)).clamp(0.0, 1.0);
-            if lum < 1.2e-4 {
-                continue;
-            }
-            let hr = wing[0] * lum;
-            let hg = wing[1] * lum;
-            let hb = wing[2] * lum;
-
-            let a_hdr = (lum * 255.0).round().clamp(0.0, 255.0) as u8;
-            if a_hdr < 2 {
-                continue;
-            }
-
-            let px = image.pixels[i];
-            if px.a() > 0 {
-                let r0 = f32::from(px.r()) / 255.0;
-                let g0 = f32::from(px.g()) / 255.0;
-                let b0 = f32::from(px.b()) / 255.0;
-                let luma0 = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
-                let on_disk = px.a() >= 250 && u <= 1.06;
-                let strength = if on_disk {
-                    // Face sombre : zéro Screen (reste noire). Lit + limbe : wash léger.
-                    let lit = smoothstep_f(0.04, 0.22, luma0);
-                    let edge = smoothstep_f(0.72, 1.08, u);
-                    ((0.05 + 0.22 * edge) * lit).clamp(0.0, 0.32)
-                } else {
-                    // Coquille Affinity (α faible) hors disque : Screen + α.
-                    1.0
-                };
-                if strength < 1e-4 && px.a() >= 250 {
+    image
+        .pixels
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let r = (dx * dx + dy * dy).sqrt();
+                if r >= glow_r {
                     continue;
                 }
-                let a = if on_disk {
-                    px.a()
-                } else {
-                    u8::max(px.a(), a_hdr)
-                };
-                image.pixels[i] = egui::Color32::from_rgba_unmultiplied(
-                    ((r0 + hr * (1.0 - r0) * strength).min(1.0) * 255.0).round() as u8,
-                    ((g0 + hg * (1.0 - g0) * strength).min(1.0) * 255.0).round() as u8,
-                    ((b0 + hb * (1.0 - b0) * strength).min(1.0) * 255.0).round() as u8,
-                    a,
-                );
-                continue;
-            }
+                let u = r / core_r;
+                let radial = 1.0 - smoothstep_f(glow_r * 0.48, glow_r, r);
+                if radial < 1e-4 {
+                    continue;
+                }
 
-            image.pixels[i] = egui::Color32::from_rgba_unmultiplied(
-                (hr * 255.0).round().clamp(0.0, 255.0) as u8,
-                (hg * 255.0).round().clamp(0.0, 255.0) as u8,
-                (hb * 255.0).round().clamp(0.0, 255.0) as u8,
-                a_hdr,
-            );
-        }
-    }
+                let bloom = w_near / (1.0 + u * u)
+                    + w_mid / (1.0 + (u * 0.72).powi(2)).powf(1.55);
+                let ang = dy.atan2(dx);
+                let cross =
+                    soft_cross(ang, r, cross_len, (core_r * 0.11).max(glow_r * 0.02)) * w_cross;
+                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
+                let haze = ((bloom + cross + streak) * radial).max(0.0);
+                if haze < 1.5e-4 {
+                    continue;
+                }
+
+                let lum = (haze / (1.0 + 0.45 * haze)).clamp(0.0, 1.0);
+                if lum < 1.2e-4 {
+                    continue;
+                }
+                let hr = wing[0] * lum;
+                let hg = wing[1] * lum;
+                let hb = wing[2] * lum;
+
+                let a_hdr = (lum * 255.0).round().clamp(0.0, 255.0) as u8;
+                if a_hdr < 2 {
+                    continue;
+                }
+
+                if px.a() > 0 {
+                    let r0 = f32::from(px.r()) / 255.0;
+                    let g0 = f32::from(px.g()) / 255.0;
+                    let b0 = f32::from(px.b()) / 255.0;
+                    let luma0 = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
+                    let on_disk = px.a() >= 250 && u <= 1.06;
+                    let strength = if on_disk {
+                        let lit = smoothstep_f(0.04, 0.22, luma0);
+                        let edge = smoothstep_f(0.72, 1.08, u);
+                        ((0.05 + 0.22 * edge) * lit).clamp(0.0, 0.32)
+                    } else {
+                        1.0
+                    };
+                    if strength < 1e-4 && px.a() >= 250 {
+                        continue;
+                    }
+                    let a = if on_disk {
+                        px.a()
+                    } else {
+                        u8::max(px.a(), a_hdr)
+                    };
+                    *px = egui::Color32::from_rgba_unmultiplied(
+                        ((r0 + hr * (1.0 - r0) * strength).min(1.0) * 255.0).round() as u8,
+                        ((g0 + hg * (1.0 - g0) * strength).min(1.0) * 255.0).round() as u8,
+                        ((b0 + hb * (1.0 - b0) * strength).min(1.0) * 255.0).round() as u8,
+                        a,
+                    );
+                    continue;
+                }
+
+                *px = egui::Color32::from_rgba_unmultiplied(
+                    (hr * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (hg * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (hb * 255.0).round().clamp(0.0, 255.0) as u8,
+                    a_hdr,
+                );
+            }
+        });
 }
 
 /// Étoile dans un champ carré : le noyau garde `core_side`, le bloom remplit `field_side`.
@@ -557,62 +549,64 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
     let streak_th = (core_r * (0.22 + 0.08 * glare)).max(field_r * 0.04);
     let cross_len = field_r * 0.92;
 
-    for y in 0..field_side {
-        for x in 0..field_side {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let r = (dx * dx + dy * dy).sqrt();
-            let u = r / core_r;
-            let t = r / field_r;
+    image
+        .pixels
+        .par_chunks_mut(field_side)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let r = (dx * dx + dy * dy).sqrt();
+                let u = r / core_r;
+                let t = r / field_r;
 
-            // Disque brûlé, limbe très doux.
-            let core = w_core * (1.0 - smoothstep_f(0.82, 1.18, u));
+                let core = w_core * (1.0 - smoothstep_f(0.82, 1.18, u));
+                let bloom = w_near / (1.0 + u * u)
+                    + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
+                    + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
 
-            // Halo isotrope : composante locale + aile qui remplit le champ.
-            let bloom = w_near / (1.0 + u * u)
-                + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
-                + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
+                let ang = dy.atan2(dx);
+                let cross =
+                    soft_cross(ang, r, cross_len, (core_r * 0.14).max(field_r * 0.03)) * w_cross;
+                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
 
-            let ang = dy.atan2(dx);
-            let cross = soft_cross(ang, r, cross_len, (core_r * 0.14).max(field_r * 0.03)) * w_cross;
-            let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
+                let haze = bloom + cross + streak;
+                let energy = core + haze;
+                let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
+                if lum < 1.5e-4 {
+                    continue;
+                }
 
-            let haze = bloom + cross + streak;
-            let energy = core + haze;
-            let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
-            if lum < 1.5e-4 {
-                continue;
+                let wing = (haze / (core + haze + 1e-4)).clamp(0.0, 1.0);
+                let wing = wing * wing;
+                let mut rgb = [
+                    SUN_CORE[0] * (1.0 - wing) + SUN_WING[0] * wing,
+                    SUN_CORE[1] * (1.0 - wing) + SUN_WING[1] * wing,
+                    SUN_CORE[2] * (1.0 - wing) + SUN_WING[2] * wing,
+                ];
+                for c in &mut rgb {
+                    *c = (*c * lum).min(1.0);
+                }
+
+                let fade = canvas_edge_fade(x, y, field_side, field_side);
+                for c in &mut rgb {
+                    *c *= fade;
+                }
+                let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+                let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+                if a == 0 {
+                    continue;
+                }
+                let alpha = if core > 0.85 { 255 } else { a };
+                *px = egui::Color32::from_rgba_unmultiplied(
+                    (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    alpha,
+                );
             }
-
-            let wing = (haze / (core + haze + 1e-4)).clamp(0.0, 1.0);
-            let wing = wing * wing;
-            let mut rgb = [
-                SUN_CORE[0] * (1.0 - wing) + SUN_WING[0] * wing,
-                SUN_CORE[1] * (1.0 - wing) + SUN_WING[1] * wing,
-                SUN_CORE[2] * (1.0 - wing) + SUN_WING[2] * wing,
-            ];
-            for c in &mut rgb {
-                *c = (*c * lum).min(1.0);
-            }
-
-            let fade = canvas_edge_fade(x, y, field_side, field_side);
-            for c in &mut rgb {
-                *c *= fade;
-            }
-            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
-            if a == 0 {
-                continue;
-            }
-            let alpha = if core > 0.85 { 255 } else { a };
-            image.pixels[y * field_side + x] = egui::Color32::from_rgba_unmultiplied(
-                (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
-                (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
-                (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-                alpha,
-            );
-        }
-    }
+        });
     image
 }
 
@@ -647,9 +641,14 @@ fn canvas_edge_fade(x: usize, y: usize, width: usize, height: usize) -> f32 {
     1.0 - smoothstep_f(0.92, 1.0, t)
 }
 
-/// Marge transparente pour que le glow 100 px ne touche pas le bord (Lune).
-pub fn glow_pad() -> usize {
-    (GLOW_RADIUS_PX * 2.0).ceil() as usize
+/// Rayon de glow Affinity selon le côté du disque (plafond 100 px).
+pub fn moon_glow_radius(disk_side: usize) -> f32 {
+    ((disk_side as f32) * 0.12).clamp(GLOW_RADIUS_MIN, GLOW_RADIUS_PX)
+}
+
+/// Marge transparente pour que le glow ne touche pas le bord (Lune).
+pub fn glow_pad(disk_side: usize) -> usize {
+    (moon_glow_radius(disk_side) * 2.0).ceil() as usize
 }
 
 fn write_screen_layers(
@@ -1020,7 +1019,6 @@ fn rec709(rgb: [f64; 3]) -> f64 {
 fn limb_bloom(pixels: &mut [u8], width: usize, height: usize, glare: Glare) {
     let (frac, outside, onto) = match glare {
         Glare::None => return,
-        Glare::Soft => (0.030_f32, 0.95_f32, 0.0_f32),
         // Assez court pour s'éteindre dans la marge du carré (1,22 rayon).
         Glare::Wash => (0.036_f32, 1.10_f32, 0.40_f32),
     };
@@ -1394,7 +1392,7 @@ mod tests {
             }
         }
         moon_eyepiece(&mut image);
-        let pad = glow_pad();
+        let pad = glow_pad(side);
         assert_eq!(image.size, [side + 2 * pad, side + 2 * pad]);
         let mid = mid as usize + pad;
         let center = image.pixels[mid * image.size[0] + mid];
@@ -1408,6 +1406,15 @@ mod tests {
             "le glow doit s'éteindre avant le bord {}",
             corner.a()
         );
+    }
+
+    #[test]
+    fn moon_glow_scales_with_disk_and_caps() {
+        assert!((moon_glow_radius(64) - GLOW_RADIUS_MIN).abs() < 1e-3);
+        assert!(moon_glow_radius(400) < GLOW_RADIUS_PX);
+        assert!((moon_glow_radius(2_000) - GLOW_RADIUS_PX).abs() < 1e-3);
+        assert_eq!(glow_pad(2_000), (GLOW_RADIUS_PX * 2.0).ceil() as usize);
+        assert!(glow_pad(200) < glow_pad(2_000));
     }
 
     #[test]

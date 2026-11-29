@@ -1,7 +1,7 @@
 //! La Lune seule, aussi grande que le cadre, à l'instant partagé.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
@@ -15,8 +15,8 @@ use crate::vision;
 
 const HEADER_H: f32 = 118.0;
 const LABEL_H: f32 = 58.0;
-/// Côté maximum du raster. Au-delà, le décodage d'une carte 8k reste fluide.
-const MAX_SIDE: i32 = 1800;
+/// Côté maximum du raster (zoom interactif).
+const MAX_SIDE: i32 = 1400;
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
@@ -25,7 +25,9 @@ const FRAME_ARCSEC: f64 = 35.0 * 60.0;
 /// `1` est la taille à l'ouverture. Au-delà, le disque est déjà cadré : on grossit dedans.
 const ZOOM_MIN: f64 = 1.0;
 const ZOOM_MAX: f64 = 8.0;
-const RADIUS_STEP: f64 = 16.0;
+const RADIUS_STEP: f64 = 32.0;
+/// Attente après le dernier cran de zoom avant un nouveau DiskJob.
+const ZOOM_RASTER_DEBOUNCE: Duration = Duration::from_millis(180);
 const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct MoonPanel {
@@ -40,6 +42,10 @@ pub struct MoonPanel {
     raster: Option<Cached>,
     pump: RasterPump,
     requested: Option<(u64, RasterKey)>,
+    /// Dernier `radius_px` pour lequel un job a été armé / envoyé.
+    pending_radius: Option<i32>,
+    /// Instant du dernier changement de rayon cible (debounce).
+    zoom_dirty_at: Option<Instant>,
 }
 
 impl Default for MoonPanel {
@@ -56,6 +62,8 @@ impl Default for MoonPanel {
             raster: None,
             pump: RasterPump::new(),
             requested: None,
+            pending_radius: None,
+            zoom_dirty_at: None,
         }
     }
 }
@@ -156,7 +164,8 @@ impl Panel for MoonPanel {
         let content_pts = {
             let extent = Body::Moon.canvas_extent() as f32;
             let base = (2.0 * desired * f64::from(extent) / ppp) as f32;
-            let affinity = 2.0 * vision::glow_pad() as f32 / ppp_f
+            let disk_px = (2.0 * f64::from(radius_px) * f64::from(extent)).ceil() as usize;
+            let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / ppp_f
                 * (desired / f64::from(radius_px).max(1.0)) as f32;
             if real {
                 base + affinity
@@ -186,8 +195,9 @@ impl Panel for MoonPanel {
             let [w, h] = cached.texture.size();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
             let factor = (desired / cached_radius) as f32;
+            // Zoom immédiat : grossit la texture en attendant le raster HD.
             let display = if real {
-                egui::vec2(field_pts, field_pts)
+                egui::vec2(field_pts * factor, field_pts * factor)
             } else {
                 egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor)
             };
@@ -272,6 +282,8 @@ impl MoonPanel {
         };
         if let Some(cached) = &mut self.raster {
             if cached.key == key {
+                self.zoom_dirty_at = None;
+                self.pending_radius = None;
                 if cached.north_down != north_down
                     || cached.grade_q != grade_q
                     || cached.glare_pad != pad_q
@@ -295,6 +307,33 @@ impl MoonPanel {
                 return false;
             }
         }
+
+        // Debounce uniquement si seul le rayon change (molette) et qu'un
+        // raster existe déjà : le scale affiche tout de suite.
+        let zoom_only = self.raster.as_ref().is_some_and(|c| {
+            c.key.minute == key.minute
+                && c.key.stamp == key.stamp
+                && c.key.bump == key.bump
+                && c.key.axis == key.axis
+                && c.key.radius_px != key.radius_px
+        });
+        if zoom_only {
+            if self.pending_radius != Some(radius_px) {
+                self.zoom_dirty_at = Some(Instant::now());
+                self.pending_radius = Some(radius_px);
+            }
+            let settle = self
+                .zoom_dirty_at
+                .is_none_or(|t| t.elapsed() >= ZOOM_RASTER_DEBOUNCE);
+            if !settle {
+                ctx.request_repaint_after(ZOOM_RASTER_DEBOUNCE);
+                return self.requested.is_some();
+            }
+        } else {
+            self.zoom_dirty_at = None;
+            self.pending_radius = None;
+        }
+
         let already = self
             .requested
             .as_ref()
@@ -336,6 +375,7 @@ impl MoonPanel {
                 max_side: MAX_SIDE,
             });
             self.requested = Some((token, key));
+            self.zoom_dirty_at = None;
         }
         true
     }
@@ -452,7 +492,7 @@ fn moon_radius_px(room_side_px: f64, diameter_arcsec: f64) -> i32 {
 }
 
 /// Rayon demandé au raster. À `zoom = 1` c'est le rayon d'ouverture, sans quantification,
-/// pour que le premier dessin reste celui d'aujourd'hui. Au-delà, pas de 16 px, plafonné
+/// pour que le premier dessin reste celui d'aujourd'hui. Au-delà, pas de 32 px, plafonné
 /// au côté `MAX_SIDE`.
 fn zoomed_radius_px(room_side_px: f64, diameter_arcsec: f64, zoom: f64) -> i32 {
     let base = moon_radius_px(room_side_px, diameter_arcsec);
@@ -649,7 +689,7 @@ mod tests {
         assert_eq!(zoomed_radius_px(room, FRAME_ARCSEC, 1.0), base);
         assert_eq!(zoomed_radius_px(room, FRAME_ARCSEC, 0.25), base);
         let doubled = zoomed_radius_px(room, FRAME_ARCSEC, 2.0);
-        assert!((f64::from(doubled) - f64::from(base) * 2.0).abs() <= 8.0);
+        assert!((f64::from(doubled) - f64::from(base) * 2.0).abs() <= RADIUS_STEP);
         assert!(doubled <= max_disk_radius());
 
         let wide = 4_000.0;
@@ -657,6 +697,10 @@ mod tests {
         assert_eq!(capped, max_disk_radius());
         assert!(disk_fits(capped));
         assert!(!disk_fits(capped + 1));
+        assert!(
+            (f64::from(capped) * Body::Moon.canvas_extent() * 2.0 + 2.0) <= f64::from(MAX_SIDE) + 1.0,
+            "plafond {capped} vs MAX_SIDE {MAX_SIDE}"
+        );
     }
 
     #[test]

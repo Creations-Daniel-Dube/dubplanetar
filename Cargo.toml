@@ -1,6 +1,6 @@
 [package]
 name = "dubPlanetar"
-version = "0.7.6500"
+version = "0.7.8530"
 edition = "2024"
 
 [dependencies]
@@ -8,5 +8,6 @@ chrono = "0.4.45"
 eframe = "0.37.0"
 egui = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rayon = "1.10"
 ureq = "2.12"
 vsop87 = "3.0.0"
