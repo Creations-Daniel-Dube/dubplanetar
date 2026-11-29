@@ -208,6 +208,7 @@ impl SatelliteWindow {
         } else {
             disk_gain(system.planet_magnitude, app.eq_diameter_arcsec, scale)
         };
+        let magnitude = real.then(|| vision::magnitude_of(planet, app, jd));
         let minute = (jd * 1_440.0).round() as i64;
         let busy = self.sync(
             ui.ctx(),
@@ -219,6 +220,7 @@ impl SatelliteWindow {
             real,
             observation.north_down,
             show_axis,
+            magnitude,
         );
         if busy {
             ui.ctx()
@@ -279,6 +281,7 @@ impl SatelliteWindow {
         real: bool,
         north_down: bool,
         show_axis: bool,
+        magnitude: Option<f64>,
     ) -> bool {
         let gain_q = if real {
             vision::quantize_gain(gain)
@@ -297,7 +300,7 @@ impl SatelliteWindow {
                             real,
                             north_down,
                             planet,
-                            app.illuminated,
+                            magnitude,
                             done.image,
                         );
                     }
@@ -322,7 +325,7 @@ impl SatelliteWindow {
                         real,
                         north_down,
                         planet,
-                        app.illuminated,
+                        magnitude,
                     );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
@@ -377,10 +380,10 @@ impl SatelliteWindow {
         real: bool,
         north_down: bool,
         planet: Body,
-        illuminated: f64,
+        magnitude: Option<f64>,
         north_up: RgbaImage,
     ) {
-        let color = grade_disk(&north_up, gain, real, north_down, planet, illuminated);
+        let color = grade_disk(&north_up, gain, real, north_down, planet, magnitude);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
@@ -408,16 +411,21 @@ fn grade_disk(
     real: bool,
     north_down: bool,
     body: Body,
-    illuminated: f64,
+    magnitude: Option<f64>,
 ) -> egui::ColorImage {
     if real {
-        vision::present_disk(
+        let mut color = vision::present_disk(
             src,
             north_down,
             Some(gain),
             vision::cast_of(body),
-            vision::glare_of(body, gain, illuminated),
-        )
+            vision::Glare::None,
+        );
+        vision::eyepiece(&mut color);
+        if let Some(mag) = magnitude {
+            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
+        }
+        color
     } else {
         colorize(src, gain, north_down)
     }
