@@ -27,8 +27,15 @@ pub struct SatelliteWindow {
     map_body: Option<Body>,
     map_stamp: Option<(u64, u64)>,
     map: Option<Arc<RgbaImage>>,
+    moon_maps: Vec<MoonMap>,
     moon_tex: Vec<MoonTex>,
     close_request: bool,
+}
+
+struct MoonMap {
+    stem: &'static str,
+    stamp: Option<(u64, u64)>,
+    image: Option<Arc<RgbaImage>>,
 }
 
 struct MoonTex {
@@ -36,6 +43,8 @@ struct MoonTex {
     radius_px: i32,
     gain_q: i32,
     real: bool,
+    minute: i64,
+    stamp: Option<(u64, u64)>,
     texture: egui::TextureHandle,
 }
 
@@ -71,6 +80,7 @@ impl SatelliteWindow {
             map_body: None,
             map_stamp: None,
             map: None,
+            moon_maps: Vec::new(),
             moon_tex: Vec::new(),
             close_request: false,
         }
@@ -208,6 +218,7 @@ impl SatelliteWindow {
         } else {
             disk_gain(system.planet_magnitude, app.eq_diameter_arcsec, scale)
         };
+        let magnitude = real.then(|| vision::magnitude_of(planet, app, jd));
         let minute = (jd * 1_440.0).round() as i64;
         let busy = self.sync(
             ui.ctx(),
@@ -219,6 +230,7 @@ impl SatelliteWindow {
             real,
             observation.north_down,
             show_axis,
+            magnitude,
         );
         if busy {
             ui.ctx()
@@ -259,7 +271,7 @@ impl SatelliteWindow {
                 sign,
                 scale,
                 ppp,
-                app,
+                minute,
                 moon,
                 real,
                 label_color,
@@ -279,6 +291,7 @@ impl SatelliteWindow {
         real: bool,
         north_down: bool,
         show_axis: bool,
+        magnitude: Option<f64>,
     ) -> bool {
         let gain_q = if real {
             vision::quantize_gain(gain)
@@ -297,7 +310,7 @@ impl SatelliteWindow {
                             real,
                             north_down,
                             planet,
-                            app.illuminated,
+                            magnitude,
                             done.image,
                         );
                     }
@@ -322,7 +335,7 @@ impl SatelliteWindow {
                         real,
                         north_down,
                         planet,
-                        app.illuminated,
+                        magnitude,
                     );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
@@ -377,10 +390,10 @@ impl SatelliteWindow {
         real: bool,
         north_down: bool,
         planet: Body,
-        illuminated: f64,
+        magnitude: Option<f64>,
         north_up: RgbaImage,
     ) {
-        let color = grade_disk(&north_up, gain, real, north_down, planet, illuminated);
+        let color = grade_disk(&north_up, gain, real, north_down, planet, magnitude);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
@@ -408,16 +421,21 @@ fn grade_disk(
     real: bool,
     north_down: bool,
     body: Body,
-    illuminated: f64,
+    magnitude: Option<f64>,
 ) -> egui::ColorImage {
     if real {
-        vision::present_disk(
+        let mut color = vision::present_disk(
             src,
             north_down,
             Some(gain),
             vision::cast_of(body),
-            vision::glare_of(body, gain, illuminated),
-        )
+            vision::Glare::None,
+        );
+        vision::eyepiece(&mut color);
+        if let Some(mag) = magnitude {
+            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
+        }
+        color
     } else {
         colorize(src, gain, north_down)
     }
@@ -508,7 +526,7 @@ impl SatelliteWindow {
         sign: f32,
         scale: f64,
         ppp: f64,
-        app: &Appearance,
+        minute: i64,
         moon: &Satellite,
         real: bool,
         label_color: egui::Color32,
@@ -530,7 +548,7 @@ impl SatelliteWindow {
             } else {
                 (gain * 40.0).round() as i32
             };
-            let texture = self.moon_disk(ctx, moon, app, radius_px, gain_q, gain, real);
+            let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain, real);
             let ppp_f = ppp as f32;
             let size = texture.size();
             let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
@@ -569,30 +587,59 @@ impl SatelliteWindow {
         );
     }
 
+    fn moon_map(&mut self, stem: &'static str) -> (Option<(u64, u64)>, Option<Arc<RgbaImage>>) {
+        let stamp = bodies::texture_stamp_stem(stem);
+        if let Some(found) = self.moon_maps.iter().find(|m| m.stem == stem) {
+            if found.stamp == stamp {
+                return (found.stamp, found.image.clone());
+            }
+        }
+        let image = stamp
+            .and_then(|_| bodies::load_texture_stem(stem))
+            .map(Arc::new);
+        if let Some(found) = self.moon_maps.iter_mut().find(|m| m.stem == stem) {
+            found.stamp = stamp;
+            found.image = image.clone();
+        } else {
+            self.moon_maps.push(MoonMap {
+                stem,
+                stamp,
+                image: image.clone(),
+            });
+        }
+        (stamp, image)
+    }
+
     fn moon_disk(
         &mut self,
         ctx: &egui::Context,
         moon: &Satellite,
-        app: &Appearance,
+        minute: i64,
         radius_px: i32,
         gain_q: i32,
         gain: f64,
         real: bool,
     ) -> egui::TextureHandle {
+        let (stamp, map) = match moon.texture_stem {
+            Some(stem) => self.moon_map(stem),
+            None => (None, None),
+        };
         if let Some(found) = self.moon_tex.iter().find(|tex| {
             tex.name == moon.name
                 && tex.radius_px == radius_px
                 && tex.gain_q == gain_q
                 && tex.real == real
+                && tex.minute == minute
+                && tex.stamp == stamp
         }) {
             return found.texture.clone();
         }
         let image = disk::render_disk(
             &DiskInput {
-                orientation: &app.orientation,
+                orientation: &moon.orientation,
                 flattening: 0.0,
                 albedo: moon.color,
-                texture: None,
+                texture: map.as_deref(),
                 lon_offset_turns: 0.0,
                 bump: None,
                 rings: &[],
@@ -615,6 +662,8 @@ impl SatelliteWindow {
             found.radius_px = radius_px;
             found.gain_q = gain_q;
             found.real = real;
+            found.minute = minute;
+            found.stamp = stamp;
             return found.texture.clone();
         }
         let texture = ctx.load_texture(
@@ -627,6 +676,8 @@ impl SatelliteWindow {
             radius_px,
             gain_q,
             real,
+            minute,
+            stamp,
             texture: texture.clone(),
         });
         texture

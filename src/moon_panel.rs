@@ -1,7 +1,7 @@
 //! La Lune seule, aussi grande que le cadre, à l'instant partagé.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
@@ -15,8 +15,8 @@ use crate::vision;
 
 const HEADER_H: f32 = 118.0;
 const LABEL_H: f32 = 58.0;
-/// Côté maximum du raster. Au-delà, le décodage d'une carte 8k reste fluide.
-const MAX_SIDE: i32 = 1800;
+/// Côté maximum du raster (zoom interactif).
+const MAX_SIDE: i32 = 1400;
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
@@ -25,7 +25,9 @@ const FRAME_ARCSEC: f64 = 35.0 * 60.0;
 /// `1` est la taille à l'ouverture. Au-delà, le disque est déjà cadré : on grossit dedans.
 const ZOOM_MIN: f64 = 1.0;
 const ZOOM_MAX: f64 = 8.0;
-const RADIUS_STEP: f64 = 16.0;
+const RADIUS_STEP: f64 = 32.0;
+/// Attente après le dernier cran de zoom avant un nouveau DiskJob.
+const ZOOM_RASTER_DEBOUNCE: Duration = Duration::from_millis(180);
 const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct MoonPanel {
@@ -40,6 +42,10 @@ pub struct MoonPanel {
     raster: Option<Cached>,
     pump: RasterPump,
     requested: Option<(u64, RasterKey)>,
+    /// Dernier `radius_px` pour lequel un job a été armé / envoyé.
+    pending_radius: Option<i32>,
+    /// Instant du dernier changement de rayon cible (debounce).
+    zoom_dirty_at: Option<Instant>,
 }
 
 impl Default for MoonPanel {
@@ -56,6 +62,8 @@ impl Default for MoonPanel {
             raster: None,
             pump: RasterPump::new(),
             requested: None,
+            pending_radius: None,
+            zoom_dirty_at: None,
         }
     }
 }
@@ -65,6 +73,10 @@ struct Cached {
     north_down: bool,
     /// −1 : rendu détaillé. Sinon gain réel quantifié.
     grade_q: i32,
+    /// Marge HDR appliquée (Vision réelle). −1 hors réel.
+    glare_pad: i32,
+    /// Intensité HDR quantifiée (magnitude × phase).
+    glare_q: i32,
     north_up: RgbaImage,
     texture: egui::TextureHandle,
 }
@@ -134,6 +146,7 @@ impl Panel for MoonPanel {
         let real = observation.real_vision;
 
         let ppp = f64::from(ui.ctx().pixels_per_point());
+        let ppp_f = ui.ctx().pixels_per_point();
         let side_px = f64::from(room.width().min(room.height())) * ppp;
         let base_radius = moon_radius_px(side_px, app.eq_diameter_arcsec);
         let radius_px = zoomed_radius_px(side_px, app.eq_diameter_arcsec, self.zoom);
@@ -143,6 +156,23 @@ impl Panel for MoonPanel {
         } else {
             None
         };
+        let magnitude = real.then(|| vision::magnitude_of(Body::Moon, &app, jd));
+        let illuminated = app.illuminated;
+        let field_pts = room.width().max(room.height());
+        let desired = f64::from(base_radius) * self.zoom;
+        // Taille à l'écran du raster Affinity (noyau + marge moon_eyepiece).
+        let content_pts = {
+            let extent = Body::Moon.canvas_extent() as f32;
+            let base = (2.0 * desired * f64::from(extent) / ppp) as f32;
+            let disk_px = (2.0 * f64::from(radius_px) * f64::from(extent)).ceil() as usize;
+            let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / ppp_f
+                * (desired / f64::from(radius_px).max(1.0)) as f32;
+            if real {
+                base + affinity
+            } else {
+                base
+            }
+        };
         let busy = self.sync(
             ui.ctx(),
             &app,
@@ -150,6 +180,10 @@ impl Panel for MoonPanel {
             radius_px,
             observation.north_down,
             grade,
+            magnitude,
+            illuminated,
+            field_pts,
+            content_pts,
             observation.show_pole_axis,
         );
         if busy {
@@ -159,11 +193,14 @@ impl Panel for MoonPanel {
 
         if let Some(cached) = self.raster.as_ref() {
             let [w, h] = cached.texture.size();
-            let ppp_f = ui.ctx().pixels_per_point();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
-            let desired = f64::from(base_radius) * self.zoom;
             let factor = (desired / cached_radius) as f32;
-            let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
+            // Zoom immédiat : grossit la texture en attendant le raster HD.
+            let display = if real {
+                egui::vec2(field_pts * factor, field_pts * factor)
+            } else {
+                egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor)
+            };
             self.pan = clamp_pan(room, display, self.pan);
             let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
             ui.painter().with_clip_rect(room).image(
@@ -196,6 +233,10 @@ impl MoonPanel {
         radius_px: i32,
         north_down: bool,
         grade: Option<f64>,
+        magnitude: Option<f64>,
+        illuminated: f64,
+        field_pts: f32,
+        content_pts: f32,
         show_axis: bool,
     ) -> bool {
         for done in self.pump.poll() {
@@ -209,13 +250,29 @@ impl MoonPanel {
                 self.bump = done.loaded_bump.clone();
                 self.bump_stamp = key.bump;
                 self.bump_loaded = true;
-                self.install(ctx, key, north_down, grade, app.illuminated, done.image);
+                self.install(
+                    ctx,
+                    key,
+                    north_down,
+                    grade,
+                    magnitude,
+                    illuminated,
+                    field_pts,
+                    content_pts,
+                    done.image,
+                );
             }
         }
 
         let stamp = bodies::texture_stamp(Body::Moon);
         let bump_stamp = bodies::bump_stamp(Body::Moon);
         let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
+        let glare_q = moon_glare_q(magnitude, illuminated, grade.is_some());
+        let pad_q = if grade.is_some() {
+            moon_field_pad_q(content_pts, field_pts, glare_q)
+        } else {
+            -1
+        };
         let key = RasterKey {
             minute,
             radius_px,
@@ -225,21 +282,58 @@ impl MoonPanel {
         };
         if let Some(cached) = &mut self.raster {
             if cached.key == key {
-                if cached.north_down != north_down || cached.grade_q != grade_q {
-                    let color = vision::present_disk(
+                self.zoom_dirty_at = None;
+                self.pending_radius = None;
+                if cached.north_down != north_down
+                    || cached.grade_q != grade_q
+                    || cached.glare_pad != pad_q
+                    || cached.glare_q != glare_q
+                {
+                    let color = finish_moon(
                         &cached.north_up,
                         north_down,
                         grade,
-                        vision::Cast::Neutral,
-                        moon_glare(grade, app.illuminated),
+                        magnitude,
+                        illuminated,
+                        field_pts,
+                        content_pts,
                     );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                     cached.grade_q = grade_q;
+                    cached.glare_pad = pad_q;
+                    cached.glare_q = glare_q;
                 }
                 return false;
             }
         }
+
+        // Debounce uniquement si seul le rayon change (molette) et qu'un
+        // raster existe déjà : le scale affiche tout de suite.
+        let zoom_only = self.raster.as_ref().is_some_and(|c| {
+            c.key.minute == key.minute
+                && c.key.stamp == key.stamp
+                && c.key.bump == key.bump
+                && c.key.axis == key.axis
+                && c.key.radius_px != key.radius_px
+        });
+        if zoom_only {
+            if self.pending_radius != Some(radius_px) {
+                self.zoom_dirty_at = Some(Instant::now());
+                self.pending_radius = Some(radius_px);
+            }
+            let settle = self
+                .zoom_dirty_at
+                .is_none_or(|t| t.elapsed() >= ZOOM_RASTER_DEBOUNCE);
+            if !settle {
+                ctx.request_repaint_after(ZOOM_RASTER_DEBOUNCE);
+                return self.requested.is_some();
+            }
+        } else {
+            self.zoom_dirty_at = None;
+            self.pending_radius = None;
+        }
+
         let already = self
             .requested
             .as_ref()
@@ -281,6 +375,7 @@ impl MoonPanel {
                 max_side: MAX_SIDE,
             });
             self.requested = Some((token, key));
+            self.zoom_dirty_at = None;
         }
         true
     }
@@ -291,22 +386,35 @@ impl MoonPanel {
         key: RasterKey,
         north_down: bool,
         grade: Option<f64>,
+        magnitude: Option<f64>,
         illuminated: f64,
+        field_pts: f32,
+        content_pts: f32,
         north_up: RgbaImage,
     ) {
-        let color = vision::present_disk(
+        let color = finish_moon(
             &north_up,
             north_down,
             grade,
-            vision::Cast::Neutral,
-            moon_glare(grade, illuminated),
+            magnitude,
+            illuminated,
+            field_pts,
+            content_pts,
         );
         let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
+        let glare_q = moon_glare_q(magnitude, illuminated, grade.is_some());
+        let pad_q = if grade.is_some() {
+            moon_field_pad_q(content_pts, field_pts, glare_q)
+        } else {
+            -1
+        };
         if let Some(cached) = &mut self.raster {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_down = north_down;
             cached.grade_q = grade_q;
+            cached.glare_pad = pad_q;
+            cached.glare_q = glare_q;
             cached.north_up = north_up;
         } else {
             let texture = ctx.load_texture("moon-disk", color, egui::TextureOptions::LINEAR);
@@ -314,6 +422,8 @@ impl MoonPanel {
                 key,
                 north_down,
                 grade_q,
+                glare_pad: pad_q,
+                glare_q,
                 north_up,
                 texture,
             });
@@ -321,11 +431,57 @@ impl MoonPanel {
     }
 }
 
-fn moon_glare(grade: Option<f64>, illuminated: f64) -> vision::Glare {
-    match grade {
-        Some(gain) => vision::glare_of(Body::Moon, gain, illuminated),
-        None => vision::Glare::None,
+fn finish_moon(
+    north_up: &RgbaImage,
+    north_down: bool,
+    grade: Option<f64>,
+    magnitude: Option<f64>,
+    illuminated: f64,
+    field_pts: f32,
+    content_pts: f32,
+) -> egui::ColorImage {
+    let mut color = vision::present_disk(
+        north_up,
+        north_down,
+        None,
+        vision::Cast::Neutral,
+        vision::Glare::None,
+    );
+    if grade.is_some() {
+        let disk_side = color.size[0].max(1);
+        vision::moon_eyepiece(&mut color);
+        let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
+        let core = color.size[0].max(1) as f32;
+        let pad = moon_glare_pad_px(core, content_pts, field_pts, glare);
+        vision::apply_disk_glare(&mut color, glare, Some(pad), Some(disk_side));
     }
+    color
+}
+
+fn moon_glare_pad_px(core_px: f32, content_pts: f32, field_pts: f32, glare: f32) -> usize {
+    let g = glare.clamp(0.0, 1.0);
+    // Halo mesuré : pas de plein viewport (évite le blaze qui noie le disque).
+    let fill = if content_pts > 1.0 && field_pts > content_pts * 1.02 && g > 0.10 {
+        let span = (core_px * (field_pts / content_pts - 1.0) * 0.5).ceil();
+        span * (0.12 + 0.40 * (g / 0.58).clamp(0.0, 1.0))
+    } else {
+        0.0
+    };
+    let base = vision::disk_glare_pad(core_px as usize, glare) as f32;
+    fill.max(base).clamp(12.0, 720.0) as usize
+}
+
+fn moon_glare_q(magnitude: Option<f64>, illuminated: f64, real: bool) -> i32 {
+    if !real {
+        return -1;
+    }
+    let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
+    (glare * 100.0).round().clamp(0.0, 200.0) as i32
+}
+
+fn moon_field_pad_q(content_pts: f32, field_pts: f32, glare_q: i32) -> i32 {
+    let ratio = (field_pts / content_pts.max(1.0) * 20.0).round() as i32;
+    (ratio + glare_q).clamp(0, 700)
 }
 
 fn moon_radius_px(room_side_px: f64, diameter_arcsec: f64) -> i32 {
@@ -336,7 +492,7 @@ fn moon_radius_px(room_side_px: f64, diameter_arcsec: f64) -> i32 {
 }
 
 /// Rayon demandé au raster. À `zoom = 1` c'est le rayon d'ouverture, sans quantification,
-/// pour que le premier dessin reste celui d'aujourd'hui. Au-delà, pas de 16 px, plafonné
+/// pour que le premier dessin reste celui d'aujourd'hui. Au-delà, pas de 32 px, plafonné
 /// au côté `MAX_SIDE`.
 fn zoomed_radius_px(room_side_px: f64, diameter_arcsec: f64, zoom: f64) -> i32 {
     let base = moon_radius_px(room_side_px, diameter_arcsec);
@@ -533,7 +689,7 @@ mod tests {
         assert_eq!(zoomed_radius_px(room, FRAME_ARCSEC, 1.0), base);
         assert_eq!(zoomed_radius_px(room, FRAME_ARCSEC, 0.25), base);
         let doubled = zoomed_radius_px(room, FRAME_ARCSEC, 2.0);
-        assert!((f64::from(doubled) - f64::from(base) * 2.0).abs() <= 8.0);
+        assert!((f64::from(doubled) - f64::from(base) * 2.0).abs() <= RADIUS_STEP);
         assert!(doubled <= max_disk_radius());
 
         let wide = 4_000.0;
@@ -541,6 +697,10 @@ mod tests {
         assert_eq!(capped, max_disk_radius());
         assert!(disk_fits(capped));
         assert!(!disk_fits(capped + 1));
+        assert!(
+            (f64::from(capped) * Body::Moon.canvas_extent() * 2.0 + 2.0) <= f64::from(MAX_SIDE) + 1.0,
+            "plafond {capped} vs MAX_SIDE {MAX_SIDE}"
+        );
     }
 
     #[test]

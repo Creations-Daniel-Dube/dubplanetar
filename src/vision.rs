@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-11-29        *
+// ***************************************************
 //! Luminosité d'un télescope de 305 mm pour les disques à l'écran.
 //!
 //! L'ouverture collecte environ 1 800 fois plus de lumière qu'une pupille de 7 mm.
@@ -6,6 +10,7 @@
 //! reste un disque vert, Neptune un disque bleu plus sombre.
 
 use image::{RgbaImage, imageops::rotate180};
+use rayon::prelude::*;
 
 use crate::bodies::Body;
 use crate::ephemeris::{self, Appearance};
@@ -158,21 +163,8 @@ pub fn cast_of(body: Body) -> Cast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glare {
     None,
-    /// Halo modéré. Le disque garde ses bandes ou ses mers.
-    Soft,
     /// Grand halo et limbe fondu dans le ciel.
     Wash,
-}
-
-pub fn glare_of(body: Body, gain: f64, illuminated: f64) -> Glare {
-    if gain <= 1.2 || illuminated < 0.02 {
-        return Glare::None;
-    }
-    match body {
-        Body::Mercury | Body::Venus => Glare::Wash,
-        Body::Uranus | Body::Neptune => Glare::None,
-        _ => Glare::Soft,
-    }
 }
 
 /// `None` : pixels d'origine. Sinon courbe réelle, teinte, puis frange de limbe.
@@ -217,6 +209,28 @@ const EYEPIECE_SIGMA: f32 = 0.9;
 /// Demi-largeur du noyau. Au-delà de 2 px le poids est négligeable.
 const EYEPIECE_RADIUS: i32 = 2;
 
+/// Noir d'entrée Affinity (Lune). Sous 5 %, le canal tombe à noir.
+const MOON_BLACK: f64 = 0.05;
+/// Blanc d'entrée Affinity (Lune). Un canal à 45 % devient blanc.
+const MOON_WHITE: f64 = 0.45;
+/// Flou de base Affinity, en pixels de la texture.
+const MOON_SOFT_SIGMA: f32 = 0.2;
+/// Demi-largeur du noyau de base. Au-delà de 1 px le poids est négligeable.
+const MOON_SOFT_RADIUS: i32 = 1;
+/// Opacité du calque Screen de glow Affinity (Lune et Soleil).
+const GLOW_OPACITY: f32 = 0.63;
+/// Rayon max du flou de glow Affinity (Lune), en pixels.
+const GLOW_RADIUS_PX: f32 = 100.0;
+/// Plancher du rayon de glow sur petits disques.
+const GLOW_RADIUS_MIN: f32 = 24.0;
+
+/// Magnitude visuelle du Soleil à 1 UA.
+const SUN_MAG_EARTH: f64 = -26.74;
+/// Centre brûlé (blanc).
+const SUN_CORE: [f32; 3] = [1.0, 1.0, 0.99];
+/// Ailes du halo (crème très légère).
+const SUN_WING: [f32; 3] = [1.0, 0.95, 0.88];
+
 /// Fini oculaire sur le disque déjà gradué.
 ///
 /// Flou gaussien de 0,9 px, puis niveaux Affinity sur chaque canal affiché.
@@ -236,7 +250,7 @@ pub fn eyepiece(image: &mut egui::ColorImage) {
         src[base + 1] = f32::from(px.g()) / 255.0;
         src[base + 2] = f32::from(px.b()) / 255.0;
     }
-    let blurred = gaussian_rgb(&src, width, height);
+    let blurred = gaussian_rgb(&src, width, height, EYEPIECE_SIGMA, EYEPIECE_RADIUS);
     for (i, px) in image.pixels.iter_mut().enumerate() {
         let alpha = px.a();
         if alpha == 0 {
@@ -252,6 +266,451 @@ pub fn eyepiece(image: &mut egui::ColorImage) {
     }
 }
 
+/// Fini Affinity de la Lune : niveaux 5 % / 45 %, flou 0,2 px, glow Screen 63 %.
+///
+/// À appliquer sur le disque brut (sans courbe photométrique) : c'est le point
+/// de départ des réglages Affinity. Le raster disque n'a qu'une mince marge
+/// (`CANVAS_MARGIN`) : on agrandit d'abord l'image pour que le glow
+/// s'éteigne avant le bord, sinon il se coupe en carré.
+pub fn moon_eyepiece(image: &mut egui::ColorImage) {
+    let [width, height] = image.size;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let disk_side = width.min(height);
+    let glow_r = moon_glow_radius(disk_side);
+    let pad = glow_pad(disk_side);
+    if pad > 0 {
+        *image = pad_color_image(image, pad);
+    }
+    let [width, height] = image.size;
+    let mut src = vec![0.0_f32; width * height * 3];
+    for (i, px) in image.pixels.iter().enumerate() {
+        if px.a() == 0 {
+            continue;
+        }
+        let base = i * 3;
+        src[base] = f32::from(px.r()) / 255.0;
+        src[base + 1] = f32::from(px.g()) / 255.0;
+        src[base + 2] = f32::from(px.b()) / 255.0;
+    }
+    let soft = gaussian_rgb(&src, width, height, MOON_SOFT_SIGMA, MOON_SOFT_RADIUS);
+    let mut leveled = vec![0.0_f32; soft.len()];
+    for (dst, &channel) in leveled.iter_mut().zip(soft.iter()) {
+        *dst = moon_level(f64::from(channel)) as f32;
+    }
+    let glow = glow_rgb(&leveled, width, height, glow_r);
+    write_screen_layers(image, &leveled, &glow, GLOW_OPACITY);
+}
+
+/// Magnitude visuelle du Soleil à la distance `r` : `V = −26,74 + 5 log₁₀(r)`.
+pub fn sun_magnitude(distance_au: f64) -> f64 {
+    SUN_MAG_EARTH + 5.0 * distance_au.max(1e-6).log10()
+}
+
+/// Intensité des filtres aveuglants. Terre ≈ 1 ; Mercure > 1 ; Neptune ~0,22.
+///
+/// Courbe plus agressive que la simple luminosité de surface : l'écart
+/// mag −26 / −19 se lit surtout sur bloom, spikes et streak.
+pub fn sun_glare_scale(magnitude: f64) -> f32 {
+    const DIM: f64 = -16.5;
+    let span = (DIM - SUN_MAG_EARTH).max(1e-6);
+    let t = ((DIM - magnitude) / span).clamp(0.22, 1.45);
+    (t as f32).powf(1.25)
+}
+
+/// Intensité HDR pour Lune / planètes (magnitudes ~−13 … +8).
+///
+/// Lune ≈ 1,1 ; Vénus ≈ 0,85 (genre Soleil depuis Saturne) ; Uranus/Neptune ≈ 0,15–0,25.
+pub fn body_glare_scale(magnitude: f64) -> f32 {
+    const BRIGHT: f64 = -13.0;
+    const VENUS: f64 = -4.4;
+    const DIM: f64 = 8.5;
+    let m = magnitude.clamp(BRIGHT, DIM);
+    let glare = if m <= VENUS {
+        // Lune → Vénus : 1,15 → 0,86
+        let t = (VENUS - m) / (VENUS - BRIGHT);
+        0.86 + 0.29 * t
+    } else {
+        // Vénus → géantes de glace : 0,86 → ~0,15
+        let t = ((DIM - m) / (DIM - VENUS)).clamp(0.0, 1.0);
+        0.15 + 0.71 * t.powf(1.35)
+    };
+    (glare as f32).clamp(0.14, 1.2)
+}
+
+/// Marge de bloom autour d'un disque déjà rasterisé.
+///
+/// Dimensionnée pour contenir un halo **circulaire** + une couronne
+/// transparente : le carré de texture ne doit jamais se lire à l'écran.
+pub fn disk_glare_pad(disk_side: usize, glare: f32) -> usize {
+    let g = glare.clamp(0.0, 1.5);
+    let core_r = (disk_side as f32 * 0.5).max(1.0);
+    let glow_extra = core_r * (0.40 + 0.70 * g);
+    let clear = (core_r * 0.18).max(8.0);
+    (glow_extra + clear)
+        .ceil()
+        .clamp(16.0, (disk_side as f32 * 1.15).max(16.0)) as usize
+}
+
+/// Facteur de phase pour la Lune : croissant mince → halo réduit.
+pub fn moon_phase_glare(illuminated: f64) -> f32 {
+    illuminated.clamp(0.02, 1.0).powf(0.42) as f32
+}
+
+/// Intensité HDR Lune : plus douce que les planètes (garde mers / relief).
+pub fn moon_hdr_glare(magnitude: f64, illuminated: f64) -> f32 {
+    let raw = body_glare_scale(magnitude) * moon_phase_glare(illuminated);
+    (raw * 0.42).clamp(0.08, 0.58)
+}
+
+/// Bloom HDR isotrope sur un disque texturé (Vision réelle).
+///
+/// Halo strictement circulaire : énergie nulle avant le bord du carré
+/// (couronne transparente). `pad_override` force la marge (Lune).
+/// `disk_side` : diamètre du disque opaque (avant glow Affinity) pour le
+/// falloff ; défaut = côté image courant.
+pub fn apply_disk_glare(
+    image: &mut egui::ColorImage,
+    glare: f32,
+    pad_override: Option<usize>,
+    disk_side: Option<usize>,
+) {
+    let glare = glare.clamp(0.0, 1.5);
+    if glare < 0.08 {
+        return;
+    }
+    let [w0, h0] = image.size;
+    if w0 == 0 || h0 == 0 {
+        return;
+    }
+    let core_side = disk_side
+        .unwrap_or(w0.min(h0))
+        .clamp(1, w0.min(h0));
+    let pad = pad_override.unwrap_or_else(|| disk_glare_pad(core_side, glare));
+    if pad > 0 {
+        *image = pad_color_image(image, pad);
+    }
+    let [width, height] = image.size;
+    let core_r = (core_side as f32 * 0.5 - 0.5).max(1.0);
+    let field_r = (width.min(height) as f32 * 0.5 - 0.5).max(core_r);
+    let cx = (width as f32 - 1.0) * 0.5;
+    let cy = (height as f32 - 1.0) * 0.5;
+    // Couronne morte : le halo s'arrête en cercle, jamais sur le carré.
+    let clear = (field_r * 0.14).max(6.0);
+    let glow_r = (field_r - clear).max(core_r * 1.08);
+
+    let mut tint = [0.0_f32; 3];
+    let mut tint_w = 0.0_f32;
+    for px in &image.pixels {
+        if px.a() < 200 {
+            continue;
+        }
+        let r = f32::from(px.r()) / 255.0;
+        let g = f32::from(px.g()) / 255.0;
+        let b = f32::from(px.b()) / 255.0;
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if luma < 0.08 {
+            continue;
+        }
+        let w = f32::from(px.a()) / 255.0 * luma;
+        tint[0] += r * w;
+        tint[1] += g * w;
+        tint[2] += b * w;
+        tint_w += w;
+    }
+    if tint_w > 1e-3 {
+        tint[0] /= tint_w;
+        tint[1] /= tint_w;
+        tint[2] /= tint_w;
+    } else {
+        tint = SUN_CORE;
+    }
+    let wing = [
+        (tint[0] * 0.62 + SUN_WING[0] * 0.38).min(1.0),
+        (tint[1] * 0.62 + SUN_WING[1] * 0.38).min(1.0),
+        (tint[2] * 0.62 + SUN_WING[2] * 0.38).min(1.0),
+    ];
+
+    // Bloom local au disque uniquement (pas d'aile « plein champ » → carrés).
+    let w_near = (0.95 * glare).clamp(0.20, 1.35);
+    let w_mid = (0.48 * glare).clamp(0.10, 0.75);
+    let w_streak = (0.035 * glare).clamp(0.008, 0.07);
+    let w_cross = (0.022 * glare).clamp(0.005, 0.045);
+    let streak_len = glow_r * 0.92;
+    let streak_th = (core_r * (0.12 + 0.05 * glare)).max(glow_r * 0.02);
+    let cross_len = glow_r * 0.85;
+
+    image
+        .pixels
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let r = (dx * dx + dy * dy).sqrt();
+                if r >= glow_r {
+                    continue;
+                }
+                let u = r / core_r;
+                let radial = 1.0 - smoothstep_f(glow_r * 0.48, glow_r, r);
+                if radial < 1e-4 {
+                    continue;
+                }
+
+                let bloom = w_near / (1.0 + u * u)
+                    + w_mid / (1.0 + (u * 0.72).powi(2)).powf(1.55);
+                let ang = dy.atan2(dx);
+                let cross =
+                    soft_cross(ang, r, cross_len, (core_r * 0.11).max(glow_r * 0.02)) * w_cross;
+                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
+                let haze = ((bloom + cross + streak) * radial).max(0.0);
+                if haze < 1.5e-4 {
+                    continue;
+                }
+
+                let lum = (haze / (1.0 + 0.45 * haze)).clamp(0.0, 1.0);
+                if lum < 1.2e-4 {
+                    continue;
+                }
+                let hr = wing[0] * lum;
+                let hg = wing[1] * lum;
+                let hb = wing[2] * lum;
+
+                let a_hdr = (lum * 255.0).round().clamp(0.0, 255.0) as u8;
+                if a_hdr < 2 {
+                    continue;
+                }
+
+                if px.a() > 0 {
+                    let r0 = f32::from(px.r()) / 255.0;
+                    let g0 = f32::from(px.g()) / 255.0;
+                    let b0 = f32::from(px.b()) / 255.0;
+                    let luma0 = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
+                    let on_disk = px.a() >= 250 && u <= 1.06;
+                    let strength = if on_disk {
+                        let lit = smoothstep_f(0.04, 0.22, luma0);
+                        let edge = smoothstep_f(0.72, 1.08, u);
+                        ((0.05 + 0.22 * edge) * lit).clamp(0.0, 0.32)
+                    } else {
+                        1.0
+                    };
+                    if strength < 1e-4 && px.a() >= 250 {
+                        continue;
+                    }
+                    let a = if on_disk {
+                        px.a()
+                    } else {
+                        u8::max(px.a(), a_hdr)
+                    };
+                    *px = egui::Color32::from_rgba_unmultiplied(
+                        ((r0 + hr * (1.0 - r0) * strength).min(1.0) * 255.0).round() as u8,
+                        ((g0 + hg * (1.0 - g0) * strength).min(1.0) * 255.0).round() as u8,
+                        ((b0 + hb * (1.0 - b0) * strength).min(1.0) * 255.0).round() as u8,
+                        a,
+                    );
+                    continue;
+                }
+
+                *px = egui::Color32::from_rgba_unmultiplied(
+                    (hr * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (hg * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (hb * 255.0).round().clamp(0.0, 255.0) as u8,
+                    a_hdr,
+                );
+            }
+        });
+}
+
+/// Étoile dans un champ carré : le noyau garde `core_side`, le bloom remplit `field_side`.
+///
+/// `core_side` ≤ `field_side`. Affiché à la taille du viewport, le diamètre
+/// angulaire du disque reste `core_side/field_side` du carré.
+pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::ColorImage {
+    let field_side = field_side.max(16);
+    let core_side = core_side.clamp(4, field_side.saturating_sub(2).max(4));
+    let mut image = egui::ColorImage::filled([field_side, field_side], egui::Color32::TRANSPARENT);
+    let mag = sun_magnitude(distance_au);
+    let glare = sun_glare_scale(mag);
+    let core_r = (core_side as f32 * 0.5 - 0.5).max(1.0);
+    let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
+    let cx = (field_side as f32 - 1.0) * 0.5;
+    let cy = cx;
+
+    let w_core = (1.15 * glare).clamp(0.55, 1.6);
+    let w_near = (1.40 * glare).clamp(0.50, 2.0);
+    let w_far = (1.10 * glare).clamp(0.35, 1.55);
+    let w_wing = (0.95 * glare).clamp(0.28, 1.25);
+    let w_streak = (0.12 * glare).clamp(0.04, 0.22);
+    let w_cross = (0.08 * glare).clamp(0.02, 0.14);
+    // Ailes et streak s'étendent jusqu'au bord du champ (viewport).
+    let streak_len = field_r * 0.98;
+    let streak_th = (core_r * (0.22 + 0.08 * glare)).max(field_r * 0.04);
+    let cross_len = field_r * 0.92;
+
+    image
+        .pixels
+        .par_chunks_mut(field_side)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let r = (dx * dx + dy * dy).sqrt();
+                let u = r / core_r;
+                let t = r / field_r;
+
+                let core = w_core * (1.0 - smoothstep_f(0.82, 1.18, u));
+                let bloom = w_near / (1.0 + u * u)
+                    + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
+                    + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
+
+                let ang = dy.atan2(dx);
+                let cross =
+                    soft_cross(ang, r, cross_len, (core_r * 0.14).max(field_r * 0.03)) * w_cross;
+                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
+
+                let haze = bloom + cross + streak;
+                let energy = core + haze;
+                let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
+                if lum < 1.5e-4 {
+                    continue;
+                }
+
+                let wing = (haze / (core + haze + 1e-4)).clamp(0.0, 1.0);
+                let wing = wing * wing;
+                let mut rgb = [
+                    SUN_CORE[0] * (1.0 - wing) + SUN_WING[0] * wing,
+                    SUN_CORE[1] * (1.0 - wing) + SUN_WING[1] * wing,
+                    SUN_CORE[2] * (1.0 - wing) + SUN_WING[2] * wing,
+                ];
+                for c in &mut rgb {
+                    *c = (*c * lum).min(1.0);
+                }
+
+                let fade = canvas_edge_fade(x, y, field_side, field_side);
+                for c in &mut rgb {
+                    *c *= fade;
+                }
+                let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+                let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+                if a == 0 {
+                    continue;
+                }
+                let alpha = if core > 0.85 { 255 } else { a };
+                *px = egui::Color32::from_rgba_unmultiplied(
+                    (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                    alpha,
+                );
+            }
+        });
+    image
+}
+
+/// Croix de diffraction (4 bras) très large — contribution mineure au halo.
+fn soft_cross(angle: f32, r: f32, length: f32, half_width: f32) -> f32 {
+    if r < 1.0 || r > length {
+        return 0.0;
+    }
+    // Distance angulaire au plus proche axe horizontal/vertical.
+    let a = angle.rem_euclid(std::f32::consts::FRAC_PI_2);
+    let d = a.min(std::f32::consts::FRAC_PI_2 - a) * r;
+    let along = (1.0 - r / length).clamp(0.0, 1.0).powf(1.4);
+    let across = (-0.5 * (d / half_width.max(0.5)).powi(2)).exp();
+    along * across
+}
+
+/// Streak horizontal large et flou (faible intensité).
+fn soft_streak(dx: f32, dy: f32, length: f32, thickness: f32) -> f32 {
+    if length <= 1.0 {
+        return 0.0;
+    }
+    let along = (1.0 - dx.abs() / length).clamp(0.0, 1.0).powf(1.1);
+    let across = (-0.5 * (dy / thickness.max(0.5)).powi(2)).exp();
+    along * across
+}
+
+/// Fondu vers 0 sur le pourtour du canvas (coordonnées Chebyshev).
+fn canvas_edge_fade(x: usize, y: usize, width: usize, height: usize) -> f32 {
+    let u = ((x as f32 + 0.5) / width as f32 * 2.0 - 1.0).abs();
+    let v = ((y as f32 + 0.5) / height as f32 * 2.0 - 1.0).abs();
+    let t = u.max(v);
+    1.0 - smoothstep_f(0.92, 1.0, t)
+}
+
+/// Rayon de glow Affinity selon le côté du disque (plafond 100 px).
+pub fn moon_glow_radius(disk_side: usize) -> f32 {
+    ((disk_side as f32) * 0.12).clamp(GLOW_RADIUS_MIN, GLOW_RADIUS_PX)
+}
+
+/// Marge transparente pour que le glow ne touche pas le bord (Lune).
+pub fn glow_pad(disk_side: usize) -> usize {
+    (moon_glow_radius(disk_side) * 2.0).ceil() as usize
+}
+
+fn write_screen_layers(
+    image: &mut egui::ColorImage,
+    base_layer: &[f32],
+    glow: &[f32],
+    opacity: f32,
+) {
+    for (i, px) in image.pixels.iter_mut().enumerate() {
+        let alpha = px.a();
+        let o = i * 3;
+        // Face sombre opaque : pas de Screen glow (sinon gris plat).
+        // Le halo Affinity reste dans la marge (α == 0 → ci-dessous).
+        let glow_gain = if alpha >= 250 {
+            let base_peak = base_layer[o]
+                .max(base_layer[o + 1])
+                .max(base_layer[o + 2]);
+            smoothstep_f(0.03, 0.18, base_peak)
+        } else {
+            1.0
+        };
+        let out = [
+            screen_mix(base_layer[o], glow[o], opacity * glow_gain),
+            screen_mix(base_layer[o + 1], glow[o + 1], opacity * glow_gain),
+            screen_mix(base_layer[o + 2], glow[o + 2], opacity * glow_gain),
+        ];
+        if alpha == 0 {
+            let peak = out.into_iter().fold(0.0_f32, f32::max);
+            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                continue;
+            }
+            *px = egui::Color32::from_rgba_unmultiplied(
+                (out[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (out[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (out[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                a,
+            );
+            continue;
+        }
+        *px = egui::Color32::from_rgba_unmultiplied(
+            (out[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (out[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (out[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+            alpha,
+        );
+    }
+}
+
+fn pad_color_image(image: &egui::ColorImage, pad: usize) -> egui::ColorImage {
+    let [width, height] = image.size;
+    let new_w = width + 2 * pad;
+    let new_h = height + 2 * pad;
+    let mut out = egui::ColorImage::filled([new_w, new_h], egui::Color32::TRANSPARENT);
+    for y in 0..height {
+        let src = y * width;
+        let dst = (y + pad) * new_w + pad;
+        out.pixels[dst..dst + width].copy_from_slice(&image.pixels[src..src + width]);
+    }
+    out
+}
+
 fn level_byte(channel: f32) -> u8 {
     let y = ocular_level(f64::from(channel));
     (y * 255.0).round().clamp(0.0, 255.0) as u8
@@ -263,44 +722,120 @@ fn ocular_level(channel: f64) -> f64 {
     t.powf(EYEPIECE_GAMMA)
 }
 
-fn gaussian_kernel() -> [f32; 5] {
-    let mut weights = [0.0_f32; 5];
+/// `sortie = clamp((entrée − 0,05) / 0,40, 0, 1)`, gamma Affinity = 1.
+fn moon_level(channel: f64) -> f64 {
+    ((channel - MOON_BLACK) / (MOON_WHITE - MOON_BLACK)).clamp(0.0, 1.0)
+}
+
+/// Screen avec opacité : `base + glow × (1 − base) × opacity`.
+fn screen_mix(base: f32, glow: f32, opacity: f32) -> f32 {
+    (base + glow * (1.0 - base) * opacity).clamp(0.0, 1.0)
+}
+
+/// Glow Affinity : flou large via sous-échantillon + trois box blur.
+fn glow_rgb(src: &[f32], width: usize, height: usize, radius_px: f32) -> Vec<f32> {
+    if width < 4 || height < 4 {
+        return src.to_vec();
+    }
+    let dw = ((width as f32) * 10.0 / radius_px)
+        .round()
+        .clamp(16.0, 256.0) as usize;
+    let dh = (height * dw / width).clamp(8, 256);
+    let mut small = vec![0.0_f32; dw * dh * 3];
+    let mut weight = vec![0.0_f32; dw * dh];
+    for y in 0..height {
+        let sy = y * dh / height;
+        for x in 0..width {
+            let i = (y * width + x) * 3;
+            let peak = src[i].max(src[i + 1]).max(src[i + 2]);
+            if peak <= 0.0 {
+                continue;
+            }
+            let sx = x * dw / width;
+            let k = sy * dw + sx;
+            let o = k * 3;
+            small[o] += src[i];
+            small[o + 1] += src[i + 1];
+            small[o + 2] += src[i + 2];
+            weight[k] += 1.0;
+        }
+    }
+    for k in 0..weight.len() {
+        let w = weight[k];
+        if w <= 0.0 {
+            continue;
+        }
+        let o = k * 3;
+        small[o] /= w;
+        small[o + 1] /= w;
+        small[o + 2] /= w;
+    }
+    let radius = (radius_px * dw as f32 / width as f32)
+        .round()
+        .clamp(1.0, 48.0) as i32;
+    for channel in 0..3 {
+        let mut plane = vec![0.0_f32; dw * dh];
+        for k in 0..plane.len() {
+            plane[k] = small[k * 3 + channel];
+        }
+        box_blur(&mut plane, dw, dh, radius);
+        box_blur(&mut plane, dw, dh, radius);
+        box_blur(&mut plane, dw, dh, radius);
+        for k in 0..plane.len() {
+            small[k * 3 + channel] = plane[k];
+        }
+    }
+    let mut out = vec![0.0_f32; width * height * 3];
+    for y in 0..height {
+        let fy = (y as f32 + 0.5) * dh as f32 / height as f32 - 0.5;
+        for x in 0..width {
+            let fx = (x as f32 + 0.5) * dw as f32 / width as f32 - 0.5;
+            let o = (y * width + x) * 3;
+            for channel in 0..3 {
+                out[o + channel] = sample_blur_channel(&small, dw, dh, fx, fy, channel);
+            }
+        }
+    }
+    out
+}
+
+fn sample_blur_channel(buf: &[f32], w: usize, h: usize, x: f32, y: f32, channel: usize) -> f32 {
+    let x = x.clamp(0.0, (w - 1) as f32);
+    let y = y.clamp(0.0, (h - 1) as f32);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let at = |xx: usize, yy: usize| buf[(yy * w + xx) * 3 + channel];
+    let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+    let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+fn gaussian_rgb(src: &[f32], width: usize, height: usize, sigma: f32, radius: i32) -> Vec<f32> {
+    let kernel = gaussian_kernel(sigma, radius);
+    let mut horizontal = vec![0.0_f32; src.len()];
+    blur_rgb_axis(src, &mut horizontal, width, height, &kernel, radius, true);
+    let mut out = vec![0.0_f32; src.len()];
+    blur_rgb_axis(&horizontal, &mut out, width, height, &kernel, radius, false);
+    out
+}
+
+fn gaussian_kernel(sigma: f32, radius: i32) -> Vec<f32> {
+    let mut weights = vec![0.0_f32; (2 * radius + 1) as usize];
     let mut sum = 0.0;
-    for offset in -EYEPIECE_RADIUS..=EYEPIECE_RADIUS {
-        let x = offset as f32 / EYEPIECE_SIGMA;
+    for offset in -radius..=radius {
+        let x = offset as f32 / sigma;
         let weight = (-0.5 * x * x).exp();
-        weights[(offset + EYEPIECE_RADIUS) as usize] = weight;
+        weights[(offset + radius) as usize] = weight;
         sum += weight;
     }
     for weight in &mut weights {
         *weight /= sum;
     }
     weights
-}
-
-fn gaussian_rgb(src: &[f32], width: usize, height: usize) -> Vec<f32> {
-    let kernel = gaussian_kernel();
-    let mut horizontal = vec![0.0_f32; src.len()];
-    blur_rgb_axis(
-        src,
-        &mut horizontal,
-        width,
-        height,
-        &kernel,
-        EYEPIECE_RADIUS,
-        true,
-    );
-    let mut out = vec![0.0_f32; src.len()];
-    blur_rgb_axis(
-        &horizontal,
-        &mut out,
-        width,
-        height,
-        &kernel,
-        EYEPIECE_RADIUS,
-        false,
-    );
-    out
 }
 
 fn blur_rgb_axis(
@@ -484,7 +1019,6 @@ fn rec709(rgb: [f64; 3]) -> f64 {
 fn limb_bloom(pixels: &mut [u8], width: usize, height: usize, glare: Glare) {
     let (frac, outside, onto) = match glare {
         Glare::None => return,
-        Glare::Soft => (0.030_f32, 0.95_f32, 0.0_f32),
         // Assez court pour s'éteindre dans la marge du carré (1,22 rayon).
         Glare::Wash => (0.036_f32, 1.10_f32, 0.40_f32),
     };
@@ -825,5 +1359,220 @@ mod tests {
         assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
         assert_eq!(image.pixels[2], egui::Color32::TRANSPARENT);
         assert_eq!(image.pixels[1].a(), 255);
+    }
+
+    fn moon_level_u8(channel: u8) -> u8 {
+        (moon_level(f64::from(channel) / 255.0) * 255.0).round() as u8
+    }
+
+    #[test]
+    fn moon_levels_crush_shadows_and_lift_midtones_to_white() {
+        assert_eq!(moon_level(0.0), 0.0);
+        assert_eq!(moon_level(MOON_BLACK), 0.0);
+        assert_eq!(moon_level(MOON_WHITE), 1.0);
+        assert_eq!(moon_level(1.0), 1.0);
+        assert_eq!(moon_level_u8(0), 0);
+        let mid = moon_level_u8(64);
+        assert!(mid > 64, "midtone {mid}");
+        assert_eq!(moon_level_u8(115), 255, "45 % colle au blanc");
+    }
+
+    #[test]
+    fn moon_eyepiece_keeps_disk_opaque_and_adds_glow_in_the_margin() {
+        let side = 64;
+        let mut image = egui::ColorImage::filled([side, side], egui::Color32::TRANSPARENT);
+        let mid = side as i32 / 2;
+        let radius = 12i32;
+        for y in 0..side as i32 {
+            for x in 0..side as i32 {
+                if (x - mid).pow(2) + (y - mid).pow(2) <= radius * radius {
+                    image.pixels[(y as usize) * side + x as usize] =
+                        egui::Color32::from_rgb(140, 140, 136);
+                }
+            }
+        }
+        moon_eyepiece(&mut image);
+        let pad = glow_pad(side);
+        assert_eq!(image.size, [side + 2 * pad, side + 2 * pad]);
+        let mid = mid as usize + pad;
+        let center = image.pixels[mid * image.size[0] + mid];
+        assert_eq!(center.a(), 255);
+        assert!(center.r() > 140, "niveaux + screen {}", center.r());
+        let fringe = image.pixels[mid * image.size[0] + mid + radius as usize + 6];
+        assert!(fringe.a() > 0, "glow hors disque {}", fringe.a());
+        let corner = image.pixels[0];
+        assert!(
+            corner.a() < 8,
+            "le glow doit s'éteindre avant le bord {}",
+            corner.a()
+        );
+    }
+
+    #[test]
+    fn moon_glow_scales_with_disk_and_caps() {
+        assert!((moon_glow_radius(64) - GLOW_RADIUS_MIN).abs() < 1e-3);
+        assert!(moon_glow_radius(400) < GLOW_RADIUS_PX);
+        assert!((moon_glow_radius(2_000) - GLOW_RADIUS_PX).abs() < 1e-3);
+        assert_eq!(glow_pad(2_000), (GLOW_RADIUS_PX * 2.0).ceil() as usize);
+        assert!(glow_pad(200) < glow_pad(2_000));
+    }
+
+    #[test]
+    fn sun_magnitude_matches_earth_and_outer_planets() {
+        assert!((sun_magnitude(1.0) - SUN_MAG_EARTH).abs() < 1e-9);
+        let neptune = sun_magnitude(30.0);
+        assert!(
+            (-20.0..-18.5).contains(&neptune),
+            "Neptune {neptune}"
+        );
+        assert!(sun_magnitude(0.387) < SUN_MAG_EARTH);
+    }
+
+    #[test]
+    fn sun_glare_scale_separates_mercury_from_neptune() {
+        let earth = sun_glare_scale(sun_magnitude(1.0));
+        let mercury = sun_glare_scale(sun_magnitude(0.387));
+        let neptune = sun_glare_scale(sun_magnitude(30.0));
+        assert!((earth - 1.0).abs() < 0.05, "Terre {earth}");
+        assert!(mercury > earth * 1.05, "Mercure {mercury}");
+        assert!(neptune >= 0.18, "Neptune trop faible {neptune}");
+        assert!(neptune < earth * 0.45, "Neptune trop proche de Terre {neptune}");
+    }
+
+    #[test]
+    fn body_glare_scale_ranks_moon_venus_above_ice_giants() {
+        let moon = body_glare_scale(-12.7);
+        let venus = body_glare_scale(-4.4);
+        let jupiter = body_glare_scale(-2.5);
+        let uranus = body_glare_scale(5.7);
+        let neptune = body_glare_scale(7.8);
+        assert!(moon > venus && venus > jupiter, "{moon} {venus} {jupiter}");
+        assert!(jupiter > uranus && uranus >= neptune * 0.9, "{uranus} {neptune}");
+        assert!(venus > 0.7, "Vénus trop faible {venus}");
+        assert!(neptune < 0.3, "Neptune trop fort {neptune}");
+        assert!(moon > 1.0, "Lune trop faible {moon}");
+    }
+
+    #[test]
+    fn moon_phase_glare_shrinks_crescent_halo() {
+        let full = moon_phase_glare(1.0);
+        let quarter = moon_phase_glare(0.5);
+        let crescent = moon_phase_glare(0.12);
+        assert!((full - 1.0).abs() < 1e-3, "{full}");
+        assert!(quarter < full * 0.85, "{quarter}");
+        assert!(crescent < quarter * 0.75, "{crescent} {quarter}");
+        let full_g = moon_hdr_glare(-12.7, 1.0);
+        let cresc_g = moon_hdr_glare(-7.5, 0.12);
+        assert!(full_g > cresc_g * 1.6, "plein {full_g} croissant {cresc_g}");
+        assert!(full_g <= 0.58, "Lune trop forte {full_g}");
+    }
+
+    #[test]
+    fn apply_disk_glare_keeps_center_and_adds_margin_glow() {
+        let side = 64;
+        let mut image = egui::ColorImage::filled([side, side], egui::Color32::TRANSPARENT);
+        let mid = side as i32 / 2;
+        let radius = 18i32;
+        for y in 0..side as i32 {
+            for x in 0..side as i32 {
+                if (x - mid).pow(2) + (y - mid).pow(2) <= radius * radius {
+                    let lit = x >= mid;
+                    image.pixels[(y as usize) * side + x as usize] = if lit {
+                        egui::Color32::from_rgb(200, 180, 160)
+                    } else {
+                        egui::Color32::from_rgb(8, 6, 5)
+                    };
+                }
+            }
+        }
+        let glare = body_glare_scale(-4.4);
+        apply_disk_glare(&mut image, glare, None, None);
+        let field = image.size[0];
+        assert!(field > side);
+        let mid = field / 2;
+        let dark = image.pixels[mid * field + mid - 10];
+        assert_eq!(dark.a(), 255);
+        // Face sombre opaque : pas de wash gris HDR.
+        assert!(dark.r() < 40, "face sombre grisée {}", dark.r());
+        let lit = image.pixels[mid * field + mid + 8];
+        assert!(lit.r() > 150, "face claire {}", lit.r());
+        let fringe = image.pixels[mid * field + mid + radius as usize + 10];
+        assert!(fringe.a() > 4, "glow {}", fringe.a());
+        assert_eq!(image.pixels[0].a(), 0, "coin");
+        assert_eq!(image.pixels[mid * field].a(), 0, "bord gauche");
+        assert_eq!(image.pixels[mid].a(), 0, "bord haut");
+        let near_edge = image.pixels[mid * field + field - 3];
+        assert_eq!(near_edge.a(), 0, "près bord droit");
+    }
+
+    #[test]
+    fn apply_disk_glare_lifts_low_alpha_affinity_shell() {
+        // Repro Lune : coquille Affinity α faible autour du disque → sans
+        // remontée d'alpha, le HDR y est invisible (anneau noir).
+        let side = 96;
+        let mut image = egui::ColorImage::filled([side, side], egui::Color32::TRANSPARENT);
+        let mid = side as i32 / 2;
+        let disk_r = 20i32;
+        let shell_r = 36i32;
+        for y in 0..side as i32 {
+            for x in 0..side as i32 {
+                let d2 = (x - mid).pow(2) + (y - mid).pow(2);
+                let i = (y as usize) * side + x as usize;
+                if d2 <= disk_r * disk_r {
+                    image.pixels[i] = egui::Color32::from_rgb(210, 190, 170);
+                } else if d2 <= shell_r * shell_r {
+                    image.pixels[i] = egui::Color32::from_rgba_unmultiplied(40, 36, 30, 18);
+                }
+            }
+        }
+        let disk_side = side;
+        apply_disk_glare(&mut image, 0.9, Some(40), Some(disk_side));
+        let field = image.size[0];
+        let mid = field / 2;
+        let shell = image.pixels[mid * field + mid + disk_r as usize + 8];
+        assert!(shell.a() > 40, "coquille toujours transparente {}", shell.a());
+        assert!(shell.r() > 30, "coquille trop sombre {}", shell.r());
+    }
+
+    #[test]
+    fn sun_star_fills_field_and_mercury_outglows_neptune() {
+        let core = 64;
+        let pad = ((core as f32) * 1.25).ceil() as usize;
+        let field = core + 2 * pad;
+        let mercury = sun_star(field, core, 0.387);
+        let neptune = sun_star(field, core, 30.0);
+        assert_eq!(mercury.size, [field, field]);
+        let mid = field / 2;
+        let m = mercury.pixels[mid * field + mid];
+        let n = neptune.pixels[mid * field + mid];
+        assert_eq!(m.a(), 255);
+        assert_eq!(n.a(), 255);
+        assert!(m.r() > 240, "Mercure noyau {}", m.r());
+        assert!(n.r() > 200, "Neptune doit rester clair {}", n.r());
+        let glow_mass = |img: &egui::ColorImage| -> u32 {
+            img.pixels
+                .iter()
+                .filter(|px| px.a() > 0 && px.a() < 255)
+                .map(|px| u32::from(px.a()))
+                .sum()
+        };
+        let mass_m = glow_mass(&mercury);
+        let mass_n = glow_mass(&neptune);
+        assert!(mass_m > mass_n * 3 / 2, "halo Mercure {mass_m} vs Neptune {mass_n}");
+        assert!(mass_n > 0, "halo Neptune encore là");
+        // Bloom atteint le milieu de la marge (vers le bord du champ).
+        let far = mercury.pixels[mid * field + mid + core / 2 + pad / 3];
+        assert!(far.a() > 10, "bloom trop court {}", far.a());
+        let rim = mercury.pixels[mid * field + mid + core / 2 + 4];
+        let diag = {
+            let o = ((core / 2 + 4) as f32 * std::f32::consts::FRAC_1_SQRT_2) as usize;
+            mercury.pixels[(mid + o) * field + (mid + o)]
+        };
+        let rim_a = u32::from(rim.a()).max(1);
+        let diag_a = u32::from(diag.a()).max(1);
+        let ratio = rim_a.max(diag_a) as f32 / rim_a.min(diag_a) as f32;
+        assert!(ratio < 2.2, "halo non circulaire {ratio}");
+        let corner = mercury.pixels[0];
+        assert!(corner.a() < 12, "coupure {}", corner.a());
     }
 }

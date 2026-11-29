@@ -10,6 +10,7 @@ use crate::ephemeris::{self, SunApparent};
 use crate::panel::Panel;
 use crate::state::{self, Observation, Viewpoint};
 use crate::sun_image::{self, Acquired};
+use crate::vision;
 
 const HEADER_H: f32 = 118.0;
 const LABEL_H: f32 = 58.0;
@@ -22,6 +23,8 @@ const ZOOM_MIN: f64 = 1.0;
 const ZOOM_AT_LEAST: f64 = 8.0;
 const ZOOM_CAP: f64 = 32.0;
 const RESET_ZOOM: &str = "Grossissement par défaut";
+/// Texture Vision réelle : le bloom remplit ce carré ; le noyau en occupe une fraction.
+const SUN_FIELD_TEX: usize = 768;
 
 pub struct SoleilPanel {
     zoom: f64,
@@ -31,6 +34,11 @@ pub struct SoleilPanel {
     status: Status,
     texture: Option<egui::TextureHandle>,
     shown_north_down: bool,
+    shown_real: bool,
+    /// Distance quantifiée (×1000 UA) du dernier fini Vision réelle.
+    shown_distance_q: i32,
+    /// Diamètre du noyau en pixels dans la dernière texture Vision réelle.
+    shown_core_px: i32,
 }
 
 enum Status {
@@ -54,6 +62,9 @@ impl Default for SoleilPanel {
             status: Status::Loading,
             texture: None,
             shown_north_down: false,
+            shown_real: false,
+            shown_distance_q: -1,
+            shown_core_px: -1,
         }
     }
 }
@@ -85,6 +96,7 @@ impl Panel for SoleilPanel {
             now,
             observation.north_down,
             observation.viewpoint,
+            observation.real_vision,
             &self.status,
         );
 
@@ -128,15 +140,33 @@ impl Panel for SoleilPanel {
             reset.left() - 12.0,
         );
 
-        self.sync_texture(ui.ctx(), observation.north_down);
+        let room_side = room.width().min(room.height());
+        let disk = shown_sun_diameter(
+            room_side,
+            sun.eq_diameter_arcsec,
+            mercury.eq_diameter_arcsec,
+            self.zoom,
+        );
+        // Carré qui couvre toute la zone de dessin : le bloom atteint les bords.
+        let field_pts = room.width().max(room.height());
+        let core_px = if observation.real_vision {
+            sun_core_px(field_pts, disk)
+        } else {
+            0
+        };
+        self.sync_texture(
+            ui.ctx(),
+            observation.north_down,
+            observation.real_vision,
+            sun.distance_au,
+            core_px,
+        );
         if let Some(texture) = self.texture.as_ref() {
-            let side = shown_sun_diameter(
-                room.width().min(room.height()),
-                sun.eq_diameter_arcsec,
-                mercury.eq_diameter_arcsec,
-                self.zoom,
-            );
-            let display = egui::vec2(side, side);
+            let display = if observation.real_vision {
+                egui::vec2(field_pts, field_pts)
+            } else {
+                egui::vec2(disk, disk)
+            };
             self.pan = clamp_pan(room, display, self.pan);
             let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
             ui.painter().with_clip_rect(room).image(
@@ -149,12 +179,12 @@ impl Panel for SoleilPanel {
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|pos| image_rect.contains(pos))
             {
-                hover.on_hover_text(tooltip(&sun));
+                hover.on_hover_text(tooltip(&sun, observation.real_vision));
             }
-        } else if matches!(self.status, Status::Loading) {
+        } else if !observation.real_vision && matches!(self.status, Status::Loading) {
             paint_notice(ui.painter(), room, "Téléchargement de l'image SDO…");
         }
-        paint_labels(&painter, full, &sun);
+        paint_labels(&painter, full, &sun, observation.real_vision);
 
         let wait = if matches!(self.status, Status::Loading) {
             Duration::from_millis(100)
@@ -187,24 +217,70 @@ impl SoleilPanel {
         self.texture = None;
     }
 
-    fn sync_texture(&mut self, ctx: &egui::Context, north_down: bool) {
-        let Some(photo) = self.photo.as_ref() else {
+    fn sync_texture(
+        &mut self,
+        ctx: &egui::Context,
+        north_down: bool,
+        real: bool,
+        distance_au: f64,
+        core_px: usize,
+    ) {
+        if !real && self.photo.is_none() {
             return;
-        };
+        }
+        let distance_q = (distance_au * 1000.0).round() as i32;
+        let core_q = core_px as i32;
+        let stale = self.shown_north_down != north_down
+            || self.shown_real != real
+            || (real && (self.shown_distance_q != distance_q || self.shown_core_px != core_q));
+        if self.texture.is_some() && !stale {
+            return;
+        }
+        let color = present_sun(self.photo.as_ref(), north_down, real, distance_au, core_px);
         if let Some(texture) = &mut self.texture {
-            if self.shown_north_down != north_down {
-                texture.set(color_image(photo, north_down), egui::TextureOptions::LINEAR);
-                self.shown_north_down = north_down;
-            }
+            texture.set(color, egui::TextureOptions::LINEAR);
         } else {
             self.texture = Some(ctx.load_texture(
                 "sun-disk",
-                color_image(photo, north_down),
+                color,
                 egui::TextureOptions::LINEAR,
             ));
-            self.shown_north_down = north_down;
         }
+        self.shown_north_down = north_down;
+        self.shown_real = real;
+        self.shown_distance_q = distance_q;
+        self.shown_core_px = core_q;
     }
+}
+
+/// Diamètre du noyau en pixels pour que, affiché dans le champ, il fasse `disk_pts`.
+///
+/// Pas de plancher à 3 % : sinon Saturne / Uranus / Neptune collent au même diamètre.
+fn sun_core_px(field_pts: f32, disk_pts: f32) -> usize {
+    let frac = (disk_pts / field_pts.max(1.0)).clamp(0.004, 0.92);
+    let px = (SUN_FIELD_TEX as f32 * frac)
+        .round()
+        .clamp(4.0, (SUN_FIELD_TEX - 16) as f32) as usize;
+    // Quantification douce : pas de 2 px sous 48 px (géantes), pas de 8 au-delà.
+    if px < 48 {
+        ((px + 1) / 2 * 2).max(4)
+    } else {
+        ((px + 4) / 8 * 8).max(8)
+    }
+}
+
+fn present_sun(
+    north_up: Option<&RgbaImage>,
+    north_down: bool,
+    real: bool,
+    distance_au: f64,
+    core_px: usize,
+) -> egui::ColorImage {
+    if real {
+        return vision::sun_star(SUN_FIELD_TEX, core_px.max(4), distance_au);
+    }
+    let photo = north_up.expect("photo SDO requise hors Vision réelle");
+    color_image(photo, north_down)
 }
 
 /// Le Soleil vu de Mercure remplit le cadre. Les autres disques suivent le même rapport.
@@ -311,6 +387,7 @@ fn paint_header(
     now: chrono::DateTime<Local>,
     north_down: bool,
     viewpoint: Viewpoint,
+    real: bool,
     status: &Status,
 ) {
     painter.text(
@@ -336,11 +413,15 @@ fn paint_header(
     } else {
         "Nord vers le haut."
     };
-    let source = match status {
-        Status::Loading => "Téléchargement de l'image SDO…".to_owned(),
-        Status::Live => "Image SDO/HMI continuum.".to_owned(),
-        Status::Cached => "Dernière image SDO enregistrée.".to_owned(),
-        Status::Failed(err) => clip_line(&format!("Image SDO indisponible : {err}")),
+    let source = if real {
+        "Vision réelle : disque aveuglant selon la magnitude.".to_owned()
+    } else {
+        match status {
+            Status::Loading => "Téléchargement de l'image SDO…".to_owned(),
+            Status::Live => "Image SDO/HMI continuum.".to_owned(),
+            Status::Cached => "Dernière image SDO enregistrée.".to_owned(),
+            Status::Failed(err) => clip_line(&format!("Image SDO indisponible : {err}")),
+        }
     };
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
@@ -351,7 +432,7 @@ fn paint_header(
     );
 }
 
-fn paint_labels(painter: &egui::Painter, full: egui::Rect, sun: &SunApparent) {
+fn paint_labels(painter: &egui::Painter, full: egui::Rect, sun: &SunApparent, real: bool) {
     let x = full.center().x;
     let y = full.bottom() - LABEL_H;
     let arcmin = sun.eq_diameter_arcsec / 60.0;
@@ -369,21 +450,36 @@ fn paint_labels(painter: &egui::Painter, full: egui::Rect, sun: &SunApparent) {
         egui::FontId::proportional(14.0),
         LABEL,
     );
+    let detail = if real {
+        let mag = vision::sun_magnitude(sun.distance_au);
+        format!(
+            "mag {}  ·  {} UA",
+            fr_num(mag, 1),
+            fr_num(sun.distance_au, 4)
+        )
+    } else {
+        format!("{} UA", fr_num(sun.distance_au, 4))
+    };
     painter.text(
         egui::pos2(x, y + 36.0),
         egui::Align2::CENTER_TOP,
-        format!("{} UA", fr_num(sun.distance_au, 4)),
+        detail,
         egui::FontId::proportional(13.0),
         DIM,
     );
 }
 
-fn tooltip(sun: &SunApparent) -> String {
-    format!(
+fn tooltip(sun: &SunApparent, real: bool) -> String {
+    let mut text = format!(
         "Distance : {} UA\nDiamètre : {}′\nDisque entier, sans phase",
         fr_num(sun.distance_au, 4),
         fr_num(sun.eq_diameter_arcsec / 60.0, 1),
-    )
+    );
+    if real {
+        let mag = vision::sun_magnitude(sun.distance_au);
+        text.push_str(&format!("\nMagnitude : {}", fr_num(mag, 1)));
+    }
+    text
 }
 
 fn fr_num(value: f64, digits: usize) -> String {
@@ -526,5 +622,27 @@ mod tests {
         assert_eq!(fits, egui::Vec2::ZERO);
         let limited = clamp_pan(room, egui::vec2(600.0, 500.0), egui::vec2(200.0, -180.0));
         assert_eq!(limited, egui::vec2(100.0, -100.0));
+    }
+
+    #[test]
+    fn sun_core_px_keeps_disk_fraction_of_the_field() {
+        let field = 800.0;
+        let disk = 100.0;
+        let core = sun_core_px(field, disk);
+        let shown = field * core as f32 / SUN_FIELD_TEX as f32;
+        assert!((shown - disk).abs() < 20.0, "disque affiché {shown} vs {disk}");
+        assert!(core < SUN_FIELD_TEX / 2);
+    }
+
+    #[test]
+    fn outer_planets_keep_distinct_sun_core_sizes() {
+        let field = 800.0;
+        // Diamètres relatifs ≈ 1/r (Mercure fixe l'échelle du cadre).
+        let saturn = sun_core_px(field, field * (1.0 / 9.5) * (1_920.0 / 5_000.0));
+        let uranus = sun_core_px(field, field * (1.0 / 19.2) * (1_920.0 / 5_000.0));
+        let neptune = sun_core_px(field, field * (1.0 / 30.0) * (1_920.0 / 5_000.0));
+        assert!(saturn > uranus, "Saturne {saturn} Uranus {uranus}");
+        assert!(uranus > neptune, "Uranus {uranus} Neptune {neptune}");
+        assert!(neptune >= 4, "Neptune trop petit {neptune}");
     }
 }

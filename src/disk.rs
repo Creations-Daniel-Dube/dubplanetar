@@ -1,6 +1,7 @@
 //! Disque vu de la Terre : projection orthographique, phase de Lambert, anneaux.
 
 use image::{Rgba, RgbaImage};
+use rayon::prelude::*;
 
 use crate::bodies::{self, AXIS_REACH, CANVAS_MARGIN, HeightMap, RingZone};
 use crate::ephemeris::{Orientation, Vec3};
@@ -37,7 +38,6 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
         size = half * 2 + 1;
     }
     let size_u = size as u32;
-    let mut img = RgbaImage::new(size_u, size_u);
     let center = f64::from(half);
 
     let polar = (1.0 - input.flattening).clamp(0.05, 1.0);
@@ -46,18 +46,30 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
     let sun_b = to_body(input.orientation, input.orientation.to_sun);
     let observer_b = to_body(input.orientation, input.orientation.to_observer);
 
-    for y in 0..size_u {
-        for x in 0..size_u {
-            let dx = (f64::from(x) - center) / eq_radius_px;
-            let dy = (center - f64::from(y)) / eq_radius_px;
-            let sky = cam.right * dx + cam.up * dy;
-            let sky_b = to_body(input.orientation, sky);
-            let rgb = pixel_color(input, sky_b, los_b, sun_b, observer_b, polar, eq_radius_px);
-            if let Some(rgb) = rgb {
-                img.put_pixel(x, y, Rgba([rgb[0], rgb[1], rgb[2], 255]));
+    let mut raw = vec![0u8; (size_u as usize) * (size_u as usize) * 4];
+    let row_bytes = (size_u as usize) * 4;
+    raw.par_chunks_mut(row_bytes)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let y = y as u32;
+            for x in 0..size_u {
+                let dx = (f64::from(x) - center) / eq_radius_px;
+                let dy = (center - f64::from(y)) / eq_radius_px;
+                let sky = cam.right * dx + cam.up * dy;
+                let sky_b = to_body(input.orientation, sky);
+                let rgb = pixel_color(input, sky_b, los_b, sun_b, observer_b, polar, eq_radius_px);
+                if let Some(rgb) = rgb {
+                    let i = (x as usize) * 4;
+                    row[i] = rgb[0];
+                    row[i + 1] = rgb[1];
+                    row[i + 2] = rgb[2];
+                    row[i + 3] = 255;
+                }
             }
-        }
-    }
+        });
+
+    let mut img = RgbaImage::from_raw(size_u, size_u, raw)
+        .expect("buffer sized for RgbaImage");
 
     if input.draw_axis {
         draw_axis(
