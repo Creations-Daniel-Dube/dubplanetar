@@ -10,7 +10,7 @@ use crate::bodies::{self, Body, HeightMap};
 use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
-use crate::state::{self, Observation, Viewpoint};
+use crate::state::{self, Observation};
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -120,15 +120,6 @@ impl Panel for MoonPanel {
         place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom);
 
         let real = observation.real_vision;
-        let lon = vision::longitude_deg(observation.when);
-        let backdrop = if real {
-            vision::sky_behind(Body::Moon, Viewpoint::Earth, &app, jd, lon)
-        } else {
-            None
-        };
-        if let Some(sky) = backdrop {
-            painter.rect_filled(room, 0.0, sky.color);
-        }
 
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let side_px = f64::from(room.width().min(room.height())) * ppp;
@@ -162,19 +153,6 @@ impl Panel for MoonPanel {
             let factor = (desired / cached_radius) as f32;
             let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
             let image_rect = egui::Rect::from_center_size(room.center(), display);
-            if let Some(gain) = grade {
-                let radius = display.x * 0.5 / Body::Moon.canvas_extent() as f32;
-                let clip = ui.painter().with_clip_rect(room);
-                vision::paint_glare(
-                    &clip,
-                    ui.ctx(),
-                    image_rect.center(),
-                    radius,
-                    gain,
-                    app.illuminated,
-                    vision::glare_of(Body::Moon, gain, app.illuminated),
-                );
-            }
             ui.painter().with_clip_rect(room).image(
                 cached.texture.id(),
                 image_rect,
@@ -188,12 +166,7 @@ impl Panel for MoonPanel {
                 hover.on_hover_text(tooltip(&app));
             }
         }
-        paint_labels(
-            &painter,
-            content,
-            &app,
-            backdrop.is_some_and(|sky| sky.bright),
-        );
+        paint_labels(&painter, content, &app);
         if busy {
             raster_pump::paint_busy(ui.painter(), content);
         }
@@ -466,19 +439,9 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     );
 }
 
-fn paint_labels(painter: &egui::Painter, full: egui::Rect, app: &Appearance, bright_sky: bool) {
+fn paint_labels(painter: &egui::Painter, full: egui::Rect, app: &Appearance) {
     let x = full.center().x;
     let y = full.bottom() - LABEL_H;
-    if bright_sky {
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(x - 88.0, y - 4.0),
-                egui::pos2(x + 88.0, y + 56.0),
-            ),
-            6.0,
-            egui::Color32::from_rgba_unmultiplied(4, 8, 24, 220),
-        );
-    }
     let arcmin = app.eq_diameter_arcsec / 60.0;
     painter.text(
         egui::pos2(x, y),

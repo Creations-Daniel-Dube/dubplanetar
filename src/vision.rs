@@ -1,17 +1,14 @@
-//! Luminosité d'un télescope de 305 mm et ciel derrière l'objet.
+//! Luminosité d'un télescope de 305 mm pour les disques à l'écran.
 //!
 //! L'ouverture collecte environ 1 800 fois plus de lumière qu'une pupille de 7 mm.
-//! Mercure et Vénus saturent : disque blanc, halo large, limbe fondu. Jupiter,
-//! Saturne et la Lune restent très clairs, avec assez de contraste pour les bandes
-//! et les mers. Uranus reste un disque vert, Neptune un disque bleu plus sombre.
-//! Le Soleil garde la couleur de sa photo sous une auréole très claire.
+//! Mercure et Vénus saturent : disque blanc, limbe fondu. Jupiter, Saturne et la Lune
+//! restent très clairs, avec assez de contraste pour les bandes et les mers. Uranus
+//! reste un disque vert, Neptune un disque bleu plus sombre.
 
-use chrono::{DateTime, Local};
 use image::{RgbaImage, imageops::rotate180};
 
 use crate::bodies::Body;
 use crate::ephemeris::{self, Appearance};
-use crate::state::Viewpoint;
 
 /// Brillance de surface de référence, en mag/″², voisine du disque de Neptune.
 const SB_REF: f64 = 9.5;
@@ -20,20 +17,10 @@ const GAIN_AT_REF: f64 = 1.50;
 /// Au-dessus de 1, les objets brillants montent plus vite que le flux.
 /// Le contraste d'albédo est rendu plus bas, dans la courbe, pas ici.
 const GAIN_GAMMA: f64 = 1.40;
-/// Site du ciel terrestre. La longitude vient du fuseau de l'heure locale.
-const SITE_LATITUDE_DEG: f64 = 45.0;
 /// Distance moyenne de la Lune, en UA.
 const MEAN_MOON_AU: f64 = 384_400.0 / 149_597_870.7;
 /// Au-delà, un point de satellite disparaît, comme à l'oculaire.
 const POINT_MAG_LIMIT: f64 = 16.0;
-
-/// Fond immédiatement derrière un disque.
-#[derive(Clone, Copy, Debug)]
-pub struct Sky {
-    pub color: egui::Color32,
-    /// Assez clair pour poser les textes sur une plaque sombre.
-    pub bright: bool,
-}
 
 /// Magnitude visuelle. `r_au` est la distance au Soleil, `delta_au` celle à l'observateur.
 ///
@@ -353,173 +340,13 @@ fn peak_of(gain: f64) -> f64 {
     (slow * (1.0 - w) + 0.992 * w).clamp(0.0, 0.992)
 }
 
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn rec709(rgb: [f64; 3]) -> f64 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-}
-
-/// Halo derrière le disque. Le limbe lui-même est adouci dans `present_disk`.
-pub fn paint_glare(
-    painter: &egui::Painter,
-    ctx: &egui::Context,
-    center: egui::Pos2,
-    radius: f32,
-    gain: f64,
-    illuminated: f64,
-    glare: Glare,
-) {
-    if glare == Glare::None || radius < 1.0 || illuminated < 0.02 {
-        return;
-    }
-    let lit = illuminated.sqrt().clamp(0.0, 1.0);
-    match glare {
-        Glare::Wash => {
-            let outer = (radius * 5.6).max(56.0);
-            let wide = (205.0 * lit).round().clamp(0.0, 255.0) as u8;
-            paint_wash_disc(
-                painter,
-                ctx,
-                center,
-                outer,
-                egui::Color32::from_rgba_unmultiplied(255, 236, 200, wide),
-            );
-            let core = (radius * 2.35).max(30.0);
-            let hot = (255.0 * lit).round().clamp(0.0, 255.0) as u8;
-            paint_wash_disc(
-                painter,
-                ctx,
-                center,
-                core,
-                egui::Color32::from_rgba_unmultiplied(255, 252, 238, hot),
-            );
-        }
-        Glare::Soft => {
-            let spread = (2.35 + 0.36 * (gain.max(1.0) as f32).ln()).clamp(2.35, 4.2);
-            let alpha = (200.0 * lit).round().clamp(0.0, 255.0) as u8;
-            paint_soft_disc(
-                painter,
-                ctx,
-                center,
-                radius * spread,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
-            );
-        }
-        Glare::None => {}
-    }
-}
-
-/// Auréole derrière la photo du Soleil. Le disque reste par-dessus.
-pub fn paint_sun_aureole(
-    painter: &egui::Painter,
-    ctx: &egui::Context,
-    center: egui::Pos2,
-    radius: f32,
-) {
-    if radius < 1.0 {
-        return;
-    }
-    paint_soft_disc(
-        painter,
-        ctx,
-        center,
-        radius * 7.2,
-        egui::Color32::from_rgba_unmultiplied(255, 214, 150, 210),
-    );
-    paint_soft_disc(
-        painter,
-        ctx,
-        center,
-        radius * 3.6,
-        egui::Color32::from_rgba_unmultiplied(255, 236, 190, 235),
-    );
-    paint_soft_disc(
-        painter,
-        ctx,
-        center,
-        radius * 1.85,
-        egui::Color32::from_rgba_unmultiplied(255, 250, 230, 255),
-    );
-}
-
-/// Voile blanc chaud sur la photo. Le centre brûle, l'orange reste vers le limbe.
-pub fn paint_sun_veil(
-    painter: &egui::Painter,
-    ctx: &egui::Context,
-    center: egui::Pos2,
-    radius: f32,
-) {
-    if radius < 1.0 {
-        return;
-    }
-    paint_soft_disc(
-        painter,
-        ctx,
-        center,
-        radius * 1.22,
-        egui::Color32::from_rgba_unmultiplied(255, 252, 240, 188),
-    );
-}
-
-/// Disque dont l'alpha suit une gaussienne, du centre vers le bord.
-pub fn paint_soft_disc(
-    painter: &egui::Painter,
-    ctx: &egui::Context,
-    center: egui::Pos2,
-    radius: f32,
-    tint: egui::Color32,
-) {
-    if radius < 1.0 || tint.a() == 0 {
-        return;
-    }
-    let tex = glow_texture(ctx);
-    let side = radius * 2.0;
-    painter.image(
-        tex.id(),
-        egui::Rect::from_center_size(center, egui::vec2(side, side)),
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        tint,
-    );
-}
-
-/// Halo de Mercure et Vénus. Le bord du carré de texture est transparent, et le
-/// disque reste dans le cadre : un halo plus grand que la case est ramené à elle
-/// au lieu d'y être coupé en rectangle.
-pub fn paint_wash_disc(
-    painter: &egui::Painter,
-    ctx: &egui::Context,
-    center: egui::Pos2,
-    radius: f32,
-    tint: egui::Color32,
-) {
-    if radius < 1.0 || tint.a() == 0 {
-        return;
-    }
-    let room = room_for_disc(painter, center);
-    let (radius, fills_room) = if radius <= room {
-        (radius, false)
-    } else {
-        (room, true)
-    };
-    if radius < 1.0 {
-        return;
-    }
-    let tex = wash_glow_texture(ctx, fills_room);
-    let side = radius * 2.0;
-    painter.image(
-        tex.id(),
-        egui::Rect::from_center_size(center, egui::vec2(side, side)),
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        tint,
-    );
-}
-
-/// Plus petite distance du centre au bord du clip, moins un pixel.
-fn room_for_disc(painter: &egui::Painter, center: egui::Pos2) -> f32 {
-    let clip = painter.clip_rect();
-    let room = (center.x - clip.left())
-        .min(clip.right() - center.x)
-        .min(center.y - clip.top())
-        .min(clip.bottom() - center.y);
-    room - 1.0
 }
 
 /// Frange claire dans la marge transparente. `Wash` voile aussi la face éclairée.
@@ -648,100 +475,6 @@ fn sample_blur(buf: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
     top * (1.0 - ty) + bottom * ty
 }
 
-fn glow_texture(ctx: &egui::Context) -> egui::TextureHandle {
-    let id = egui::Id::unique("vision-gaussian-glow");
-    if let Some(tex) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
-        return tex;
-    }
-    let tex = ctx.load_texture(
-        "vision-gaussian-glow",
-        gaussian_image(),
-        egui::TextureOptions::LINEAR,
-    );
-    ctx.data_mut(|data| data.insert_temp(id, tex.clone()));
-    tex
-}
-
-/// `fills_room` : le halo a été ramené à la case. Il reste clair près du limbe,
-/// puis s'éteint avant le bord. Sinon, même gaussienne que les autres disques,
-/// avec un fondu à la place du carré.
-fn wash_glow_texture(ctx: &egui::Context, fills_room: bool) -> egui::TextureHandle {
-    let name = if fills_room {
-        "vision-wash-room"
-    } else {
-        "vision-wash-glow"
-    };
-    let id = egui::Id::unique(name);
-    if let Some(tex) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
-        return tex;
-    }
-    let (fade_start, sigma_frac) = if fills_room {
-        (0.70_f32, 0.85_f32)
-    } else {
-        (0.88_f32, 0.46_f32)
-    };
-    let tex = ctx.load_texture(
-        name,
-        radial_glow(fade_start, sigma_frac),
-        egui::TextureOptions::LINEAR,
-    );
-    ctx.data_mut(|data| data.insert_temp(id, tex.clone()));
-    tex
-}
-
-fn gaussian_image() -> egui::ColorImage {
-    const N: usize = 512;
-    let mut raw = vec![0_u8; N * N * 4];
-    let half = (N as f32 - 1.0) * 0.5;
-    let sigma = half * 0.46;
-    let inv = 1.0 / (2.0 * sigma * sigma);
-    for y in 0..N {
-        for x in 0..N {
-            let dx = x as f32 - half;
-            let dy = y as f32 - half;
-            let g = (-(dx * dx + dy * dy) * inv).exp();
-            let dither = f32::from(BAYER[(y & 7) * 8 + (x & 7)]) / 64.0 - 0.5;
-            let a = (g * 255.0 + dither).round().clamp(0.0, 255.0) as u8;
-            let i = (y * N + x) * 4;
-            raw[i] = 255;
-            raw[i + 1] = 255;
-            raw[i + 2] = 255;
-            raw[i + 3] = a;
-        }
-    }
-    egui::ColorImage::from_rgba_unmultiplied([N, N], &raw)
-}
-
-/// Gaussienne radiale, nulle sur le bord du carré et dans les coins.
-fn radial_glow(fade_start: f32, sigma_frac: f32) -> egui::ColorImage {
-    const N: usize = 512;
-    let mut raw = vec![0_u8; N * N * 4];
-    let half = (N as f32 - 1.0) * 0.5;
-    let sigma = half * sigma_frac;
-    let inv = 1.0 / (2.0 * sigma * sigma);
-    for y in 0..N {
-        for x in 0..N {
-            let dx = x as f32 - half;
-            let dy = y as f32 - half;
-            let u = (dx * dx + dy * dy).sqrt() / half;
-            let fade = 1.0 - smoothstep_f(fade_start, 1.0, u);
-            let g = (-(dx * dx + dy * dy) * inv).exp();
-            let a = if fade <= 0.0 {
-                0
-            } else {
-                let dither = f32::from(BAYER[(y & 7) * 8 + (x & 7)]) / 64.0 - 0.5;
-                (g * fade * 255.0 + dither).round().clamp(0.0, 255.0) as u8
-            };
-            let i = (y * N + x) * 4;
-            raw[i] = 255;
-            raw[i + 1] = 255;
-            raw[i + 2] = 255;
-            raw[i + 3] = a;
-        }
-    }
-    egui::ColorImage::from_rgba_unmultiplied([N, N], &raw)
-}
-
 fn smoothstep_f(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -753,100 +486,6 @@ const BAYER: [u8; 64] = [
     28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47,
     7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
-
-/// Longitude est, en degrés, déduite du fuseau de l'heure locale (15° par heure).
-pub fn longitude_deg(when: DateTime<Local>) -> f64 {
-    f64::from(when.offset().local_minus_utc()) / 3600.0 * 15.0
-}
-
-/// Ciel terrestre derrière `body`. `None` si l'observateur n'est pas la Terre
-/// (la Lune reste géocentrique et garde ce ciel).
-pub fn sky_behind(
-    body: Body,
-    viewpoint: Viewpoint,
-    app: &Appearance,
-    jd: f64,
-    lon_deg: f64,
-) -> Option<Sky> {
-    if viewpoint != Viewpoint::Earth && body != Body::Moon {
-        return None;
-    }
-    let (sun_ra, sun_dec) = ephemeris::sun_radec(jd);
-    let alt = altitude_deg(jd, lon_deg, sun_ra, sun_dec);
-    let elong = elongation_deg(app.ra_rad, app.dec_rad, sun_ra, sun_dec);
-    Some(terrestrial_sky(alt, elong))
-}
-
-pub fn terrestrial_sky(sun_alt_deg: f64, elongation_deg: f64) -> Sky {
-    let night = [4.0, 8.0, 20.0];
-    let deep = [16.0, 28.0, 64.0];
-    let day_blue = [122.0, 170.0, 216.0];
-    let day_white = [238.0, 242.0, 246.0];
-    let dusk = [255.0, 156.0, 78.0];
-
-    let day_up = smoothstep(0.0, 10.0, sun_alt_deg);
-    let twilight_fill = smoothstep(-18.0, -1.0, sun_alt_deg) * (1.0 - day_up);
-    let elong = elongation_deg.clamp(0.0, 180.0);
-    let near = (-(elong / 24.0).powi(2)).exp();
-    let glow = near * (-((sun_alt_deg + 4.0) / 7.5).powi(2)).exp();
-
-    let mut rgb = night;
-    rgb = mix(rgb, deep, twilight_fill * 0.9);
-    rgb = mix(rgb, day_blue, day_up * (1.0 - 0.72 * near));
-    rgb = mix(rgb, day_white, day_up * near);
-    rgb = mix(rgb, dusk, glow);
-
-    let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-    Sky {
-        color: rgb_u8(rgb),
-        bright: luma > 100.0,
-    }
-}
-
-/// Hauteur du Soleil, degrés. `lon_deg` est est-positive.
-pub fn altitude_deg(jd: f64, lon_deg: f64, ra: f64, dec: f64) -> f64 {
-    let lst = gmst_rad(jd) + lon_deg.to_radians();
-    let ha = lst - ra;
-    altitude_from_hour_angle(SITE_LATITUDE_DEG, dec, ha)
-}
-
-pub fn altitude_from_hour_angle(lat_deg: f64, dec: f64, hour_angle: f64) -> f64 {
-    let lat = lat_deg.to_radians();
-    let sin_alt = lat.sin() * dec.sin() + lat.cos() * dec.cos() * hour_angle.cos();
-    sin_alt.clamp(-1.0, 1.0).asin().to_degrees()
-}
-
-pub fn elongation_deg(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
-    let cos_e = dec1.sin() * dec2.sin() + dec1.cos() * dec2.cos() * (ra1 - ra2).cos();
-    cos_e.clamp(-1.0, 1.0).acos().to_degrees()
-}
-
-fn gmst_rad(jd: f64) -> f64 {
-    let d = jd - 2_451_545.0;
-    let t = d / 36_525.0;
-    let deg =
-        280.460_618_37 + 360.985_647_366_29 * d + 0.000_387_933 * t * t - t * t * t / 38_710_000.0;
-    deg.rem_euclid(360.0).to_radians()
-}
-
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-    let t = t.clamp(0.0, 1.0);
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-
-fn rgb_u8(rgb: [f64; 3]) -> egui::Color32 {
-    let ch = |c: f64| c.round().clamp(0.0, 255.0) as u8;
-    egui::Color32::from_rgb(ch(rgb[0]), ch(rgb[1]), ch(rgb[2]))
-}
 
 #[cfg(test)]
 mod tests {
@@ -897,34 +536,6 @@ mod tests {
         let moon_gain = disk_gain(surface_brightness(moon, 1_800.0, 1.0));
         let neptune = disk_gain(surface_brightness(7.8, 2.3, 1.0));
         assert!(moon_gain > neptune * 4.0, "{moon_gain} {neptune}");
-    }
-
-    #[test]
-    fn night_sky_is_black_and_daytime_near_the_sun_is_bright() {
-        let night = terrestrial_sky(-40.0, 170.0);
-        let day = terrestrial_sky(42.0, 8.0);
-        let dusk = terrestrial_sky(-5.0, 15.0);
-        assert!(luma(night.color) < 30.0, "nuit {}", luma(night.color));
-        assert!(!night.bright);
-        assert!(luma(day.color) > 150.0, "jour {}", luma(day.color));
-        assert!(day.bright);
-        assert!(luma(dusk.color) > luma(night.color) + 40.0);
-    }
-
-    #[test]
-    fn elongation_and_meridian_altitude() {
-        let same = elongation_deg(0.2, -0.3, 0.2, -0.3);
-        assert!(same.abs() < 1e-6);
-        let opposite = elongation_deg(0.0, 0.0, std::f64::consts::PI, 0.0);
-        assert!((opposite - 180.0).abs() < 1e-6);
-        let alt = altitude_from_hour_angle(45.0, 0.0, 0.0);
-        assert!((alt - 45.0).abs() < 1e-6, "{alt}");
-    }
-
-    #[test]
-    fn gmst_at_j2000_matches_meeus() {
-        let deg = gmst_rad(2_451_545.0).to_degrees();
-        assert!((deg - 280.460_618_37).abs() < 1e-6, "{deg}");
     }
 
     #[test]
@@ -1012,20 +623,6 @@ mod tests {
         assert!(outside.a() > 15, "frange alpha {}", outside.a());
         let night = at(14, 24);
         assert!(luma(night) < 50.0, "nuit {}", luma(night));
-    }
-
-    #[test]
-    fn wash_glow_is_clear_on_the_square_border() {
-        for (fade, sigma) in [(0.88_f32, 0.46_f32), (0.70, 0.85)] {
-            let image = radial_glow(fade, sigma);
-            let n = image.size[0];
-            let at = |x: usize, y: usize| image.pixels[y * n + x].a();
-            assert_eq!(at(0, n / 2), 0, "milieu de bord fade {fade}");
-            assert_eq!(at(n - 1, n / 2), 0, "bord opposé fade {fade}");
-            assert_eq!(at(0, 0), 0, "coin fade {fade}");
-            assert_eq!(at(n - 1, n - 1), 0, "coin opposé fade {fade}");
-            assert!(at(n / 2, n / 2) > 250, "centre fade {fade}");
-        }
     }
 
     #[test]
