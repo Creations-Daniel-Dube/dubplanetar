@@ -153,9 +153,14 @@ pub fn outer_radius(zones: &[RingZone]) -> f64 {
 }
 
 pub fn texture_file(body: Body) -> Option<PathBuf> {
+    texture_file_stem(body.file_stem())
+}
+
+/// Carte nommée par son radical (`io`, `europa`, …), png/jpg/jpeg.
+pub fn texture_file_stem(stem: &str) -> Option<PathBuf> {
     for dir in texture_dirs() {
         for ext in ["png", "jpg", "jpeg"] {
-            let path = dir.join(format!("{}.{ext}", body.file_stem()));
+            let path = dir.join(format!("{stem}.{ext}"));
             if path.is_file() {
                 return Some(path);
             }
@@ -166,7 +171,11 @@ pub fn texture_file(body: Body) -> Option<PathBuf> {
 
 /// `(secondes depuis l'époque unix, taille)` pour le cache. `None` s'il n'y a pas de fichier.
 pub fn texture_stamp(body: Body) -> Option<(u64, u64)> {
-    let path = texture_file(body)?;
+    texture_stamp_stem(body.file_stem())
+}
+
+pub fn texture_stamp_stem(stem: &str) -> Option<(u64, u64)> {
+    let path = texture_file_stem(stem)?;
     let meta = std::fs::metadata(&path).ok()?;
     let secs = meta
         .modified()
@@ -178,7 +187,11 @@ pub fn texture_stamp(body: Body) -> Option<(u64, u64)> {
 }
 
 pub fn load_texture(body: Body) -> Option<RgbaImage> {
-    let path = texture_file(body)?;
+    load_texture_stem(body.file_stem())
+}
+
+pub fn load_texture_stem(stem: &str) -> Option<RgbaImage> {
+    let path = texture_file_stem(stem)?;
     load_path(&path).or_else(|| {
         eprintln!("Photo illisible : {}", path.display());
         None
@@ -318,6 +331,16 @@ mod tests {
     fn stamp_tracks_presence() {
         let present = texture_file(Body::Mercury).is_some();
         assert_eq!(texture_stamp(Body::Mercury).is_some(), present);
+    }
+
+    #[test]
+    fn galilean_maps_are_present() {
+        for stem in ["io", "europa", "ganymede", "callisto"] {
+            assert!(
+                texture_file_stem(stem).is_some(),
+                "carte manquante : {stem}"
+            );
+        }
     }
 
     #[test]

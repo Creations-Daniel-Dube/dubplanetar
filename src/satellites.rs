@@ -7,7 +7,7 @@
 //! sous la minute d'arc. VSOP87 ne donne que la planète.
 
 use crate::bodies::Body;
-use crate::ephemeris::{self, Appearance, Vec3};
+use crate::ephemeris::{self, Appearance, Orientation, Vec3};
 
 const AU_KM: f64 = 149_597_870.7;
 const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
@@ -38,6 +38,21 @@ pub struct Satellite {
     /// Derrière le disque ou dans l'ombre de la planète.
     pub hidden: bool,
     pub shadow: Option<Shadow>,
+    /// Radical du fichier `assets/textures/{stem}.png|jpg`, s'il existe.
+    pub texture_stem: Option<&'static str>,
+    /// Repère du globe (méridien 0° vers la planète pour les cartes synchrones).
+    pub orientation: Orientation,
+}
+
+/// Radical de la carte équirectangulaire, selon le nom affiché.
+pub fn texture_stem_for(name: &str) -> Option<&'static str> {
+    match name {
+        "Io" => Some("io"),
+        "Europe" => Some("europa"),
+        "Ganymède" => Some("ganymede"),
+        "Callisto" => Some("callisto"),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +185,30 @@ fn place_moon(
         magnitude,
         hidden,
         shadow,
+        texture_stem: texture_stem_for(moon.name),
+        orientation: locked_moon_orientation(app, moon.pos_km),
+    }
+}
+
+/// Méridien 0° face à la planète (cartes USGS des Galileéns), pôle = pôle de la planète.
+fn locked_moon_orientation(app: &Appearance, pos_km: Vec3) -> Orientation {
+    let z_axis = app.orientation.z_axis;
+    let toward_planet = (-pos_km).normalized();
+    let mut x = toward_planet - z_axis * toward_planet.dot(z_axis);
+    if x.length() < 1e-8 {
+        x = app.orientation.x_axis - z_axis * app.orientation.x_axis.dot(z_axis);
+        if x.length() < 1e-8 {
+            x = app.orientation.x_axis;
+        }
+    }
+    let x_axis = x.normalized();
+    let y_axis = z_axis.cross(x_axis).normalized();
+    Orientation {
+        x_axis,
+        y_axis,
+        z_axis,
+        to_observer: app.orientation.to_observer,
+        to_sun: app.orientation.to_sun,
     }
 }
 
@@ -1036,6 +1075,21 @@ mod tests {
             (radii - 3.45).abs() < 0.08,
             "Io à {radii:.3} rayons, attendu 3,45"
         );
+    }
+
+    #[test]
+    fn galilean_moons_expose_texture_stems() {
+        let moons = system(Body::Jupiter, J2000_JD).unwrap();
+        for (name, stem) in [
+            ("Io", "io"),
+            ("Europe", "europa"),
+            ("Ganymède", "ganymede"),
+            ("Callisto", "callisto"),
+        ] {
+            let moon = moons.moons.iter().find(|m| m.name == name).unwrap();
+            assert_eq!(moon.texture_stem, Some(stem));
+            assert!((moon.orientation.z_axis.length() - 1.0).abs() < 1e-9);
+        }
     }
 
     #[test]
