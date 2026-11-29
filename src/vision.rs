@@ -208,6 +208,137 @@ pub fn present_disk(
     egui::ColorImage::from_rgba_unmultiplied(size, &pixels)
 }
 
+/// Blanc d'entrée Affinity. Un canal à 68 % devient blanc.
+const EYEPIECE_WHITE: f64 = 0.68;
+/// Gamma Affinity. Sous 1, les tons montent : `sortie = t ^ gamma`.
+const EYEPIECE_GAMMA: f64 = 0.602;
+/// Écart-type du flou, en pixels de la texture.
+const EYEPIECE_SIGMA: f32 = 0.9;
+/// Demi-largeur du noyau. Au-delà de 2 px le poids est négligeable.
+const EYEPIECE_RADIUS: i32 = 2;
+
+/// Fini oculaire sur le disque déjà gradué.
+///
+/// Flou gaussien de 0,9 px, puis niveaux Affinity sur chaque canal affiché.
+/// Un pixel transparent compte comme du noir pour le flou et n'est pas réécrit.
+pub fn eyepiece(image: &mut egui::ColorImage) {
+    let [width, height] = image.size;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let mut src = vec![0.0_f32; width * height * 3];
+    for (i, px) in image.pixels.iter().enumerate() {
+        if px.a() == 0 {
+            continue;
+        }
+        let base = i * 3;
+        src[base] = f32::from(px.r()) / 255.0;
+        src[base + 1] = f32::from(px.g()) / 255.0;
+        src[base + 2] = f32::from(px.b()) / 255.0;
+    }
+    let blurred = gaussian_rgb(&src, width, height);
+    for (i, px) in image.pixels.iter_mut().enumerate() {
+        let alpha = px.a();
+        if alpha == 0 {
+            continue;
+        }
+        let base = i * 3;
+        *px = egui::Color32::from_rgba_unmultiplied(
+            level_byte(blurred[base]),
+            level_byte(blurred[base + 1]),
+            level_byte(blurred[base + 2]),
+            alpha,
+        );
+    }
+}
+
+fn level_byte(channel: f32) -> u8 {
+    let y = ocular_level(f64::from(channel));
+    (y * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// `sortie = clamp(entrée / 0,68, 0, 1) ^ 0,602`, sur un canal déjà affiché (0–1).
+fn ocular_level(channel: f64) -> f64 {
+    let t = (channel / EYEPIECE_WHITE).clamp(0.0, 1.0);
+    t.powf(EYEPIECE_GAMMA)
+}
+
+fn gaussian_kernel() -> [f32; 5] {
+    let mut weights = [0.0_f32; 5];
+    let mut sum = 0.0;
+    for offset in -EYEPIECE_RADIUS..=EYEPIECE_RADIUS {
+        let x = offset as f32 / EYEPIECE_SIGMA;
+        let weight = (-0.5 * x * x).exp();
+        weights[(offset + EYEPIECE_RADIUS) as usize] = weight;
+        sum += weight;
+    }
+    for weight in &mut weights {
+        *weight /= sum;
+    }
+    weights
+}
+
+fn gaussian_rgb(src: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let kernel = gaussian_kernel();
+    let mut horizontal = vec![0.0_f32; src.len()];
+    blur_rgb_axis(
+        src,
+        &mut horizontal,
+        width,
+        height,
+        &kernel,
+        EYEPIECE_RADIUS,
+        true,
+    );
+    let mut out = vec![0.0_f32; src.len()];
+    blur_rgb_axis(
+        &horizontal,
+        &mut out,
+        width,
+        height,
+        &kernel,
+        EYEPIECE_RADIUS,
+        false,
+    );
+    out
+}
+
+fn blur_rgb_axis(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: i32,
+    horizontal: bool,
+) {
+    let extent = if horizontal { width } else { height };
+    for y in 0..height {
+        for x in 0..width {
+            let mut acc = [0.0_f32; 3];
+            for (k, weight) in kernel.iter().enumerate() {
+                let sample = if horizontal { x } else { y } as i32 + k as i32 - radius;
+                if sample < 0 || sample >= extent as i32 {
+                    continue;
+                }
+                let (sx, sy) = if horizontal {
+                    (sample as usize, y)
+                } else {
+                    (x, sample as usize)
+                };
+                let i = (sy * width + sx) * 3;
+                for channel in 0..3 {
+                    acc[channel] += src[i + channel] * weight;
+                }
+            }
+            let o = (y * width + x) * 3;
+            dst[o] = acc[0];
+            dst[o + 1] = acc[1];
+            dst[o + 2] = acc[2];
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn tone_channel(channel: u8, gain: f64) -> u8 {
     let y = tone_luma(f64::from(channel) / 255.0, gain, 0.0);
@@ -663,5 +794,36 @@ mod tests {
         assert!(dim < 130, "{dim}");
         assert!(bright > dim + 80, "{bright} {dim}");
         assert_eq!(tone_channel(0, 80.0), 0);
+    }
+
+    fn level_u8(channel: u8) -> u8 {
+        (ocular_level(f64::from(channel) / 255.0) * 255.0).round() as u8
+    }
+
+    #[test]
+    fn ocular_levels_lift_gray_toward_white_and_keep_black() {
+        assert_eq!(level_u8(160), 243);
+        assert_eq!(ocular_level(0.0), 0.0);
+        assert_eq!(level_u8(0), 0);
+    }
+
+    #[test]
+    fn ocular_levels_wash_mars_red_toward_pink() {
+        assert_eq!(level_u8(231), 255, "le rouge colle au blanc");
+        let green = level_u8(154);
+        let blue = level_u8(132);
+        assert!(green > 154, "vert {green}");
+        assert!(blue > 132, "bleu {blue}");
+        assert_eq!((green, blue), (237, 216));
+    }
+
+    #[test]
+    fn eyepiece_leaves_transparent_pixels_clear() {
+        let mut image = egui::ColorImage::filled([3, 1], egui::Color32::TRANSPARENT);
+        image.pixels[1] = egui::Color32::from_rgb(160, 160, 160);
+        eyepiece(&mut image);
+        assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
+        assert_eq!(image.pixels[2], egui::Color32::TRANSPARENT);
+        assert_eq!(image.pixels[1].a(), 255);
     }
 }
