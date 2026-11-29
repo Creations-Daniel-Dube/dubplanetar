@@ -17,6 +17,8 @@ const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 
 pub struct SatelliteWindow {
     zoom: f64,
+    pan_east_arcsec: f64,
+    pan_north_arcsec: f64,
     shown: Option<Body>,
     pump: RasterPump,
     token: u64,
@@ -59,6 +61,8 @@ impl SatelliteWindow {
     pub fn new() -> Self {
         Self {
             zoom: 1.0,
+            pan_east_arcsec: 0.0,
+            pan_north_arcsec: 0.0,
             shown: None,
             pump: RasterPump::new(),
             token: 0,
@@ -88,6 +92,8 @@ impl SatelliteWindow {
         if self.shown != Some(planet) {
             self.shown = Some(planet);
             self.zoom = 1.0;
+            self.pan_east_arcsec = 0.0;
+            self.pan_north_arcsec = 0.0;
         }
         let mut open = true;
         let title = format!("{} et ses satellites", planet.name_fr());
@@ -149,7 +155,7 @@ impl SatelliteWindow {
         };
         ui.label(
             egui::RichText::new(format!(
-                "{north}. Molette pour zoomer. La croix ou Échap ferment la fenêtre."
+                "{north}. Molette pour zoomer, glisser pour déplacer. La croix ou Échap ferment la fenêtre."
             ))
             .color(DIM)
             .size(13.0),
@@ -158,7 +164,7 @@ impl SatelliteWindow {
         if sky.width() < 40.0 || sky.height() < 40.0 {
             return;
         }
-        let response = ui.allocate_rect(sky, egui::Sense::hover());
+        let response = ui.allocate_rect(sky, egui::Sense::click_and_drag());
         let Some(system) = system else {
             return;
         };
@@ -178,6 +184,21 @@ impl SatelliteWindow {
             }
         }
         let scale = base * self.zoom;
+        let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
+        let sign_f = f64::from(sign);
+        let pan_limit = field * 0.5;
+        if response.dragged_by(egui::PointerButton::Primary) && scale > 0.0 {
+            let delta = response.drag_delta();
+            self.pan_east_arcsec += f64::from(delta.x) / (sign_f * scale);
+            self.pan_north_arcsec += f64::from(delta.y) / (sign_f * scale);
+        }
+        self.pan_east_arcsec = self.pan_east_arcsec.clamp(-pan_limit, pan_limit);
+        self.pan_north_arcsec = self.pan_north_arcsec.clamp(-pan_limit, pan_limit);
+        if response.dragged_by(egui::PointerButton::Primary) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let radius_px = quantize_radius(app.eq_diameter_arcsec * 0.5 * scale * ppp);
         let real = observation.real_vision;
@@ -204,7 +225,11 @@ impl SatelliteWindow {
                 .request_repaint_after(std::time::Duration::from_millis(40));
         }
         let painter = ui.painter().clone();
-        let center = sky.center();
+        let center = sky.center()
+            + egui::vec2(
+                (sign_f * self.pan_east_arcsec * scale) as f32,
+                (sign_f * self.pan_north_arcsec * scale) as f32,
+            );
         if real {
             painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
         }
@@ -220,7 +245,6 @@ impl SatelliteWindow {
                 egui::Color32::WHITE,
             );
         }
-        let sign = if observation.north_down { 1.0 } else { -1.0 };
         for moon in &system.moons {
             if let Some(shadow) = moon.shadow {
                 paint_shadow(&painter, center, sign, scale, &shadow);

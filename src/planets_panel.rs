@@ -256,13 +256,16 @@ impl PlanetsPanel {
             if let Some(cached) = self.cache.get_mut(body) {
                 if cached.key == key {
                     if cached.north_down != north_down || cached.grade_q != grade_q {
-                        let color = vision::present_disk(
+                        let mut color = vision::present_disk(
                             &cached.north_up,
                             north_down,
                             grade,
                             vision::cast_of(*body),
                             vision::Glare::None,
                         );
+                        if grade.is_some() {
+                            vision::eyepiece(&mut color);
+                        }
                         cached.texture.set(color, egui::TextureOptions::LINEAR);
                         cached.north_down = north_down;
                         cached.grade_q = grade_q;
@@ -334,13 +337,16 @@ impl PlanetsPanel {
         grade: Option<f64>,
         north_up: RgbaImage,
     ) {
-        let color = vision::present_disk(
+        let mut color = vision::present_disk(
             &north_up,
             north_down,
             grade,
             vision::cast_of(body),
             vision::Glare::None,
         );
+        if grade.is_some() {
+            vision::eyepiece(&mut color);
+        }
         let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
         if let Some(cached) = self.cache.get_mut(&body) {
             cached.texture.set(color, egui::TextureOptions::LINEAR);

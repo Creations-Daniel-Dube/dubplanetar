@@ -10,7 +10,7 @@ use crate::bodies::{self, Body, HeightMap};
 use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
-use crate::state::{self, Observation, Viewpoint};
+use crate::state::{self, Observation};
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -30,6 +30,7 @@ const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct MoonPanel {
     zoom: f64,
+    pan: egui::Vec2,
     map_stamp: Option<(u64, u64)>,
     map_loaded: bool,
     map: Option<Arc<RgbaImage>>,
@@ -45,6 +46,7 @@ impl Default for MoonPanel {
     fn default() -> Self {
         Self {
             zoom: 1.0,
+            pan: egui::Vec2::ZERO,
             map_stamp: None,
             map_loaded: false,
             map: None,
@@ -100,8 +102,18 @@ impl Panel for MoonPanel {
         paint_header(&painter, full, observation);
 
         let room = image_room(content);
-        let hover = ui.interact(room, ui.scope_id().with("moon-zoom"), egui::Sense::hover());
+        let hover = ui.interact(
+            room,
+            ui.scope_id().with("moon-zoom"),
+            egui::Sense::click_and_drag(),
+        );
         magnify(ui, hover.hovered(), &mut self.zoom, ZOOM_MAX);
+        if hover.dragged_by(egui::PointerButton::Primary) {
+            self.pan += hover.drag_delta();
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if hover.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
 
         ui.put(
             egui::Rect::from_min_size(
@@ -117,18 +129,9 @@ impl Panel for MoonPanel {
             ),
             egui::Checkbox::new(&mut observation.show_pole_axis, "Axe du pôle"),
         );
-        place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom);
+        place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom, &mut self.pan);
 
         let real = observation.real_vision;
-        let lon = vision::longitude_deg(observation.when);
-        let backdrop = if real {
-            vision::sky_behind(Body::Moon, Viewpoint::Earth, &app, jd, lon)
-        } else {
-            None
-        };
-        if let Some(sky) = backdrop {
-            painter.rect_filled(room, 0.0, sky.color);
-        }
 
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let side_px = f64::from(room.width().min(room.height())) * ppp;
@@ -161,20 +164,8 @@ impl Panel for MoonPanel {
             let desired = f64::from(base_radius) * self.zoom;
             let factor = (desired / cached_radius) as f32;
             let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
-            let image_rect = egui::Rect::from_center_size(room.center(), display);
-            if let Some(gain) = grade {
-                let radius = display.x * 0.5 / Body::Moon.canvas_extent() as f32;
-                let clip = ui.painter().with_clip_rect(room);
-                vision::paint_glare(
-                    &clip,
-                    ui.ctx(),
-                    image_rect.center(),
-                    radius,
-                    gain,
-                    app.illuminated,
-                    vision::glare_of(Body::Moon, gain, app.illuminated),
-                );
-            }
+            self.pan = clamp_pan(room, display, self.pan);
+            let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
             ui.painter().with_clip_rect(room).image(
                 cached.texture.id(),
                 image_rect,
@@ -188,12 +179,7 @@ impl Panel for MoonPanel {
                 hover.on_hover_text(tooltip(&app));
             }
         }
-        paint_labels(
-            &painter,
-            content,
-            &app,
-            backdrop.is_some_and(|sky| sky.bright),
-        );
+        paint_labels(&painter, content, &app);
         if busy {
             raster_pump::paint_busy(ui.painter(), content);
         }
@@ -416,8 +402,8 @@ fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
     )
 }
 
-fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64) {
-    let enabled = (*zoom - 1.0).abs() > 1.0e-3;
+fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: &mut egui::Vec2) {
+    let enabled = (*zoom - 1.0).abs() > 1.0e-3 || pan.length_sq() > 1.0e-6;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.add_enabled_ui(enabled, |ui| {
             if ui
@@ -425,9 +411,17 @@ fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64) {
                 .clicked()
             {
                 *zoom = 1.0;
+                *pan = egui::Vec2::ZERO;
             }
         });
     });
+}
+
+/// Borne le pan pour qu'une partie du disque reste visible dans `room`.
+fn clamp_pan(room: egui::Rect, display: egui::Vec2, pan: egui::Vec2) -> egui::Vec2 {
+    let max_x = ((display.x - room.width()) * 0.5).max(0.0);
+    let max_y = ((display.y - room.height()) * 0.5).max(0.0);
+    egui::vec2(pan.x.clamp(-max_x, max_x), pan.y.clamp(-max_y, max_y))
 }
 
 fn image_room(full: egui::Rect) -> egui::Rect {
@@ -453,9 +447,9 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
         LABEL,
     );
     let subtitle = if observation.north_down {
-        "Telle que vue dans un télescope, le Nord vers le bas. Molette pour zoomer."
+        "Telle que vue dans un télescope, le Nord vers le bas. Molette pour zoomer, glisser pour déplacer."
     } else {
-        "Telle que vue avec le Nord vers le haut. Molette pour zoomer."
+        "Telle que vue avec le Nord vers le haut. Molette pour zoomer, glisser pour déplacer."
     };
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
@@ -466,19 +460,9 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     );
 }
 
-fn paint_labels(painter: &egui::Painter, full: egui::Rect, app: &Appearance, bright_sky: bool) {
+fn paint_labels(painter: &egui::Painter, full: egui::Rect, app: &Appearance) {
     let x = full.center().x;
     let y = full.bottom() - LABEL_H;
-    if bright_sky {
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(x - 88.0, y - 4.0),
-                egui::pos2(x + 88.0, y + 56.0),
-            ),
-            6.0,
-            egui::Color32::from_rgba_unmultiplied(4, 8, 24, 220),
-        );
-    }
     let arcmin = app.eq_diameter_arcsec / 60.0;
     painter.text(
         egui::pos2(x, y),
@@ -557,5 +541,14 @@ mod tests {
         assert_eq!(capped, max_disk_radius());
         assert!(disk_fits(capped));
         assert!(!disk_fits(capped + 1));
+    }
+
+    #[test]
+    fn clamp_pan_zero_when_image_fits_and_limits_when_larger() {
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let fits = clamp_pan(room, egui::vec2(200.0, 200.0), egui::vec2(50.0, 40.0));
+        assert_eq!(fits, egui::Vec2::ZERO);
+        let limited = clamp_pan(room, egui::vec2(600.0, 500.0), egui::vec2(200.0, -180.0));
+        assert_eq!(limited, egui::vec2(100.0, -100.0));
     }
 }
