@@ -1,6 +1,6 @@
 [package]
 name = "dubPlanetar"
-version = "0.7.4600"
+version = "0.7.4700"
 edition = "2024"
 
 [dependencies]

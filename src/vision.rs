@@ -217,6 +217,19 @@ const EYEPIECE_SIGMA: f32 = 0.9;
 /// Demi-largeur du noyau. Au-delà de 2 px le poids est négligeable.
 const EYEPIECE_RADIUS: i32 = 2;
 
+/// Noir d'entrée Affinity (Lune). Sous 5 %, le canal tombe à noir.
+const MOON_BLACK: f64 = 0.05;
+/// Blanc d'entrée Affinity (Lune). Un canal à 45 % devient blanc.
+const MOON_WHITE: f64 = 0.45;
+/// Flou de base Affinity, en pixels de la texture.
+const MOON_SOFT_SIGMA: f32 = 0.2;
+/// Demi-largeur du noyau de base. Au-delà de 1 px le poids est négligeable.
+const MOON_SOFT_RADIUS: i32 = 1;
+/// Opacité du calque Screen de glow Affinity.
+const MOON_GLOW_OPACITY: f32 = 0.63;
+/// Rayon du flou de glow à pleine résolution, en pixels.
+const MOON_GLOW_RADIUS_PX: f32 = 100.0;
+
 /// Fini oculaire sur le disque déjà gradué.
 ///
 /// Flou gaussien de 0,9 px, puis niveaux Affinity sur chaque canal affiché.
@@ -236,7 +249,7 @@ pub fn eyepiece(image: &mut egui::ColorImage) {
         src[base + 1] = f32::from(px.g()) / 255.0;
         src[base + 2] = f32::from(px.b()) / 255.0;
     }
-    let blurred = gaussian_rgb(&src, width, height);
+    let blurred = gaussian_rgb(&src, width, height, EYEPIECE_SIGMA, EYEPIECE_RADIUS);
     for (i, px) in image.pixels.iter_mut().enumerate() {
         let alpha = px.a();
         if alpha == 0 {
@@ -252,6 +265,87 @@ pub fn eyepiece(image: &mut egui::ColorImage) {
     }
 }
 
+/// Fini Affinity de la Lune : niveaux 5 % / 45 %, flou 0,2 px, glow Screen 63 %.
+///
+/// À appliquer sur le disque brut (sans courbe photométrique) : c'est le point
+/// de départ des réglages Affinity. Le raster disque n'a qu'une mince marge
+/// (`CANVAS_MARGIN`) : on agrandit d'abord l'image pour que le flou de 100 px
+/// s'éteigne avant le bord, sinon le glow se coupe en carré.
+pub fn moon_eyepiece(image: &mut egui::ColorImage) {
+    let [width, height] = image.size;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let pad = moon_glow_pad();
+    if pad > 0 {
+        *image = pad_color_image(image, pad);
+    }
+    let [width, height] = image.size;
+    let mut src = vec![0.0_f32; width * height * 3];
+    for (i, px) in image.pixels.iter().enumerate() {
+        if px.a() == 0 {
+            continue;
+        }
+        let base = i * 3;
+        src[base] = f32::from(px.r()) / 255.0;
+        src[base + 1] = f32::from(px.g()) / 255.0;
+        src[base + 2] = f32::from(px.b()) / 255.0;
+    }
+    let soft = gaussian_rgb(&src, width, height, MOON_SOFT_SIGMA, MOON_SOFT_RADIUS);
+    let mut leveled = vec![0.0_f32; soft.len()];
+    for (dst, &channel) in leveled.iter_mut().zip(soft.iter()) {
+        *dst = moon_level(f64::from(channel)) as f32;
+    }
+    let glow = moon_glow_rgb(&leveled, width, height);
+    for (i, px) in image.pixels.iter_mut().enumerate() {
+        let alpha = px.a();
+        let base = i * 3;
+        let out = [
+            screen_mix(leveled[base], glow[base], MOON_GLOW_OPACITY),
+            screen_mix(leveled[base + 1], glow[base + 1], MOON_GLOW_OPACITY),
+            screen_mix(leveled[base + 2], glow[base + 2], MOON_GLOW_OPACITY),
+        ];
+        if alpha == 0 {
+            let peak = out.into_iter().fold(0.0_f32, f32::max);
+            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                continue;
+            }
+            *px = egui::Color32::from_rgba_unmultiplied(
+                (out[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (out[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (out[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                a,
+            );
+            continue;
+        }
+        *px = egui::Color32::from_rgba_unmultiplied(
+            (out[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (out[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (out[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+            alpha,
+        );
+    }
+}
+
+/// Marge transparente autour du disque pour que le glow 100 px ne touche pas le bord.
+fn moon_glow_pad() -> usize {
+    (MOON_GLOW_RADIUS_PX * 2.0).ceil() as usize
+}
+
+fn pad_color_image(image: &egui::ColorImage, pad: usize) -> egui::ColorImage {
+    let [width, height] = image.size;
+    let new_w = width + 2 * pad;
+    let new_h = height + 2 * pad;
+    let mut out = egui::ColorImage::filled([new_w, new_h], egui::Color32::TRANSPARENT);
+    for y in 0..height {
+        let src = y * width;
+        let dst = (y + pad) * new_w + pad;
+        out.pixels[dst..dst + width].copy_from_slice(&image.pixels[src..src + width]);
+    }
+    out
+}
+
 fn level_byte(channel: f32) -> u8 {
     let y = ocular_level(f64::from(channel));
     (y * 255.0).round().clamp(0.0, 255.0) as u8
@@ -263,44 +357,120 @@ fn ocular_level(channel: f64) -> f64 {
     t.powf(EYEPIECE_GAMMA)
 }
 
-fn gaussian_kernel() -> [f32; 5] {
-    let mut weights = [0.0_f32; 5];
+/// `sortie = clamp((entrée − 0,05) / 0,40, 0, 1)`, gamma Affinity = 1.
+fn moon_level(channel: f64) -> f64 {
+    ((channel - MOON_BLACK) / (MOON_WHITE - MOON_BLACK)).clamp(0.0, 1.0)
+}
+
+/// Screen avec opacité : `base + glow × (1 − base) × opacity`.
+fn screen_mix(base: f32, glow: f32, opacity: f32) -> f32 {
+    (base + glow * (1.0 - base) * opacity).clamp(0.0, 1.0)
+}
+
+/// Glow Affinity : flou ~100 px via sous-échantillon + trois box blur.
+fn moon_glow_rgb(src: &[f32], width: usize, height: usize) -> Vec<f32> {
+    if width < 4 || height < 4 {
+        return src.to_vec();
+    }
+    let dw = ((width as f32) * 10.0 / MOON_GLOW_RADIUS_PX)
+        .round()
+        .clamp(16.0, 256.0) as usize;
+    let dh = (height * dw / width).clamp(8, 256);
+    let mut small = vec![0.0_f32; dw * dh * 3];
+    let mut weight = vec![0.0_f32; dw * dh];
+    for y in 0..height {
+        let sy = y * dh / height;
+        for x in 0..width {
+            let i = (y * width + x) * 3;
+            let peak = src[i].max(src[i + 1]).max(src[i + 2]);
+            if peak <= 0.0 {
+                continue;
+            }
+            let sx = x * dw / width;
+            let k = sy * dw + sx;
+            let o = k * 3;
+            small[o] += src[i];
+            small[o + 1] += src[i + 1];
+            small[o + 2] += src[i + 2];
+            weight[k] += 1.0;
+        }
+    }
+    for k in 0..weight.len() {
+        let w = weight[k];
+        if w <= 0.0 {
+            continue;
+        }
+        let o = k * 3;
+        small[o] /= w;
+        small[o + 1] /= w;
+        small[o + 2] /= w;
+    }
+    let radius = (MOON_GLOW_RADIUS_PX * dw as f32 / width as f32)
+        .round()
+        .clamp(1.0, 48.0) as i32;
+    for channel in 0..3 {
+        let mut plane = vec![0.0_f32; dw * dh];
+        for k in 0..plane.len() {
+            plane[k] = small[k * 3 + channel];
+        }
+        box_blur(&mut plane, dw, dh, radius);
+        box_blur(&mut plane, dw, dh, radius);
+        box_blur(&mut plane, dw, dh, radius);
+        for k in 0..plane.len() {
+            small[k * 3 + channel] = plane[k];
+        }
+    }
+    let mut out = vec![0.0_f32; width * height * 3];
+    for y in 0..height {
+        let fy = (y as f32 + 0.5) * dh as f32 / height as f32 - 0.5;
+        for x in 0..width {
+            let fx = (x as f32 + 0.5) * dw as f32 / width as f32 - 0.5;
+            let o = (y * width + x) * 3;
+            for channel in 0..3 {
+                out[o + channel] = sample_blur_channel(&small, dw, dh, fx, fy, channel);
+            }
+        }
+    }
+    out
+}
+
+fn sample_blur_channel(buf: &[f32], w: usize, h: usize, x: f32, y: f32, channel: usize) -> f32 {
+    let x = x.clamp(0.0, (w - 1) as f32);
+    let y = y.clamp(0.0, (h - 1) as f32);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let at = |xx: usize, yy: usize| buf[(yy * w + xx) * 3 + channel];
+    let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+    let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+fn gaussian_rgb(src: &[f32], width: usize, height: usize, sigma: f32, radius: i32) -> Vec<f32> {
+    let kernel = gaussian_kernel(sigma, radius);
+    let mut horizontal = vec![0.0_f32; src.len()];
+    blur_rgb_axis(src, &mut horizontal, width, height, &kernel, radius, true);
+    let mut out = vec![0.0_f32; src.len()];
+    blur_rgb_axis(&horizontal, &mut out, width, height, &kernel, radius, false);
+    out
+}
+
+fn gaussian_kernel(sigma: f32, radius: i32) -> Vec<f32> {
+    let mut weights = vec![0.0_f32; (2 * radius + 1) as usize];
     let mut sum = 0.0;
-    for offset in -EYEPIECE_RADIUS..=EYEPIECE_RADIUS {
-        let x = offset as f32 / EYEPIECE_SIGMA;
+    for offset in -radius..=radius {
+        let x = offset as f32 / sigma;
         let weight = (-0.5 * x * x).exp();
-        weights[(offset + EYEPIECE_RADIUS) as usize] = weight;
+        weights[(offset + radius) as usize] = weight;
         sum += weight;
     }
     for weight in &mut weights {
         *weight /= sum;
     }
     weights
-}
-
-fn gaussian_rgb(src: &[f32], width: usize, height: usize) -> Vec<f32> {
-    let kernel = gaussian_kernel();
-    let mut horizontal = vec![0.0_f32; src.len()];
-    blur_rgb_axis(
-        src,
-        &mut horizontal,
-        width,
-        height,
-        &kernel,
-        EYEPIECE_RADIUS,
-        true,
-    );
-    let mut out = vec![0.0_f32; src.len()];
-    blur_rgb_axis(
-        &horizontal,
-        &mut out,
-        width,
-        height,
-        &kernel,
-        EYEPIECE_RADIUS,
-        false,
-    );
-    out
 }
 
 fn blur_rgb_axis(
@@ -825,5 +995,52 @@ mod tests {
         assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
         assert_eq!(image.pixels[2], egui::Color32::TRANSPARENT);
         assert_eq!(image.pixels[1].a(), 255);
+    }
+
+    fn moon_level_u8(channel: u8) -> u8 {
+        (moon_level(f64::from(channel) / 255.0) * 255.0).round() as u8
+    }
+
+    #[test]
+    fn moon_levels_crush_shadows_and_lift_midtones_to_white() {
+        assert_eq!(moon_level(0.0), 0.0);
+        assert_eq!(moon_level(MOON_BLACK), 0.0);
+        assert_eq!(moon_level(MOON_WHITE), 1.0);
+        assert_eq!(moon_level(1.0), 1.0);
+        assert_eq!(moon_level_u8(0), 0);
+        let mid = moon_level_u8(64);
+        assert!(mid > 64, "midtone {mid}");
+        assert_eq!(moon_level_u8(115), 255, "45 % colle au blanc");
+    }
+
+    #[test]
+    fn moon_eyepiece_keeps_disk_opaque_and_adds_glow_in_the_margin() {
+        let side = 64;
+        let mut image = egui::ColorImage::filled([side, side], egui::Color32::TRANSPARENT);
+        let mid = side as i32 / 2;
+        let radius = 12i32;
+        for y in 0..side as i32 {
+            for x in 0..side as i32 {
+                if (x - mid).pow(2) + (y - mid).pow(2) <= radius * radius {
+                    image.pixels[(y as usize) * side + x as usize] =
+                        egui::Color32::from_rgb(140, 140, 136);
+                }
+            }
+        }
+        moon_eyepiece(&mut image);
+        let pad = moon_glow_pad();
+        assert_eq!(image.size, [side + 2 * pad, side + 2 * pad]);
+        let mid = mid as usize + pad;
+        let center = image.pixels[mid * image.size[0] + mid];
+        assert_eq!(center.a(), 255);
+        assert!(center.r() > 140, "niveaux + screen {}", center.r());
+        let fringe = image.pixels[mid * image.size[0] + mid + radius as usize + 6];
+        assert!(fringe.a() > 0, "glow hors disque {}", fringe.a());
+        let corner = image.pixels[0];
+        assert!(
+            corner.a() < 8,
+            "le glow doit s'éteindre avant le bord {}",
+            corner.a()
+        );
     }
 }
