@@ -11,6 +11,7 @@ mod disk;
 mod ephemeris;
 mod moon_panel;
 mod panel;
+mod planet_view_window;
 mod planets_panel;
 mod raster_pump;
 mod satellite_window;

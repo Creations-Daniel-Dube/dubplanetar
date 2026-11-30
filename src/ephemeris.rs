@@ -323,6 +323,18 @@ pub fn polar_orientation(body: Body, jd: f64) -> Orientation {
     orientation_axes(alpha0, delta0, w_deg, pole, pole)
 }
 
+/// Orientation carte Système Solaire : `pos_ecl` et `look_ecl` en écliptique J2000.
+///
+/// `look_ecl` pointe dans la scène (direction de vue) ; l'observateur regarde donc −look.
+pub fn map_disc_orientation(body: Body, jd: f64, pos_ecl: Vec3, look_ecl: Vec3) -> Orientation {
+    let pos_eq = ecliptic_to_equatorial(pos_ecl);
+    let look_eq = ecliptic_to_equatorial(look_ecl);
+    let to_observer = (-look_eq).normalized();
+    let to_sun = (-pos_eq).normalized();
+    let (alpha0, delta0, w_deg) = rotational_elements(body, jd);
+    orientation_axes(alpha0, delta0, w_deg, to_observer, to_sun)
+}
+
 /// Position héliocentrique écliptique J2000 (UA), telle que fournie par VSOP87A.
 ///
 /// X/Y définissent le plan de l'écliptique ; +Z est le pôle Nord écliptique.
@@ -372,7 +384,7 @@ pub fn sun_apparent_from(jd: f64, viewpoint: Viewpoint) -> SunApparent {
     }
 }
 
-fn ecliptic_to_equatorial(v: Vec3) -> Vec3 {
+pub fn ecliptic_to_equatorial(v: Vec3) -> Vec3 {
     ecliptic_to_equatorial_obliquity(v, OBLIQUITY_J2000_DEG.to_radians())
 }
 
