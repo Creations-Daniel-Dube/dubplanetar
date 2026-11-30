@@ -1,0 +1,1139 @@
+//! Système solaire en vue 3D projetée (egui), à la date partagée.
+//! Soleil = étoile lumineuse ; planètes = disques texturés éclairés par le Soleil.
+
+use std::collections::HashMap;
+use std::f64::consts::FRAC_PI_2;
+use std::sync::Arc;
+
+use image::RgbaImage;
+
+use crate::animation;
+use crate::bodies::{self, Body};
+use crate::ephemeris::{self, Orientation, Vec3};
+use crate::panel::Panel;
+use crate::planet_view_window::PlanetViewWindow;
+use crate::state::{self, Observation};
+use crate::vision;
+
+const HEADER_H: f32 = 118.0;
+const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
+const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
+const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
+const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
+const RESET_ZOOM: &str = "Grossissement par défaut";
+
+/// Champ en UA à zoom = 1 (Neptune ~30 UA + marge).
+const FIELD_AU: f64 = 70.0;
+const ZOOM_MIN: f64 = 0.5;
+const ZOOM_MAX: f64 = 80.0;
+const ORBIT_SAMPLES: usize = 288;
+const DAYS_PER_YEAR: f64 = 365.25;
+
+/// Taille d'affichage du Soleil à luminosité = 1 (halo inclus).
+const SUN_DISPLAY_PX: f32 = 200.0;
+const SUN_DISPLAY_MIN_PX: f32 = 90.0;
+const SUN_DISPLAY_MAX_PX: f32 = 720.0;
+/// Champ large + noyau un peu plus gros : reste rond même à forte échelle.
+const SUN_STAR_FIELD: usize = 320;
+const SUN_STAR_CORE: usize = 14;
+/// Distance de référence à luminosité = 1 (échelle Terre).
+const SUN_STAR_DIST_AU: f64 = 1.0;
+/// Défaut du curseur « Luminosité Soleil » — à ajuster selon vos préférences.
+const SUN_BRIGHTNESS_DEFAULT: f32 = 1.0;
+const SUN_BRIGHTNESS_MIN: f32 = 0.2;
+const SUN_BRIGHTNESS_MAX: f32 = 8.0;
+
+const DISC_RASTER: usize = 64;
+const DISC_BLUR: i32 = 2;
+const RING_RGB: [f32; 3] = [230.0 / 255.0, 206.0 / 255.0, 150.0 / 255.0];
+
+const PLANETS: [Body; 8] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Earth,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+];
+
+pub struct SolarSystemPanel {
+    zoom: f64,
+    pan_x_au: f64,
+    pan_y_au: f64,
+    /// Rotation autour de +Z (rad).
+    yaw: f64,
+    /// −π/2 = vue du pôle Nord écliptique.
+    pitch: f64,
+    show_orbits: bool,
+    /// Curseur de luminosité du Soleil (1 = référence).
+    sun_brightness: f32,
+    sun: Option<CachedSun>,
+    maps: HashMap<Body, StoredMap>,
+    discs: HashMap<Body, CachedDisc>,
+    orbits: HashMap<Body, Vec<[f64; 3]>>,
+    orbits_day: Option<i64>,
+    selected: Option<Body>,
+    planet_view: PlanetViewWindow,
+}
+
+struct CachedSun {
+    brightness_q: i32,
+    texture: egui::TextureHandle,
+}
+
+struct StoredMap {
+    stamp: Option<(u64, u64)>,
+    image: Option<Arc<RgbaImage>>,
+}
+
+struct CachedDisc {
+    look_q: [i16; 3],
+    light_q: [i16; 3],
+    day: i64,
+    stamp: Option<(u64, u64)>,
+    texture: egui::TextureHandle,
+}
+
+impl Default for SolarSystemPanel {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan_x_au: 0.0,
+            pan_y_au: 0.0,
+            yaw: 0.0,
+            pitch: -FRAC_PI_2,
+            show_orbits: true,
+            sun_brightness: SUN_BRIGHTNESS_DEFAULT,
+            sun: None,
+            maps: HashMap::new(),
+            discs: HashMap::new(),
+            orbits: HashMap::new(),
+            orbits_day: None,
+            selected: None,
+            planet_view: PlanetViewWindow::new(),
+        }
+    }
+}
+
+fn quantize_dir(v: Vec3) -> [i16; 3] {
+    [
+        (v.x * 32.0).round() as i16,
+        (v.y * 32.0).round() as i16,
+        (v.z * 32.0).round() as i16,
+    ]
+}
+
+/// Le halo grossit avec la luminosité (racine pour rester lisible aux fortes valeurs).
+fn sun_display_px(brightness: f32) -> f32 {
+    (SUN_DISPLAY_PX * brightness.sqrt()).clamp(SUN_DISPLAY_MIN_PX, SUN_DISPLAY_MAX_PX)
+}
+
+/// Direction L (surface → Soleil) en espace caméra.
+///
+/// Le signe de Y est choisi avec l'UV Y inversé à l'affichage pour que le
+/// croissant regarde le Soleil à l'écran (tests `crescent_faces_*`).
+fn light_dir_cam(pos_ecl: Vec3, cam: &Camera) -> Vec3 {
+    let to_sun = (-pos_ecl).normalized();
+    Vec3::new(
+        to_sun.dot(cam.right),
+        -to_sun.dot(cam.up),
+        -to_sun.dot(cam.look),
+    )
+    .normalized()
+}
+
+/// Étoile pour la carte : bloom circulaire uniquement (sans spikes de diffraction).
+fn map_sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::ColorImage {
+    let field_side = field_side.max(16);
+    let core_side = core_side.clamp(4, field_side.saturating_sub(2).max(4));
+    let mut image = egui::ColorImage::filled([field_side, field_side], egui::Color32::TRANSPARENT);
+    let mag = vision::sun_magnitude(distance_au);
+    let glare = vision::sun_glare_scale(mag);
+    let core_r = (core_side as f32 * 0.5 - 0.5).max(1.0);
+    let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
+    let cx = (field_side as f32 - 1.0) * 0.5;
+    let cy = cx;
+
+    let w_core = (1.25 * glare).clamp(0.55, 1.85);
+    let w_near = (1.45 * glare).clamp(0.50, 2.2);
+    let w_far = (1.15 * glare).clamp(0.35, 1.7);
+    let w_wing = (1.05 * glare).clamp(0.28, 1.4);
+
+    for y in 0..field_side {
+        for x in 0..field_side {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let r = (dx * dx + dy * dy).sqrt();
+            let u = r / core_r;
+            let t = r / field_r;
+
+            // Noyau bien rond (transition douce), puis bloom radial.
+            let core = w_core * (1.0 - smoothstep_sun(0.55, 1.15, u));
+            let bloom = w_near / (1.0 + u * u)
+                + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
+                + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
+            let energy = core + bloom;
+            let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
+            if lum < 1.5e-4 {
+                continue;
+            }
+
+            let wing = (bloom / (core + bloom + 1e-4)).clamp(0.0, 1.0);
+            let wing = wing * wing;
+            // Blanc chaud → crème sur les ailes (constants proches de vision::sun_star).
+            let mut rgb = [
+                1.0 * (1.0 - wing) + 1.0 * wing,
+                1.0 * (1.0 - wing) + 0.95 * wing,
+                0.99 * (1.0 - wing) + 0.88 * wing,
+            ];
+            for c in &mut rgb {
+                *c = (*c * lum).min(1.0);
+            }
+            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                continue;
+            }
+            let alpha = if core > 0.85 { 255 } else { a };
+            image.pixels[y * field_side + x] = egui::Color32::from_rgba_unmultiplied(
+                (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                alpha,
+            );
+        }
+    }
+    image
+}
+
+fn smoothstep_sun(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Coupe le halo en disque et force un dégradé jusqu'à transparence totale
+/// (évite le rectangle gris visible sur fond noir).
+fn circular_sun_fade(image: &mut egui::ColorImage) {
+    let [w, h] = image.size;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    let r_max = cx.min(cy);
+    // Début du fondu assez tôt pour que le noir du fond soit atteint avant le bord.
+    let r0 = r_max * 0.38;
+    let r1 = r_max * 0.96;
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let r = (dx * dx + dy * dy).sqrt();
+            let fade = if r >= r1 {
+                0.0
+            } else if r <= r0 {
+                1.0
+            } else {
+                let t = ((r - r0) / (r1 - r0)).clamp(0.0, 1.0);
+                let s = t * t * (3.0 - 2.0 * t);
+                (1.0 - s).powi(2)
+            };
+            let i = y * w + x;
+            if fade <= 1.0e-4 {
+                image.pixels[i] = egui::Color32::TRANSPARENT;
+                continue;
+            }
+            let px = image.pixels[i];
+            if px.a() == 0 {
+                continue;
+            }
+            let a = (f32::from(px.a()) * fade).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                image.pixels[i] = egui::Color32::TRANSPARENT;
+            } else {
+                image.pixels[i] = egui::Color32::from_rgba_unmultiplied(
+                    (f32::from(px.r()) * fade).round().clamp(0.0, 255.0) as u8,
+                    (f32::from(px.g()) * fade).round().clamp(0.0, 255.0) as u8,
+                    (f32::from(px.b()) * fade).round().clamp(0.0, 255.0) as u8,
+                    a,
+                );
+            }
+        }
+    }
+}
+
+struct Camera {
+    right: Vec3,
+    up: Vec3,
+    look: Vec3,
+}
+
+impl Camera {
+    /// `pitch = −π/2` : dessus (XY écliptique). `yaw` tourne autour de +Z.
+    fn from_angles(yaw: f64, pitch: f64) -> Self {
+        let c = yaw.cos();
+        let s = yaw.sin();
+        // Angle 0 quand pitch = −π/2 → projection identité sur XY.
+        let angle = pitch + FRAC_PI_2;
+        let cp = angle.cos();
+        let sp = angle.sin();
+        // Colonnes de la base caméra dans le monde.
+        // pitch = −π/2 → cp=1,sp=0 : right/up = XY, profondeur = +Z.
+        let right = Vec3::new(c, s, 0.0);
+        let up = Vec3::new(-s * cp, c * cp, -sp);
+        let look = Vec3::new(-s * sp, c * sp, cp);
+        Self { right, up, look }
+    }
+
+    fn project(&self, p: Vec3) -> (f64, f64, f64) {
+        (p.dot(self.right), p.dot(self.up), p.dot(self.look))
+    }
+}
+
+impl Panel for SolarSystemPanel {
+    fn id(&self) -> &'static str {
+        "solar-system"
+    }
+
+    fn label(&self) -> &'static str {
+        "Système Solaire"
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
+        let full = ui.available_rect_before_wrap();
+        if full.width() < 200.0 || full.height() < 240.0 {
+            return;
+        }
+        ui.allocate_rect(full, egui::Sense::hover());
+
+        let content = animation::content_rect(full);
+        let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&chrono::Utc));
+        let day = jd.floor() as i64;
+        let painter = ui.painter().clone();
+        paint_header(&painter, full, observation);
+
+        let room = map_room(content);
+        let response = ui.interact(
+            room,
+            ui.scope_id().with("solar-system-map"),
+            egui::Sense::click_and_drag(),
+        );
+
+        magnify(ui, response.hovered(), &mut self.zoom);
+        let side = f64::from(room.width().min(room.height()));
+        let px_per_au = (side / FIELD_AU) * self.zoom;
+
+        // Rotation : bouton droit.
+        if response.hovered()
+            && ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
+        {
+            let delta = ui.input(|i| i.pointer.delta());
+            self.yaw += f64::from(delta.x) * 0.008;
+            self.pitch =
+                (self.pitch + f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if response.dragged_by(egui::PointerButton::Primary) && px_per_au > 0.0 {
+            let delta = response.drag_delta();
+            self.pan_x_au -= f64::from(delta.x) / px_per_au;
+            self.pan_y_au += f64::from(delta.y) / px_per_au;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 16.0, full.top() + 86.0),
+                egui::vec2(168.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut self.show_orbits, "Afficher les orbites"),
+        );
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 196.0, full.top() + 84.0),
+                egui::vec2(280.0, 26.0),
+            ),
+            egui::Slider::new(
+                &mut self.sun_brightness,
+                SUN_BRIGHTNESS_MIN..=SUN_BRIGHTNESS_MAX,
+            )
+            .text("Luminosité Soleil"),
+        );
+        place_reset_button(
+            ui,
+            reset_zoom_rect(ui, full),
+            &mut self.zoom,
+            &mut self.pan_x_au,
+            &mut self.pan_y_au,
+            &mut self.yaw,
+            &mut self.pitch,
+        );
+
+        self.ensure_sun(ui.ctx());
+        self.ensure_maps();
+        self.ensure_orbits(jd, day);
+
+        let cam = Camera::from_angles(self.yaw, self.pitch);
+        let view = room.center();
+        let to_screen = |x_cam: f64, y_cam: f64| -> egui::Pos2 {
+            egui::pos2(
+                view.x + ((x_cam - self.pan_x_au) * px_per_au) as f32,
+                view.y - ((y_cam - self.pan_y_au) * px_per_au) as f32,
+            )
+        };
+
+        let clip = painter.with_clip_rect(room);
+        clip.rect_filled(room, 0.0, egui::Color32::BLACK);
+
+        if self.show_orbits {
+            for body in PLANETS {
+                if let Some(pts) = self.orbits.get(&body) {
+                    paint_orbit(&clip, pts, &cam, &to_screen);
+                }
+            }
+        }
+
+        // Soleil + planètes triés par profondeur (loin → près).
+        let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 1);
+        let sun_diam = sun_display_px(self.sun_brightness);
+        let (sx, sy, sz) = cam.project(Vec3::new(0.0, 0.0, 0.0));
+        markers.push(Marker {
+            body: None,
+            screen: to_screen(sx, sy),
+            depth: sz,
+            radius: sun_diam * 0.5,
+        });
+        let size_scale = self.zoom.sqrt().clamp(0.7, 2.5);
+        for body in PLANETS {
+            let pos = ephemeris::heliocentric_ecliptic(body, jd);
+            let (x, y, z) = cam.project(pos);
+            let r = planet_visual_radius_px(body, size_scale);
+            markers.push(Marker {
+                body: Some(body),
+                screen: to_screen(x, y),
+                depth: z,
+                radius: r,
+            });
+        }
+        markers.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
+
+        for m in &markers {
+            if let Some(body) = m.body {
+                let pos = ephemeris::heliocentric_ecliptic(body, jd);
+                let tex = self.lit_disc(ui.ctx(), body, jd, day, pos, &cam);
+                let diam = m.radius * 2.0;
+                let rect = egui::Rect::from_center_size(m.screen, egui::vec2(diam, diam));
+                // UV Y inversé : compense le signe Y de `light_dir_cam`.
+                clip.image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 1.0), egui::pos2(1.0, 0.0)),
+                    egui::Color32::WHITE,
+                );
+                clip.text(
+                    m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                    egui::Align2::LEFT_CENTER,
+                    body.name_fr(),
+                    egui::FontId::proportional(12.0),
+                    LABEL,
+                );
+            } else if let Some(sun) = &self.sun {
+                let diam = sun_diam;
+                let rect = egui::Rect::from_center_size(m.screen, egui::vec2(diam, diam));
+                clip.image(
+                    sun.texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                clip.text(
+                    m.screen + egui::vec2(diam * 0.22 + 4.0, -6.0),
+                    egui::Align2::LEFT_CENTER,
+                    "Soleil",
+                    egui::FontId::proportional(13.0),
+                    LABEL,
+                );
+            }
+        }
+
+        // Clic gauche (sans drag) : ouvrir la vue Terre (sauf Terre).
+        if response.clicked_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if let Some(body) = hit_planet(pos, &markers) {
+                    if body != Body::Earth {
+                        self.selected = Some(body);
+                    }
+                }
+            }
+        }
+
+        paint_scale(&clip, room, px_per_au);
+        animation::bar(ui, observation, full);
+        self.planet_view
+            .ui(ui.ctx(), observation, &mut self.selected);
+    }
+}
+
+struct Marker {
+    body: Option<Body>,
+    screen: egui::Pos2,
+    depth: f64,
+    radius: f32,
+}
+
+impl SolarSystemPanel {
+    fn ensure_sun(&mut self, ctx: &egui::Context) {
+        let brightness_q = (self.sun_brightness * 100.0).round() as i32;
+        if self.sun.as_ref().is_some_and(|s| s.brightness_q == brightness_q) {
+            return;
+        }
+        // Plus la luminosité est haute, plus la distance effective est faible → glare ↑.
+        // Halo radial seulement (pas de croix/streak → pas de losange à fort zoom).
+        let dist = (SUN_STAR_DIST_AU / f64::from(self.sun_brightness).max(0.15)).clamp(0.15, 80.0);
+        let mut image = map_sun_star(SUN_STAR_FIELD, SUN_STAR_CORE, dist);
+        circular_sun_fade(&mut image);
+        if let Some(sun) = &mut self.sun {
+            sun.texture.set(image, egui::TextureOptions::LINEAR);
+            sun.brightness_q = brightness_q;
+        } else {
+            let texture = ctx.load_texture(
+                "solar-sun-star",
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.sun = Some(CachedSun {
+                brightness_q,
+                texture,
+            });
+        }
+    }
+
+    fn ensure_maps(&mut self) {
+        for body in PLANETS {
+            let stamp = bodies::texture_stamp(body);
+            let need = match self.maps.get(&body) {
+                None => true,
+                Some(m) => m.stamp != stamp,
+            };
+            if !need {
+                continue;
+            }
+            let image = stamp.and_then(|_| bodies::load_texture(body)).map(Arc::new);
+            self.maps.insert(body, StoredMap { stamp, image });
+        }
+    }
+
+    fn lit_disc(
+        &mut self,
+        ctx: &egui::Context,
+        body: Body,
+        jd: f64,
+        day: i64,
+        pos_ecl: Vec3,
+        cam: &Camera,
+    ) -> &egui::TextureHandle {
+        let light_cam = light_dir_cam(pos_ecl, cam);
+        let light_q = quantize_dir(light_cam);
+        let look_q = quantize_dir(cam.look);
+        let stamp = self.maps.get(&body).and_then(|m| m.stamp);
+        let need = match self.discs.get(&body) {
+            None => true,
+            Some(c) => {
+                c.light_q != light_q || c.look_q != look_q || c.day != day || c.stamp != stamp
+            }
+        };
+        if need {
+            let orientation = ephemeris::map_disc_orientation(body, jd, pos_ecl, cam.look);
+            let map = self
+                .maps
+                .get(&body)
+                .and_then(|m| m.image.as_ref())
+                .map(|a| a.as_ref());
+            // Éclairage en espace caméra : le croissant fait face au Soleil sur la carte.
+            let image = render_map_disc(body, light_cam, cam, &orientation, map);
+            let name = format!("solar-disc-lit-{}", body.file_stem());
+            if let Some(cached) = self.discs.get_mut(&body) {
+                cached.texture.set(image, egui::TextureOptions::LINEAR);
+                cached.light_q = light_q;
+                cached.look_q = look_q;
+                cached.day = day;
+                cached.stamp = stamp;
+            } else {
+                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+                self.discs.insert(
+                    body,
+                    CachedDisc {
+                        look_q,
+                        light_q,
+                        day,
+                        stamp,
+                        texture,
+                    },
+                );
+            }
+        }
+        &self.discs.get(&body).expect("disque planétaire").texture
+    }
+
+    fn ensure_orbits(&mut self, jd: f64, day: i64) {
+        if self.orbits_day == Some(day) && self.orbits.len() == PLANETS.len() {
+            return;
+        }
+        self.orbits.clear();
+        for body in PLANETS {
+            self.orbits.insert(body, sample_orbit(body, jd));
+        }
+        self.orbits_day = Some(day);
+    }
+}
+
+/// Disque billboard : Lambert vers le Soleil + texture + anneaux si présents.
+fn render_map_disc(
+    body: Body,
+    light_cam: Vec3,
+    cam: &Camera,
+    orientation: &Orientation,
+    map: Option<&RgbaImage>,
+) -> egui::ColorImage {
+    let zones = body.ring_zones();
+    let extent = bodies::outer_radius(zones).max(1.0);
+    let side = ((DISC_RASTER as f64) * extent).round().clamp(64.0, 192.0) as usize;
+    let pad = DISC_BLUR as usize * 2 + 2;
+    let full = side + pad * 2;
+    let mut rgb = vec![0.0_f32; full * full * 3];
+    let mut alpha = vec![0.0_f32; full * full];
+    let cx = (full as f32 - 1.0) * 0.5;
+    let cy = cx;
+    // Demi-côté = extent rayons ; le globe a le rayon 1.
+    let r_px = side as f32 * 0.5 - 0.5;
+    let globe_r = (r_px / extent as f32).max(1.0);
+    let albedo = body.albedo();
+    let lon_off = body.texture_lon_offset();
+    let lx = light_cam.x as f32;
+    let ly = light_cam.y as f32;
+    let lz = light_cam.z as f32;
+    let toward_cam = Vec3::new(-cam.look.x, -cam.look.y, -cam.look.z);
+
+    // Normale du plan des anneaux (pôle IAU) en espace caméra.
+    let pole_ecl = ephemeris::equatorial_to_ecliptic(orientation.z_axis);
+    let pnx = pole_ecl.dot(cam.right) as f32;
+    let pny = (-pole_ecl.dot(cam.up)) as f32;
+    let pnz = pole_ecl.dot(toward_cam) as f32;
+    let pole_len = (pnx * pnx + pny * pny + pnz * pnz).sqrt().max(1e-6);
+    let (pnx, pny, pnz) = (pnx / pole_len, pny / pole_len, pnz / pole_len);
+    // Éclairage des anneaux : face tournée vers la caméra × Soleil.
+    let ring_illum = (pnz.signum() * (pnx * lx + pny * ly + pnz * lz))
+        .abs()
+        .clamp(0.08, 1.0);
+
+    for y in 0..full {
+        for x in 0..full {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let rr = (dx * dx + dy * dy).sqrt();
+            if rr > r_px + 1.5 {
+                continue;
+            }
+            // Coordonnées en rayons équatoriaux (globe = 1).
+            let sx = dx / globe_r;
+            let sy = -dy / globe_r;
+            let s2 = sx * sx + sy * sy;
+            let i = y * full + x;
+            let o = i * 3;
+
+            if s2 <= 1.0 {
+                let sz = (1.0 - s2).sqrt();
+                let ndotl = (sx * lx + sy * ly + sz * lz).clamp(-1.0, 1.0);
+                let lit = (0.08 + 0.92 * ndotl.max(0.0)).clamp(0.0, 1.0);
+                let edge = sz.clamp(0.0, 1.0);
+                let a = {
+                    let t = (edge / 0.18).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let n_ecl = cam.right * f64::from(sx) + cam.up * f64::from(-sy)
+                    + toward_cam * f64::from(sz);
+                let [ar, ag, ab] = match map {
+                    Some(tex) => sample_map_texture(tex, orientation, n_ecl, lon_off),
+                    None => [
+                        f32::from(albedo[0]) / 255.0,
+                        f32::from(albedo[1]) / 255.0,
+                        f32::from(albedo[2]) / 255.0,
+                    ],
+                };
+                rgb[o] = ar * lit;
+                rgb[o + 1] = ag * lit;
+                rgb[o + 2] = ab * lit;
+                alpha[i] = a;
+                continue;
+            }
+
+            if zones.is_empty() {
+                continue;
+            }
+            // Intersection rayon orthographique ↔ plan des anneaux.
+            let (rho, ring_a) = if pnz.abs() < 1e-3 {
+                // Presque par la tranche : fine ligne dans le plan projeté.
+                let dist = (pnx * sx + pny * sy).abs();
+                if dist > 0.08 {
+                    continue;
+                }
+                let rho = (sx * sx + sy * sy).sqrt();
+                (rho, 0.85)
+            } else {
+                let z = -(pnx * sx + pny * sy) / pnz;
+                let rho = (sx * sx + sy * sy + z * z).sqrt();
+                (rho, 0.92)
+            };
+            let Some(zone) = zones
+                .iter()
+                .find(|z| z.brightness > 0.0 && rho >= z.inner as f32 && rho < z.outer as f32)
+            else {
+                continue;
+            };
+            let lit = (ring_illum * zone.brightness as f32).clamp(0.05, 1.0);
+            rgb[o] = RING_RGB[0] * lit;
+            rgb[o + 1] = RING_RGB[1] * lit;
+            rgb[o + 2] = RING_RGB[2] * lit;
+            alpha[i] = ring_a * (0.55 + 0.45 * zone.brightness as f32);
+        }
+    }
+
+    box_blur_plane(&mut rgb, full, full, DISC_BLUR, 3);
+    box_blur_mono(&mut alpha, full, full, DISC_BLUR);
+
+    let mut rgba = Vec::with_capacity(full * full * 4);
+    for i in 0..full * full {
+        let a = (alpha[i] * 255.0).round().clamp(0.0, 255.0) as u8;
+        let o = i * 3;
+        rgba.push((rgb[o] * 255.0).round().clamp(0.0, 255.0) as u8);
+        rgba.push((rgb[o + 1] * 255.0).round().clamp(0.0, 255.0) as u8);
+        rgba.push((rgb[o + 2] * 255.0).round().clamp(0.0, 255.0) as u8);
+        rgba.push(a);
+    }
+    egui::ColorImage::from_rgba_unmultiplied([full, full], &rgba)
+}
+
+fn sample_map_texture(
+    tex: &RgbaImage,
+    orientation: &Orientation,
+    n_ecl: Vec3,
+    lon_offset_turns: f64,
+) -> [f32; 3] {
+    let n_eq = ephemeris::ecliptic_to_equatorial(n_ecl.normalized());
+    let bx = n_eq.dot(orientation.x_axis);
+    let by = n_eq.dot(orientation.y_axis);
+    let bz = n_eq.dot(orientation.z_axis);
+    let lon = by.atan2(bx);
+    let lat = bz.atan2(bx.hypot(by));
+    let u = (lon / std::f64::consts::TAU + lon_offset_turns).rem_euclid(1.0);
+    let v = (std::f64::consts::FRAC_PI_2 - lat) / std::f64::consts::PI;
+    let [r, g, b] = bilinear_rgb(tex, u, v);
+    [r / 255.0, g / 255.0, b / 255.0]
+}
+
+fn bilinear_rgb(tex: &RgbaImage, u: f64, v: f64) -> [f32; 3] {
+    let w = tex.width() as f64;
+    let h = tex.height() as f64;
+    if w < 1.0 || h < 1.0 {
+        return [0.0, 0.0, 0.0];
+    }
+    let x = u.rem_euclid(1.0) * w - 0.5;
+    let y = v.clamp(0.0, 1.0) * h - 0.5;
+    let x0 = x.floor() as i32;
+    let y0 = y.floor() as i32;
+    let tx = (x - f64::from(x0)).clamp(0.0, 1.0) as f32;
+    let ty = (y - f64::from(y0)).clamp(0.0, 1.0) as f32;
+    let c00 = texel_rgb(tex, x0, y0);
+    let c10 = texel_rgb(tex, x0 + 1, y0);
+    let c01 = texel_rgb(tex, x0, y0 + 1);
+    let c11 = texel_rgb(tex, x0 + 1, y0 + 1);
+    let top = [
+        c00[0] + (c10[0] - c00[0]) * tx,
+        c00[1] + (c10[1] - c00[1]) * tx,
+        c00[2] + (c10[2] - c00[2]) * tx,
+    ];
+    let bot = [
+        c01[0] + (c11[0] - c01[0]) * tx,
+        c01[1] + (c11[1] - c01[1]) * tx,
+        c01[2] + (c11[2] - c01[2]) * tx,
+    ];
+    [
+        top[0] + (bot[0] - top[0]) * ty,
+        top[1] + (bot[1] - top[1]) * ty,
+        top[2] + (bot[2] - top[2]) * ty,
+    ]
+}
+
+fn texel_rgb(tex: &RgbaImage, x: i32, y: i32) -> [f32; 3] {
+    let w = tex.width() as i32;
+    let h = tex.height() as i32;
+    if w <= 0 || h <= 0 {
+        return [0.0, 0.0, 0.0];
+    }
+    let xx = x.rem_euclid(w) as u32;
+    let yy = y.clamp(0, h - 1) as u32;
+    let p = tex.get_pixel(xx, yy).0;
+    [f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]
+}
+
+fn box_blur_plane(buf: &mut [f32], w: usize, h: usize, radius: i32, channels: usize) {
+    if radius <= 0 {
+        return;
+    }
+    let mut tmp = buf.to_vec();
+    for _ in 0..2 {
+        // Horizontal.
+        for y in 0..h {
+            for c in 0..channels {
+                let mut sum = 0.0;
+                let mut n = 0i32;
+                for x in 0..w {
+                    let x0 = x as i32 - radius;
+                    let x1 = x as i32 + radius;
+                    if x == 0 {
+                        sum = 0.0;
+                        n = 0;
+                        for k in x0..=x1 {
+                            if k >= 0 && k < w as i32 {
+                                sum += buf[(y * w + k as usize) * channels + c];
+                                n += 1;
+                            }
+                        }
+                    } else {
+                        let leave = x0 - 1;
+                        let enter = x1;
+                        if leave >= 0 && leave < w as i32 {
+                            sum -= buf[(y * w + leave as usize) * channels + c];
+                            n -= 1;
+                        }
+                        if enter >= 0 && enter < w as i32 {
+                            sum += buf[(y * w + enter as usize) * channels + c];
+                            n += 1;
+                        }
+                    }
+                    tmp[(y * w + x) * channels + c] = sum / n.max(1) as f32;
+                }
+            }
+        }
+        buf.copy_from_slice(&tmp);
+        // Vertical.
+        for x in 0..w {
+            for c in 0..channels {
+                let mut sum = 0.0;
+                let mut n = 0i32;
+                for y in 0..h {
+                    let y0 = y as i32 - radius;
+                    let y1 = y as i32 + radius;
+                    if y == 0 {
+                        sum = 0.0;
+                        n = 0;
+                        for k in y0..=y1 {
+                            if k >= 0 && k < h as i32 {
+                                sum += buf[(k as usize * w + x) * channels + c];
+                                n += 1;
+                            }
+                        }
+                    } else {
+                        let leave = y0 - 1;
+                        let enter = y1;
+                        if leave >= 0 && leave < h as i32 {
+                            sum -= buf[(leave as usize * w + x) * channels + c];
+                            n -= 1;
+                        }
+                        if enter >= 0 && enter < h as i32 {
+                            sum += buf[(enter as usize * w + x) * channels + c];
+                            n += 1;
+                        }
+                    }
+                    tmp[(y * w + x) * channels + c] = sum / n.max(1) as f32;
+                }
+            }
+        }
+        buf.copy_from_slice(&tmp);
+    }
+}
+
+fn box_blur_mono(buf: &mut [f32], w: usize, h: usize, radius: i32) {
+    box_blur_plane(buf, w, h, radius, 1);
+}
+
+fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
+    let base = match body {
+        Body::Mercury => 7.0,
+        Body::Venus => 9.0,
+        Body::Earth => 9.5,
+        Body::Mars => 8.0,
+        Body::Jupiter => 18.0,
+        Body::Saturn => 16.0,
+        Body::Uranus => 12.0,
+        Body::Neptune => 11.5,
+        Body::Moon => 6.0,
+    };
+    let globe = (base * size_scale as f32).clamp(5.0, 36.0);
+    // Inclure les anneaux dans le rayon d'affichage (globe inchangé dans la texture).
+    let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
+    (globe * extent).clamp(5.0, 72.0)
+}
+
+fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
+    let mut best: Option<(Body, f32, f64)> = None;
+    for m in markers {
+        let Some(body) = m.body else {
+            continue;
+        };
+        let d = pointer.distance(m.screen);
+        let hit_r = m.radius.max(10.0) + 4.0;
+        if d <= hit_r {
+            let closer = best.is_none_or(|(_, _, depth)| m.depth >= depth);
+            if closer {
+                best = Some((body, d, m.depth));
+            }
+        }
+    }
+    best.map(|(b, _, _)| b)
+}
+
+fn sample_orbit(body: Body, jd: f64) -> Vec<[f64; 3]> {
+    let period_days = sidereal_period_years(body) * DAYS_PER_YEAR;
+    let half = period_days * 0.5;
+    let mut pts = Vec::with_capacity(ORBIT_SAMPLES + 1);
+    for i in 0..=ORBIT_SAMPLES {
+        let t = jd - half + period_days * (i as f64) / (ORBIT_SAMPLES as f64);
+        let p = ephemeris::heliocentric_ecliptic(body, t);
+        pts.push([p.x, p.y, p.z]);
+    }
+    pts
+}
+
+fn sidereal_period_years(body: Body) -> f64 {
+    match body {
+        Body::Mercury => 0.240_846_7,
+        Body::Venus => 0.615_197_26,
+        Body::Earth => 1.000_017_4,
+        Body::Mars => 1.880_847_6,
+        Body::Jupiter => 11.862_615,
+        Body::Saturn => 29.447_498,
+        Body::Uranus => 84.016_846,
+        Body::Neptune => 164.791_32,
+        Body::Moon => 0.074_8,
+    }
+}
+
+fn paint_orbit(
+    painter: &egui::Painter,
+    pts: &[[f64; 3]],
+    cam: &Camera,
+    to_screen: &dyn Fn(f64, f64) -> egui::Pos2,
+) {
+    if pts.len() < 2 {
+        return;
+    }
+    let stroke = egui::Stroke::new(1.0, ORBIT);
+    for window in pts.windows(2) {
+        let a = Vec3::new(window[0][0], window[0][1], window[0][2]);
+        let b = Vec3::new(window[1][0], window[1][1], window[1][2]);
+        let (ax, ay, _) = cam.project(a);
+        let (bx, by, _) = cam.project(b);
+        painter.line_segment([to_screen(ax, ay), to_screen(bx, by)], stroke);
+    }
+}
+
+fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64) {
+    if !hovered {
+        return;
+    }
+    let wheel = ui.input(|i| i.zoom_delta());
+    if (wheel - 1.0).abs() > 0.001 {
+        *zoom = (*zoom * f64::from(wheel)).clamp(ZOOM_MIN, ZOOM_MAX);
+    }
+    let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+    if scroll.abs() > 0.0 {
+        let factor = (1.0 + f64::from(scroll) * 0.001_2).clamp(0.75, 1.3);
+        *zoom = (*zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+    }
+}
+
+fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(RESET_ZOOM.to_owned(), font, egui::Color32::WHITE);
+    let pad = ui.spacing().button_padding;
+    let size = galley.size() + pad * 2.0;
+    egui::Rect::from_min_size(
+        egui::pos2(full.right() - 16.0 - size.x, full.top() + 86.0),
+        egui::vec2(size.x, size.y.max(22.0)),
+    )
+}
+
+fn place_reset_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    zoom: &mut f64,
+    pan_x: &mut f64,
+    pan_y: &mut f64,
+    yaw: &mut f64,
+    pitch: &mut f64,
+) {
+    let enabled = (*zoom - 1.0).abs() > 1.0e-3
+        || pan_x.abs() > 1.0e-6
+        || pan_y.abs() > 1.0e-6
+        || yaw.abs() > 1.0e-6
+        || (*pitch + FRAC_PI_2).abs() > 1.0e-6;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            if ui
+                .add_sized(rect.size(), egui::Button::new(RESET_ZOOM))
+                .clicked()
+            {
+                *zoom = 1.0;
+                *pan_x = 0.0;
+                *pan_y = 0.0;
+                *yaw = 0.0;
+                *pitch = -FRAC_PI_2;
+            }
+        });
+    });
+}
+
+fn map_room(full: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(full.left() + 12.0, full.top() + HEADER_H),
+        egui::pos2(full.right() - 12.0, full.bottom() - 8.0),
+    )
+}
+
+fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation) {
+    painter.text(
+        egui::pos2(full.left() + 16.0, full.top() + 12.0),
+        egui::Align2::LEFT_TOP,
+        "Système Solaire",
+        egui::FontId::proportional(22.0),
+        SKY_GREEN,
+    );
+    painter.text(
+        egui::pos2(full.left() + 16.0, full.top() + 42.0),
+        egui::Align2::LEFT_TOP,
+        format!("{}  ·  heure locale", state::format_local(observation.when)),
+        egui::FontId::proportional(16.0),
+        LABEL,
+    );
+    painter.text(
+        egui::pos2(full.left() + 16.0, full.top() + 64.0),
+        egui::Align2::LEFT_TOP,
+        "Vue 3D. Molette = zoom · Droit = rotation · Gauche = pan · Clic = détail.",
+        egui::FontId::proportional(14.0),
+        DIM,
+    );
+}
+
+fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_au: f64) {
+    if px_per_au <= 0.0 {
+        return;
+    }
+    let candidates = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
+    let target = 80.0;
+    let mut best = 1.0;
+    let mut best_err = f64::MAX;
+    for &au in &candidates {
+        let px = au * px_per_au;
+        let err = (px - target).abs();
+        if err < best_err {
+            best_err = err;
+            best = au;
+        }
+    }
+    let len = (best * px_per_au) as f32;
+    let y = room.bottom() - 18.0;
+    let x0 = room.left() + 16.0;
+    let x1 = x0 + len;
+    let stroke = egui::Stroke::new(1.5, DIM);
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], stroke);
+    painter.line_segment(
+        [egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 4.0)],
+        stroke,
+    );
+    let label = if best >= 1.0 {
+        format!("{best:.0} UA")
+    } else {
+        format!("{best} UA")
+    };
+    painter.text(
+        egui::pos2((x0 + x1) * 0.5, y - 8.0),
+        egui::Align2::CENTER_BOTTOM,
+        label,
+        egui::FontId::proportional(12.0),
+        DIM,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luma_at(img: &egui::ColorImage, x: usize, y: usize) -> i32 {
+        let p = img.pixels[y * img.width() + x];
+        (i32::from(p.r()) + i32::from(p.g()) + i32::from(p.b())) / 3
+    }
+
+    fn blank_orientation(pos: Vec3) -> Orientation {
+        Orientation {
+            x_axis: Vec3::new(1.0, 0.0, 0.0),
+            y_axis: Vec3::new(0.0, 1.0, 0.0),
+            z_axis: Vec3::new(0.0, 0.0, 1.0),
+            to_observer: Vec3::new(0.0, 0.0, 1.0),
+            to_sun: (-pos).normalized(),
+        }
+    }
+
+    #[test]
+    fn crescent_faces_the_sun_horizontally() {
+        // Planète à gauche (−X) : droite du disque (= vers le Soleil) éclairée.
+        let cam = Camera::from_angles(0.0, -FRAC_PI_2);
+        let pos = Vec3::new(-1.0, 0.0, 0.0);
+        let img = render_map_disc(
+            Body::Mars,
+            light_dir_cam(pos, &cam),
+            &cam,
+            &blank_orientation(pos),
+            None,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let toward = luma_at(&img, cx + 18, cy);
+        let away = luma_at(&img, cx - 18, cy);
+        assert!(
+            toward > away + 40,
+            "horizontal: Soleil {toward} vs nuit {away}"
+        );
+    }
+
+    #[test]
+    fn crescent_faces_the_sun_vertically() {
+        // Planète au-dessus (+Y) : avec light_dir_cam Y inversé, le haut
+        // texture est clair ; l'UV Y à l'affichage le place vers le Soleil.
+        let cam = Camera::from_angles(0.0, -FRAC_PI_2);
+        let pos = Vec3::new(0.0, 1.0, 0.0);
+        let img = render_map_disc(
+            Body::Mars,
+            light_dir_cam(pos, &cam),
+            &cam,
+            &blank_orientation(pos),
+            None,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let toward = luma_at(&img, cx, cy - 18); // haut texture
+        let away = luma_at(&img, cx, cy + 18);
+        assert!(
+            toward > away + 40,
+            "vertical: Soleil {toward} vs nuit {away}"
+        );
+    }
+}

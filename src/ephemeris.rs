@@ -311,33 +311,45 @@ fn deg_cos(deg: f64) -> f64 {
     deg.to_radians().cos()
 }
 
-fn equatorial_planet(body: Body, jd: f64) -> Vec3 {
+/// Orientation carte Système Solaire : `pos_ecl` et `look_ecl` en écliptique J2000.
+///
+/// `look_ecl` pointe dans la scène (direction de vue) ; l'observateur regarde donc −look.
+pub fn map_disc_orientation(body: Body, jd: f64, pos_ecl: Vec3, look_ecl: Vec3) -> Orientation {
+    let pos_eq = ecliptic_to_equatorial(pos_ecl);
+    let look_eq = ecliptic_to_equatorial(look_ecl);
+    let to_observer = (-look_eq).normalized();
+    let to_sun = (-pos_eq).normalized();
+    let (alpha0, delta0, w_deg) = rotational_elements(body, jd);
+    orientation_axes(alpha0, delta0, w_deg, to_observer, to_sun)
+}
+
+/// Position héliocentrique écliptique J2000 (UA), telle que fournie par VSOP87A.
+///
+/// X/Y définissent le plan de l'écliptique ; +Z est le pôle Nord écliptique.
+/// Utile pour une carte du système solaire vue du Nord.
+pub fn heliocentric_ecliptic(body: Body, jd: f64) -> Vec3 {
     let c = match body {
         Body::Mercury => vsop87::vsop87a::mercury(jd),
         Body::Venus => vsop87::vsop87a::venus(jd),
+        Body::Earth => vsop87::vsop87a::earth(jd),
         Body::Mars => vsop87::vsop87a::mars(jd),
         Body::Jupiter => vsop87::vsop87a::jupiter(jd),
         Body::Saturn => vsop87::vsop87a::saturn(jd),
         Body::Uranus => vsop87::vsop87a::uranus(jd),
         Body::Neptune => vsop87::vsop87a::neptune(jd),
-        Body::Earth | Body::Moon => {
-            unreachable!("la Terre et la Lune ne passent pas par cette table")
+        Body::Moon => {
+            unreachable!("la Lune n'a pas de position héliocentrique VSOP87A")
         }
     };
-    ecliptic_to_equatorial(Vec3::new(c.x, c.y, c.z))
+    Vec3::new(c.x, c.y, c.z)
+}
+
+fn equatorial_planet(body: Body, jd: f64) -> Vec3 {
+    ecliptic_to_equatorial(heliocentric_ecliptic(body, jd))
 }
 
 pub(crate) fn heliocentric(body: Body, jd: f64) -> Vec3 {
-    if body == Body::Earth {
-        equatorial_earth(jd)
-    } else {
-        equatorial_planet(body, jd)
-    }
-}
-
-fn equatorial_earth(jd: f64) -> Vec3 {
-    let c = vsop87::vsop87a::earth(jd);
-    ecliptic_to_equatorial(Vec3::new(c.x, c.y, c.z))
+    equatorial_planet(body, jd)
 }
 
 /// Distance observateur–Soleil et diamètre apparent à l'instant `jd`.
@@ -360,8 +372,14 @@ pub fn sun_apparent_from(jd: f64, viewpoint: Viewpoint) -> SunApparent {
     }
 }
 
-fn ecliptic_to_equatorial(v: Vec3) -> Vec3 {
+pub fn ecliptic_to_equatorial(v: Vec3) -> Vec3 {
     ecliptic_to_equatorial_obliquity(v, OBLIQUITY_J2000_DEG.to_radians())
+}
+
+pub fn equatorial_to_ecliptic(v: Vec3) -> Vec3 {
+    let eps = OBLIQUITY_J2000_DEG.to_radians();
+    let (ce, se) = (eps.cos(), eps.sin());
+    Vec3::new(v.x, v.y * ce + v.z * se, -v.y * se + v.z * ce)
 }
 
 fn ecliptic_to_equatorial_obliquity(v: Vec3, eps: f64) -> Vec3 {
@@ -566,7 +584,7 @@ const MOON_B: [(i8, i8, i8, i8, i32); 60] = [
 ];
 
 fn moon_appearance(jd: f64) -> Appearance {
-    let earth = equatorial_earth(jd);
+    let earth = heliocentric(Body::Earth, jd);
     let mut geo = moon_geocentric_j2000(jd);
     let light_days = geo.length() * LIGHT_DAYS_PER_AU;
     geo = moon_geocentric_j2000(jd - light_days);

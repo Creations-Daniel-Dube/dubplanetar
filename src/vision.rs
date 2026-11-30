@@ -208,6 +208,10 @@ const EYEPIECE_GAMMA: f64 = 0.602;
 const EYEPIECE_SIGMA: f32 = 0.9;
 /// Demi-largeur du noyau. Au-delà de 2 px le poids est négligeable.
 const EYEPIECE_RADIUS: i32 = 2;
+/// Flou du limbe Soleil (Vision réelle) : anti-alias + lissage doux.
+const SUN_SOFT_SIGMA: f32 = 1.2;
+/// Demi-largeur du noyau Soleil.
+const SUN_SOFT_RADIUS: i32 = 3;
 
 /// Noir d'entrée Affinity (Lune). Sous 5 %, le canal tombe à noir.
 const MOON_BLACK: f64 = 0.05;
@@ -308,15 +312,21 @@ pub fn sun_magnitude(distance_au: f64) -> f64 {
     SUN_MAG_EARTH + 5.0 * distance_au.max(1e-6).log10()
 }
 
-/// Intensité des filtres aveuglants. Terre ≈ 1 ; Mercure > 1 ; Neptune ~0,22.
+/// Intensité des filtres aveuglants. Terre ≈ 1 ; Mercure un peu plus ; Neptune ~0,22.
 ///
-/// Courbe plus agressive que la simple luminosité de surface : l'écart
-/// mag −26 / −19 se lit surtout sur bloom, spikes et streak.
+/// Au-delà de la Terre la courbe s'aplatit : le disque plus gros porte déjà
+/// la proximité ; un bloom linéaire noierait le limbe (Mercure / Vénus).
 pub fn sun_glare_scale(magnitude: f64) -> f32 {
     const DIM: f64 = -16.5;
     let span = (DIM - SUN_MAG_EARTH).max(1e-6);
-    let t = ((DIM - magnitude) / span).clamp(0.22, 1.45);
-    (t as f32).powf(1.25)
+    let raw = (DIM - magnitude) / span;
+    let t = if raw <= 1.0 {
+        raw.clamp(0.22, 1.0)
+    } else {
+        // Soft knee : Mercure ~1,12 plutôt que 1,45.
+        1.0 + (raw - 1.0) / (1.0 + 1.8 * (raw - 1.0))
+    };
+    (t as f32).powf(1.15)
 }
 
 /// Intensité HDR pour Lune / planètes (magnitudes ~−13 … +8).
@@ -527,6 +537,10 @@ pub fn apply_disk_glare(
 ///
 /// `core_side` ≤ `field_side`. Affiché à la taille du viewport, le diamètre
 /// angulaire du disque reste `core_side/field_side` du carré.
+///
+/// Quand le disque occupe déjà une grande fraction du champ (Terre → Mercure),
+/// le bloom est ramené et le limbe un peu nettoyé pour garder le même look
+/// qu'à Jupiter : disque lisible, halo autour, sans boule blanche.
 pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::ColorImage {
     let field_side = field_side.max(16);
     let core_side = core_side.clamp(4, field_side.saturating_sub(2).max(4));
@@ -537,17 +551,31 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
     let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
     let cx = (field_side as f32 - 1.0) * 0.5;
     let cy = cx;
+    let fill = (core_r / field_r).clamp(0.05, 1.0);
+    // Fraction occupée → bloom moins agressif (Mercure remplit le cadre).
+    let bloom_glare = (glare * (1.0 - 0.62 * fill.powf(1.35))).clamp(0.28, 1.25);
+    // Streaks un peu plus présents près du Soleil, ramenés si le disque remplit tout.
+    let streak_gain = (glare * (1.0 - 0.42 * fill.powf(1.2))).clamp(0.35, 1.35);
 
-    let w_core = (1.15 * glare).clamp(0.55, 1.6);
-    let w_near = (1.40 * glare).clamp(0.50, 2.0);
-    let w_far = (1.10 * glare).clamp(0.35, 1.55);
-    let w_wing = (0.95 * glare).clamp(0.28, 1.25);
-    let w_streak = (0.12 * glare).clamp(0.04, 0.22);
-    let w_cross = (0.08 * glare).clamp(0.02, 0.14);
-    // Ailes et streak s'étendent jusqu'au bord du champ (viewport).
-    let streak_len = field_r * 0.98;
-    let streak_th = (core_r * (0.22 + 0.08 * glare)).max(field_r * 0.04);
-    let cross_len = field_r * 0.92;
+    // Noyau toujours franc ; le glare joue surtout sur halo / streaks.
+    let w_core = (1.02 + 0.22 * glare).clamp(0.85, 1.35);
+    let w_near = (1.02 * bloom_glare).clamp(0.40, 1.25);
+    let w_far = (0.78 * bloom_glare).clamp(0.26, 1.00);
+    // Voile lointain un peu plus généreux sur petit disque (look Jupiter).
+    let w_wing = (0.55 * bloom_glare + 0.16 * (1.0 - fill)).clamp(0.20, 0.88);
+    let w_streak = (0.24 * streak_gain).clamp(0.07, 0.36);
+    let w_streak_fine = (0.10 * streak_gain).clamp(0.03, 0.16);
+    let w_cross = (0.032 * glare * (1.0 - 0.35 * fill)).clamp(0.010, 0.065);
+    // Limbe un peu plus large : anti-alias avant le flou gaussien.
+    let limb_in = 0.80 + 0.06 * fill;
+    let limb_out = 1.22 - 0.06 * fill;
+    // Flare horizontal jusqu'au bord ; bras de diffraction plus discrets.
+    let streak_len = field_r * 0.995;
+    let streak_th =
+        (core_r * (0.15 + 0.055 * glare) * (1.0 - 0.28 * fill) + field_r * 0.026).max(field_r * 0.026);
+    let streak_fine_th = streak_th * 0.36;
+    let cross_len = field_r * 0.88;
+    let wing_len = 0.46 + 0.16 * (1.0 - fill) + 0.08 * bloom_glare;
 
     image
         .pixels
@@ -561,19 +589,25 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                 let u = r / core_r;
                 let t = r / field_r;
 
-                let core = w_core * (1.0 - smoothstep_f(0.82, 1.18, u));
+                let core = w_core * (1.0 - smoothstep_f(limb_in, limb_out, u));
                 let bloom = w_near / (1.0 + u * u)
-                    + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
-                    + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
+                    + w_far / (1.0 + (u * 0.48).powi(2)).powf(1.28)
+                    + w_wing * (-t / wing_len).exp();
 
                 let ang = dy.atan2(dx);
-                let cross =
-                    soft_cross(ang, r, cross_len, (core_r * 0.14).max(field_r * 0.03)) * w_cross;
-                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak;
+                let cross = soft_cross(
+                    ang,
+                    r,
+                    cross_len,
+                    (core_r * 0.11).max(field_r * 0.022),
+                ) * w_cross;
+                let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak
+                    + soft_streak(dx, dy, streak_len * 0.90, streak_fine_th) * w_streak_fine;
 
-                let haze = bloom + cross + streak;
+                // Sur le disque, le halo ne doit pas saturer le limbe en blanc.
+                let haze = (bloom + cross + streak) * (1.0 - 0.50 * core.min(1.0));
                 let energy = core + haze;
-                let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
+                let lum = (energy / (1.0 + 0.42 * energy)).clamp(0.0, 1.0);
                 if lum < 1.5e-4 {
                     continue;
                 }
@@ -594,23 +628,64 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                     *c *= fade;
                 }
                 let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-                let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+                // Couverture du disque = même softstep que le noyau (pas de seuil dur).
+                let disk = (1.0 - smoothstep_f(limb_in, limb_out, u)).clamp(0.0, 1.0);
+                let alpha_f = disk.max(peak);
+                let a = (alpha_f * 255.0).round().clamp(0.0, 255.0) as u8;
                 if a == 0 {
                     continue;
                 }
-                let alpha = if core > 0.85 { 255 } else { a };
                 *px = egui::Color32::from_rgba_unmultiplied(
                     (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
                     (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
                     (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-                    alpha,
+                    a,
                 );
             }
         });
+    soften_sun_disk(&mut image);
     image
 }
 
-/// Croix de diffraction (4 bras) très large — contribution mineure au halo.
+/// Léger flou gaussien pré-multiplié : limbe lisse sans pixellisation.
+fn soften_sun_disk(image: &mut egui::ColorImage) {
+    let [width, height] = image.size;
+    if width < 8 || height < 8 {
+        return;
+    }
+    let n = width * height;
+    let mut premul = vec![0.0_f32; n * 3];
+    let mut alpha = vec![0.0_f32; n * 3];
+    for (i, px) in image.pixels.iter().enumerate() {
+        let a = f32::from(px.a()) / 255.0;
+        let o = i * 3;
+        premul[o] = f32::from(px.r()) / 255.0 * a;
+        premul[o + 1] = f32::from(px.g()) / 255.0 * a;
+        premul[o + 2] = f32::from(px.b()) / 255.0 * a;
+        alpha[o] = a;
+        alpha[o + 1] = a;
+        alpha[o + 2] = a;
+    }
+    let soft_rgb = gaussian_rgb(&premul, width, height, SUN_SOFT_SIGMA, SUN_SOFT_RADIUS);
+    let soft_a = gaussian_rgb(&alpha, width, height, SUN_SOFT_SIGMA, SUN_SOFT_RADIUS);
+    for (i, px) in image.pixels.iter_mut().enumerate() {
+        let o = i * 3;
+        let a = soft_a[o].clamp(0.0, 1.0);
+        if a < 1.0 / 255.0 {
+            *px = egui::Color32::TRANSPARENT;
+            continue;
+        }
+        let inv = 1.0 / a;
+        *px = egui::Color32::from_rgba_unmultiplied(
+            (soft_rgb[o] * inv * 255.0).round().clamp(0.0, 255.0) as u8,
+            (soft_rgb[o + 1] * inv * 255.0).round().clamp(0.0, 255.0) as u8,
+            (soft_rgb[o + 2] * inv * 255.0).round().clamp(0.0, 255.0) as u8,
+            (a * 255.0).round().clamp(0.0, 255.0) as u8,
+        );
+    }
+}
+
+/// Croix de diffraction (4 bras) fine — contribution mineure au halo.
 fn soft_cross(angle: f32, r: f32, length: f32, half_width: f32) -> f32 {
     if r < 1.0 || r > length {
         return 0.0;
@@ -618,18 +693,24 @@ fn soft_cross(angle: f32, r: f32, length: f32, half_width: f32) -> f32 {
     // Distance angulaire au plus proche axe horizontal/vertical.
     let a = angle.rem_euclid(std::f32::consts::FRAC_PI_2);
     let d = a.min(std::f32::consts::FRAC_PI_2 - a) * r;
-    let along = (1.0 - r / length).clamp(0.0, 1.0).powf(1.4);
+    let fall = (1.0 - r / length).clamp(0.0, 1.0);
+    let along = fall.powf(1.55) * (0.55 + 0.45 * fall);
     let across = (-0.5 * (d / half_width.max(0.5)).powi(2)).exp();
     along * across
 }
 
-/// Streak horizontal large et flou (faible intensité).
+/// Streak horizontal : noyau fin + ailes larges (flare d'objectif).
 fn soft_streak(dx: f32, dy: f32, length: f32, thickness: f32) -> f32 {
     if length <= 1.0 {
         return 0.0;
     }
-    let along = (1.0 - dx.abs() / length).clamp(0.0, 1.0).powf(1.1);
-    let across = (-0.5 * (dy / thickness.max(0.5)).powi(2)).exp();
+    let along = (1.0 - dx.abs() / length).clamp(0.0, 1.0);
+    // Plus présent près du disque, chute progressive vers les bouts.
+    let along = along.powf(0.92) * (0.38 + 0.62 * along.sqrt());
+    let th = thickness.max(0.5);
+    let core = (-0.5 * (dy / (th * 0.36)).powi(2)).exp();
+    let wing = (-0.5 * (dy / (th * 1.22)).powi(2)).exp();
+    let across = 0.62 * core + 0.38 * wing;
     along * across
 }
 
@@ -1574,5 +1655,82 @@ mod tests {
         assert!(ratio < 2.2, "halo non circulaire {ratio}");
         let corner = mercury.pixels[0];
         assert!(corner.a() < 12, "coupure {}", corner.a());
+    }
+
+    #[test]
+    fn sun_star_keeps_readable_disk_when_close_and_large() {
+        // Mercure : disque qui remplit ~90 % du champ — le limbe doit rester net.
+        let field = 256;
+        let core = 230;
+        let mercury = sun_star(field, core, 0.387);
+        let earth = sun_star(field, (field as f32 * 0.35) as usize, 1.0);
+        let jupiter = sun_star(field, (field as f32 * 0.08) as usize, 5.2);
+        let mid = field / 2;
+        let disk = |img: &egui::ColorImage, ox: usize| img.pixels[mid * field + mid + ox];
+        assert_eq!(disk(&mercury, 0).a(), 255, "noyau Mercure");
+        assert_eq!(disk(&earth, 0).a(), 255, "noyau Terre");
+        // Juste hors du noyau : halo plus faible que le centre (pas une boule blanche).
+        let merc_out = disk(&mercury, core / 2 + 6);
+        let merc_in = disk(&mercury, core / 4);
+        assert!(merc_in.a() == 255, "intérieur disque {}", merc_in.a());
+        assert!(
+            u32::from(merc_out.a()) < 200,
+            "limbe noyé {}",
+            merc_out.a()
+        );
+        assert!(merc_out.a() > 8, "halo encore present {}", merc_out.a());
+        // Plus proche → halo un peu plus massif à même fraction (Jupiter petit).
+        let glow = |img: &egui::ColorImage| -> u32 {
+            img.pixels
+                .iter()
+                .filter(|px| px.a() > 0 && px.a() < 255)
+                .map(|px| u32::from(px.a()))
+                .sum()
+        };
+        assert!(
+            glow(&earth) > glow(&jupiter) / 4,
+            "Terre devrait garder un halo visible"
+        );
+    }
+
+    #[test]
+    fn sun_star_limb_is_soft_not_staircased() {
+        let field = 256;
+        let core = 96;
+        let sun = sun_star(field, core, 1.0);
+        let mid = field / 2;
+        // Sur un rayon, l'alpha ne doit pas passer de 255 à ~0 en un seul pixel.
+        let mut last = 255u8;
+        let mut biggest_drop = 0u8;
+        for ox in 0..(core / 2 + 20) {
+            let a = sun.pixels[mid * field + mid + ox].a();
+            let drop = last.saturating_sub(a);
+            biggest_drop = biggest_drop.max(drop);
+            last = a;
+        }
+        assert!(
+            biggest_drop < 90,
+            "limbe trop abrupt (drop {biggest_drop})"
+        );
+    }
+
+    #[test]
+    fn sun_star_horizontal_streak_outruns_vertical_glow() {
+        let field = 192;
+        let core = 28;
+        let sun = sun_star(field, core, 5.2);
+        let mid = field / 2;
+        // Assez loin du limbe : le bloom isotrope baisse, le flare H reste.
+        let reach = core / 2 + 52;
+        let horiz = sun.pixels[mid * field + mid + reach];
+        let vert = sun.pixels[(mid + reach) * field + mid];
+        assert!(horiz.a() > 10, "streak horizontal trop court {}", horiz.a());
+        // Flare discret : un peu plus fort sur l'axe H que sur V, sans barre dure.
+        assert!(
+            u32::from(horiz.a()) > u32::from(vert.a()) + 5,
+            "flare H {} vs V {}",
+            horiz.a(),
+            vert.a()
+        );
     }
 }
