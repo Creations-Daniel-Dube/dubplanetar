@@ -311,18 +311,6 @@ fn deg_cos(deg: f64) -> f64 {
     deg.to_radians().cos()
 }
 
-/// Rayon nominal du Soleil, en UA (échelle des distances orbitales).
-pub fn solar_radius_au() -> f64 {
-    SOLAR_RADIUS_KM / AU_KM
-}
-
-/// Orientation pour une vue du pôle Nord IAU (disque éclairé de face).
-pub fn polar_orientation(body: Body, jd: f64) -> Orientation {
-    let (alpha0, delta0, w_deg) = rotational_elements(body, jd);
-    let pole = ra_dec_to_vec(alpha0.to_radians(), delta0.to_radians());
-    orientation_axes(alpha0, delta0, w_deg, pole, pole)
-}
-
 /// Orientation carte Système Solaire : `pos_ecl` et `look_ecl` en écliptique J2000.
 ///
 /// `look_ecl` pointe dans la scène (direction de vue) ; l'observateur regarde donc −look.
@@ -386,6 +374,12 @@ pub fn sun_apparent_from(jd: f64, viewpoint: Viewpoint) -> SunApparent {
 
 pub fn ecliptic_to_equatorial(v: Vec3) -> Vec3 {
     ecliptic_to_equatorial_obliquity(v, OBLIQUITY_J2000_DEG.to_radians())
+}
+
+pub fn equatorial_to_ecliptic(v: Vec3) -> Vec3 {
+    let eps = OBLIQUITY_J2000_DEG.to_radians();
+    let (ce, se) = (eps.cos(), eps.sin());
+    Vec3::new(v.x, v.y * ce + v.z * se, -v.y * se + v.z * ce)
 }
 
 fn ecliptic_to_equatorial_obliquity(v: Vec3, eps: f64) -> Vec3 {

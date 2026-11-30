@@ -33,9 +33,9 @@ const DAYS_PER_YEAR: f64 = 365.25;
 const SUN_DISPLAY_PX: f32 = 200.0;
 const SUN_DISPLAY_MIN_PX: f32 = 90.0;
 const SUN_DISPLAY_MAX_PX: f32 = 720.0;
-/// Grand champ + petit noyau → bloom étendu avant le masque circulaire.
-const SUN_STAR_FIELD: usize = 256;
-const SUN_STAR_CORE: usize = 8;
+/// Champ large + noyau un peu plus gros : reste rond même à forte échelle.
+const SUN_STAR_FIELD: usize = 320;
+const SUN_STAR_CORE: usize = 14;
 /// Distance de référence à luminosité = 1 (échelle Terre).
 const SUN_STAR_DIST_AU: f64 = 1.0;
 /// Défaut du curseur « Luminosité Soleil » — à ajuster selon vos préférences.
@@ -45,6 +45,7 @@ const SUN_BRIGHTNESS_MAX: f32 = 8.0;
 
 const DISC_RASTER: usize = 64;
 const DISC_BLUR: i32 = 2;
+const RING_RGB: [f32; 3] = [230.0 / 255.0, 206.0 / 255.0, 150.0 / 255.0];
 
 const PLANETS: [Body; 8] = [
     Body::Mercury,
@@ -127,6 +128,89 @@ fn quantize_dir(v: Vec3) -> [i16; 3] {
 /// Le halo grossit avec la luminosité (racine pour rester lisible aux fortes valeurs).
 fn sun_display_px(brightness: f32) -> f32 {
     (SUN_DISPLAY_PX * brightness.sqrt()).clamp(SUN_DISPLAY_MIN_PX, SUN_DISPLAY_MAX_PX)
+}
+
+/// Direction L (surface → Soleil) en espace caméra.
+///
+/// Le signe de Y est choisi avec l'UV Y inversé à l'affichage pour que le
+/// croissant regarde le Soleil à l'écran (tests `crescent_faces_*`).
+fn light_dir_cam(pos_ecl: Vec3, cam: &Camera) -> Vec3 {
+    let to_sun = (-pos_ecl).normalized();
+    Vec3::new(
+        to_sun.dot(cam.right),
+        -to_sun.dot(cam.up),
+        -to_sun.dot(cam.look),
+    )
+    .normalized()
+}
+
+/// Étoile pour la carte : bloom circulaire uniquement (sans spikes de diffraction).
+fn map_sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::ColorImage {
+    let field_side = field_side.max(16);
+    let core_side = core_side.clamp(4, field_side.saturating_sub(2).max(4));
+    let mut image = egui::ColorImage::filled([field_side, field_side], egui::Color32::TRANSPARENT);
+    let mag = vision::sun_magnitude(distance_au);
+    let glare = vision::sun_glare_scale(mag);
+    let core_r = (core_side as f32 * 0.5 - 0.5).max(1.0);
+    let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
+    let cx = (field_side as f32 - 1.0) * 0.5;
+    let cy = cx;
+
+    let w_core = (1.25 * glare).clamp(0.55, 1.85);
+    let w_near = (1.45 * glare).clamp(0.50, 2.2);
+    let w_far = (1.15 * glare).clamp(0.35, 1.7);
+    let w_wing = (1.05 * glare).clamp(0.28, 1.4);
+
+    for y in 0..field_side {
+        for x in 0..field_side {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let r = (dx * dx + dy * dy).sqrt();
+            let u = r / core_r;
+            let t = r / field_r;
+
+            // Noyau bien rond (transition douce), puis bloom radial.
+            let core = w_core * (1.0 - smoothstep_sun(0.55, 1.15, u));
+            let bloom = w_near / (1.0 + u * u)
+                + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
+                + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
+            let energy = core + bloom;
+            let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
+            if lum < 1.5e-4 {
+                continue;
+            }
+
+            let wing = (bloom / (core + bloom + 1e-4)).clamp(0.0, 1.0);
+            let wing = wing * wing;
+            // Blanc chaud → crème sur les ailes (constants proches de vision::sun_star).
+            let mut rgb = [
+                1.0 * (1.0 - wing) + 1.0 * wing,
+                1.0 * (1.0 - wing) + 0.95 * wing,
+                0.99 * (1.0 - wing) + 0.88 * wing,
+            ];
+            for c in &mut rgb {
+                *c = (*c * lum).min(1.0);
+            }
+            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                continue;
+            }
+            let alpha = if core > 0.85 { 255 } else { a };
+            image.pixels[y * field_side + x] = egui::Color32::from_rgba_unmultiplied(
+                (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                alpha,
+            );
+        }
+    }
+    image
+}
+
+fn smoothstep_sun(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Coupe le halo en disque et force un dégradé jusqu'à transparence totale
@@ -341,10 +425,11 @@ impl Panel for SolarSystemPanel {
                 let tex = self.lit_disc(ui.ctx(), body, jd, day, pos, &cam);
                 let diam = m.radius * 2.0;
                 let rect = egui::Rect::from_center_size(m.screen, egui::vec2(diam, diam));
+                // UV Y inversé : compense le signe Y de `light_dir_cam`.
                 clip.image(
                     tex.id(),
                     rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 1.0), egui::pos2(1.0, 0.0)),
                     egui::Color32::WHITE,
                 );
                 clip.text(
@@ -405,8 +490,9 @@ impl SolarSystemPanel {
             return;
         }
         // Plus la luminosité est haute, plus la distance effective est faible → glare ↑.
+        // Halo radial seulement (pas de croix/streak → pas de losange à fort zoom).
         let dist = (SUN_STAR_DIST_AU / f64::from(self.sun_brightness).max(0.15)).clamp(0.15, 80.0);
-        let mut image = vision::sun_star(SUN_STAR_FIELD, SUN_STAR_CORE, dist);
+        let mut image = map_sun_star(SUN_STAR_FIELD, SUN_STAR_CORE, dist);
         circular_sun_fade(&mut image);
         if let Some(sun) = &mut self.sun {
             sun.texture.set(image, egui::TextureOptions::LINEAR);
@@ -448,13 +534,7 @@ impl SolarSystemPanel {
         pos_ecl: Vec3,
         cam: &Camera,
     ) -> &egui::TextureHandle {
-        let to_sun = (-pos_ecl).normalized();
-        let light_cam = Vec3::new(
-            to_sun.dot(cam.right),
-            to_sun.dot(cam.up),
-            -to_sun.dot(cam.look),
-        )
-        .normalized();
+        let light_cam = light_dir_cam(pos_ecl, cam);
         let light_q = quantize_dir(light_cam);
         let look_q = quantize_dir(cam.look);
         let stamp = self.maps.get(&body).and_then(|m| m.stamp);
@@ -473,7 +553,7 @@ impl SolarSystemPanel {
                 .map(|a| a.as_ref());
             // Éclairage en espace caméra : le croissant fait face au Soleil sur la carte.
             let image = render_map_disc(body, light_cam, cam, &orientation, map);
-            let name = format!("solar-disc-{}", body.file_stem());
+            let name = format!("solar-disc-lit-{}", body.file_stem());
             if let Some(cached) = self.discs.get_mut(&body) {
                 cached.texture.set(image, egui::TextureOptions::LINEAR);
                 cached.light_q = light_q;
@@ -509,7 +589,7 @@ impl SolarSystemPanel {
     }
 }
 
-/// Disque billboard : Lambert vers le Soleil (espace carte) + texture IAU si dispo.
+/// Disque billboard : Lambert vers le Soleil + texture + anneaux si présents.
 fn render_map_disc(
     body: Body,
     light_cam: Vec3,
@@ -517,21 +597,36 @@ fn render_map_disc(
     orientation: &Orientation,
     map: Option<&RgbaImage>,
 ) -> egui::ColorImage {
-    let side = DISC_RASTER;
+    let zones = body.ring_zones();
+    let extent = bodies::outer_radius(zones).max(1.0);
+    let side = ((DISC_RASTER as f64) * extent).round().clamp(64.0, 192.0) as usize;
     let pad = DISC_BLUR as usize * 2 + 2;
     let full = side + pad * 2;
     let mut rgb = vec![0.0_f32; full * full * 3];
     let mut alpha = vec![0.0_f32; full * full];
     let cx = (full as f32 - 1.0) * 0.5;
     let cy = cx;
+    // Demi-côté = extent rayons ; le globe a le rayon 1.
     let r_px = side as f32 * 0.5 - 0.5;
+    let globe_r = (r_px / extent as f32).max(1.0);
     let albedo = body.albedo();
     let lon_off = body.texture_lon_offset();
     let lx = light_cam.x as f32;
     let ly = light_cam.y as f32;
     let lz = light_cam.z as f32;
-    // Normale caméra → écliptique : +Z cam = vers l'observateur = −look.
     let toward_cam = Vec3::new(-cam.look.x, -cam.look.y, -cam.look.z);
+
+    // Normale du plan des anneaux (pôle IAU) en espace caméra.
+    let pole_ecl = ephemeris::equatorial_to_ecliptic(orientation.z_axis);
+    let pnx = pole_ecl.dot(cam.right) as f32;
+    let pny = (-pole_ecl.dot(cam.up)) as f32;
+    let pnz = pole_ecl.dot(toward_cam) as f32;
+    let pole_len = (pnx * pnx + pny * pny + pnz * pnz).sqrt().max(1e-6);
+    let (pnx, pny, pnz) = (pnx / pole_len, pny / pole_len, pnz / pole_len);
+    // Éclairage des anneaux : face tournée vers la caméra × Soleil.
+    let ring_illum = (pnz.signum() * (pnx * lx + pny * ly + pnz * lz))
+        .abs()
+        .clamp(0.08, 1.0);
 
     for y in 0..full {
         for x in 0..full {
@@ -541,39 +636,67 @@ fn render_map_disc(
             if rr > r_px + 1.5 {
                 continue;
             }
-            let sx = dx / r_px;
-            let sy = -dy / r_px;
+            // Coordonnées en rayons équatoriaux (globe = 1).
+            let sx = dx / globe_r;
+            let sy = -dy / globe_r;
             let s2 = sx * sx + sy * sy;
-            if s2 > 1.0 {
-                let t = ((rr - r_px) / 1.5).clamp(0.0, 1.0);
-                alpha[y * full + x] = (1.0 - t) * 0.15;
-                continue;
-            }
-            let sz = (1.0 - s2).sqrt();
-            let ndotl = (sx * lx + sy * ly + sz * lz).clamp(-1.0, 1.0);
-            let lit = (0.08 + 0.92 * ndotl.max(0.0)).clamp(0.0, 1.0);
-            let edge = sz.clamp(0.0, 1.0);
-            let a = {
-                let t = (edge / 0.18).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            };
-
-            let n_ecl = cam.right * f64::from(sx) + cam.up * f64::from(sy) + toward_cam * f64::from(sz);
-            let [ar, ag, ab] = match map {
-                Some(tex) => sample_map_texture(tex, orientation, n_ecl, lon_off),
-                None => [
-                    f32::from(albedo[0]) / 255.0,
-                    f32::from(albedo[1]) / 255.0,
-                    f32::from(albedo[2]) / 255.0,
-                ],
-            };
-
             let i = y * full + x;
             let o = i * 3;
-            rgb[o] = ar * lit;
-            rgb[o + 1] = ag * lit;
-            rgb[o + 2] = ab * lit;
-            alpha[i] = a;
+
+            if s2 <= 1.0 {
+                let sz = (1.0 - s2).sqrt();
+                let ndotl = (sx * lx + sy * ly + sz * lz).clamp(-1.0, 1.0);
+                let lit = (0.08 + 0.92 * ndotl.max(0.0)).clamp(0.0, 1.0);
+                let edge = sz.clamp(0.0, 1.0);
+                let a = {
+                    let t = (edge / 0.18).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let n_ecl = cam.right * f64::from(sx) + cam.up * f64::from(-sy)
+                    + toward_cam * f64::from(sz);
+                let [ar, ag, ab] = match map {
+                    Some(tex) => sample_map_texture(tex, orientation, n_ecl, lon_off),
+                    None => [
+                        f32::from(albedo[0]) / 255.0,
+                        f32::from(albedo[1]) / 255.0,
+                        f32::from(albedo[2]) / 255.0,
+                    ],
+                };
+                rgb[o] = ar * lit;
+                rgb[o + 1] = ag * lit;
+                rgb[o + 2] = ab * lit;
+                alpha[i] = a;
+                continue;
+            }
+
+            if zones.is_empty() {
+                continue;
+            }
+            // Intersection rayon orthographique ↔ plan des anneaux.
+            let (rho, ring_a) = if pnz.abs() < 1e-3 {
+                // Presque par la tranche : fine ligne dans le plan projeté.
+                let dist = (pnx * sx + pny * sy).abs();
+                if dist > 0.08 {
+                    continue;
+                }
+                let rho = (sx * sx + sy * sy).sqrt();
+                (rho, 0.85)
+            } else {
+                let z = -(pnx * sx + pny * sy) / pnz;
+                let rho = (sx * sx + sy * sy + z * z).sqrt();
+                (rho, 0.92)
+            };
+            let Some(zone) = zones
+                .iter()
+                .find(|z| z.brightness > 0.0 && rho >= z.inner as f32 && rho < z.outer as f32)
+            else {
+                continue;
+            };
+            let lit = (ring_illum * zone.brightness as f32).clamp(0.05, 1.0);
+            rgb[o] = RING_RGB[0] * lit;
+            rgb[o + 1] = RING_RGB[1] * lit;
+            rgb[o + 2] = RING_RGB[2] * lit;
+            alpha[i] = ring_a * (0.55 + 0.45 * zone.brightness as f32);
         }
     }
 
@@ -748,7 +871,10 @@ fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
         Body::Neptune => 11.5,
         Body::Moon => 6.0,
     };
-    (base * size_scale as f32).clamp(5.0, 36.0)
+    let globe = (base * size_scale as f32).clamp(5.0, 36.0);
+    // Inclure les anneaux dans le rayon d'affichage (globe inchangé dans la texture).
+    let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
+    (globe * extent).clamp(5.0, 72.0)
 }
 
 fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
@@ -945,4 +1071,69 @@ fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_au: f64) {
         egui::FontId::proportional(12.0),
         DIM,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luma_at(img: &egui::ColorImage, x: usize, y: usize) -> i32 {
+        let p = img.pixels[y * img.width() + x];
+        (i32::from(p.r()) + i32::from(p.g()) + i32::from(p.b())) / 3
+    }
+
+    fn blank_orientation(pos: Vec3) -> Orientation {
+        Orientation {
+            x_axis: Vec3::new(1.0, 0.0, 0.0),
+            y_axis: Vec3::new(0.0, 1.0, 0.0),
+            z_axis: Vec3::new(0.0, 0.0, 1.0),
+            to_observer: Vec3::new(0.0, 0.0, 1.0),
+            to_sun: (-pos).normalized(),
+        }
+    }
+
+    #[test]
+    fn crescent_faces_the_sun_horizontally() {
+        // Planète à gauche (−X) : droite du disque (= vers le Soleil) éclairée.
+        let cam = Camera::from_angles(0.0, -FRAC_PI_2);
+        let pos = Vec3::new(-1.0, 0.0, 0.0);
+        let img = render_map_disc(
+            Body::Mars,
+            light_dir_cam(pos, &cam),
+            &cam,
+            &blank_orientation(pos),
+            None,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let toward = luma_at(&img, cx + 18, cy);
+        let away = luma_at(&img, cx - 18, cy);
+        assert!(
+            toward > away + 40,
+            "horizontal: Soleil {toward} vs nuit {away}"
+        );
+    }
+
+    #[test]
+    fn crescent_faces_the_sun_vertically() {
+        // Planète au-dessus (+Y) : avec light_dir_cam Y inversé, le haut
+        // texture est clair ; l'UV Y à l'affichage le place vers le Soleil.
+        let cam = Camera::from_angles(0.0, -FRAC_PI_2);
+        let pos = Vec3::new(0.0, 1.0, 0.0);
+        let img = render_map_disc(
+            Body::Mars,
+            light_dir_cam(pos, &cam),
+            &cam,
+            &blank_orientation(pos),
+            None,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let toward = luma_at(&img, cx, cy - 18); // haut texture
+        let away = luma_at(&img, cx, cy + 18);
+        assert!(
+            toward > away + 40,
+            "vertical: Soleil {toward} vs nuit {away}"
+        );
+    }
 }
