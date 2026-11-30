@@ -15,6 +15,7 @@ mod planets_panel;
 mod raster_pump;
 mod satellite_window;
 mod satellites;
+mod solar_system_panel;
 mod soleil_panel;
 mod state;
 mod sun_image;
@@ -25,6 +26,7 @@ use egui::Color32;
 use moon_panel::MoonPanel;
 use panel::Panel;
 use planets_panel::PlanetsPanel;
+use solar_system_panel::SolarSystemPanel;
 use soleil_panel::SoleilPanel;
 use state::Observation;
 use std::sync::Arc;
@@ -69,6 +71,7 @@ impl DubPlanetar {
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
                 Box::new(DatePanel),
+                Box::new(SolarSystemPanel::default()),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::default()),
                 Box::new(SoleilPanel::default()),
@@ -94,7 +97,8 @@ impl eframe::App for DubPlanetar {
 
         self.observation.waiting_for_image = false;
         let id = self.panels[self.current].id();
-        let sky = if self.observation.real_vision && matches!(id, "planets-scale" | "moon" | "soleil")
+        let sky = if self.observation.real_vision
+            && matches!(id, "solar-system" | "planets-scale" | "moon" | "soleil")
         {
             Color32::BLACK
         } else {
