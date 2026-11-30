@@ -311,6 +311,18 @@ fn deg_cos(deg: f64) -> f64 {
     deg.to_radians().cos()
 }
 
+/// Rayon nominal du Soleil, en UA (échelle des distances orbitales).
+pub fn solar_radius_au() -> f64 {
+    SOLAR_RADIUS_KM / AU_KM
+}
+
+/// Orientation pour une vue du pôle Nord IAU (disque éclairé de face).
+pub fn polar_orientation(body: Body, jd: f64) -> Orientation {
+    let (alpha0, delta0, w_deg) = rotational_elements(body, jd);
+    let pole = ra_dec_to_vec(alpha0.to_radians(), delta0.to_radians());
+    orientation_axes(alpha0, delta0, w_deg, pole, pole)
+}
+
 /// Position héliocentrique écliptique J2000 (UA), telle que fournie par VSOP87A.
 ///
 /// X/Y définissent le plan de l'écliptique ; +Z est le pôle Nord écliptique.

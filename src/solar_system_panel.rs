@@ -1,11 +1,15 @@
 //! Système solaire vu du pôle Nord écliptique, à la date partagée.
+//! Soleil à l'échelle UA de la carte ; planètes en proportions réelles entre elles.
+//! Chaque planète est une projection polaire IAU.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use image::RgbaImage;
 
 use crate::animation;
 use crate::bodies::{self, Body};
+use crate::disk::{self, DiskInput};
 use crate::ephemeris;
 use crate::panel::Panel;
 use crate::state::{self, Observation};
@@ -20,9 +24,16 @@ const RESET_ZOOM: &str = "Grossissement par défaut";
 /// Champ en UA à zoom = 1 (Neptune ~30 UA + marge).
 const FIELD_AU: f64 = 70.0;
 const ZOOM_MIN: f64 = 0.5;
-const ZOOM_MAX: f64 = 40.0;
+/// Assez pour grossir le Soleil (échelle UA) jusqu'à le voir clairement.
+const ZOOM_MAX: f64 = 8_000.0;
 const ORBIT_SAMPLES: usize = 288;
 const DAYS_PER_YEAR: f64 = 365.25;
+/// Rayon équatorial du raster polaire (qualité d'icône).
+const POLAR_RADIUS_PX: f64 = 96.0;
+const POLAR_MAX_SIDE: i32 = 512;
+/// Rayon du globe de Jupiter à zoom = 1 (référence des proportions).
+const JUPITER_GLOBE_R: f64 = 20.0;
+const JUPITER_EQ_KM: f64 = 71_492.0;
 
 const PLANETS: [Body; 8] = [
     Body::Mercury,
@@ -41,7 +52,8 @@ pub struct SolarSystemPanel {
     pan_y_au: f64,
     show_orbits: bool,
     sun: Option<CachedTex>,
-    planets: HashMap<Body, CachedTex>,
+    maps: HashMap<Body, StoredMap>,
+    planets: HashMap<Body, CachedPlanet>,
     orbits: HashMap<Body, Vec<[f64; 2]>>,
     orbits_day: Option<i64>,
 }
@@ -54,6 +66,7 @@ impl Default for SolarSystemPanel {
             pan_y_au: 0.0,
             show_orbits: true,
             sun: None,
+            maps: HashMap::new(),
             planets: HashMap::new(),
             orbits: HashMap::new(),
             orbits_day: None,
@@ -62,6 +75,17 @@ impl Default for SolarSystemPanel {
 }
 
 struct CachedTex {
+    stamp: Option<(u64, u64)>,
+    texture: egui::TextureHandle,
+}
+
+struct StoredMap {
+    stamp: Option<(u64, u64)>,
+    image: Option<Arc<RgbaImage>>,
+}
+
+struct CachedPlanet {
+    day: i64,
     stamp: Option<(u64, u64)>,
     texture: egui::TextureHandle,
 }
@@ -84,6 +108,7 @@ impl Panel for SolarSystemPanel {
 
         let content = animation::content_rect(full);
         let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&chrono::Utc));
+        let day = jd.floor() as i64;
         let painter = ui.painter().clone();
         paint_header(&painter, full, observation);
 
@@ -122,13 +147,13 @@ impl Panel for SolarSystemPanel {
             &mut self.pan_y_au,
         );
 
-        self.ensure_textures(ui.ctx());
-        self.ensure_orbits(jd);
+        self.ensure_sun(ui.ctx());
+        self.ensure_maps();
+        self.ensure_polar_disks(ui.ctx(), jd, day);
+        self.ensure_orbits(jd, day);
 
         let clip = painter.with_clip_rect(room);
-        if observation.real_vision {
-            clip.rect_filled(room, 0.0, egui::Color32::BLACK);
-        }
+        clip.rect_filled(room, 0.0, egui::Color32::BLACK);
 
         let view = room.center();
         let to_screen = |x_au: f64, y_au: f64| -> egui::Pos2 {
@@ -146,22 +171,28 @@ impl Panel for SolarSystemPanel {
             }
         }
 
-        let sun_r = sun_radius_px(self.zoom);
+        let size_scale = self.zoom.sqrt();
         let sun_pos = to_screen(0.0, 0.0);
-        if let Some(sun) = &self.sun {
-            let size = egui::vec2(sun_r * 2.0, sun_r * 2.0);
-            let rect = egui::Rect::from_center_size(sun_pos, size);
-            clip.image(
-                sun.texture.id(),
-                rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
+        // Soleil à l'échelle des distances (UA) : minuscule en vue d'ensemble.
+        let sun_r = (ephemeris::solar_radius_au() * px_per_au) as f32;
+        if sun_r >= 0.75 {
+            if let Some(sun) = &self.sun {
+                let rect =
+                    egui::Rect::from_center_size(sun_pos, egui::vec2(sun_r * 2.0, sun_r * 2.0));
+                clip.image(
+                    sun.texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                clip.circle_filled(sun_pos, sun_r, egui::Color32::from_rgb(255, 200, 60));
+            }
         } else {
-            clip.circle_filled(sun_pos, sun_r, egui::Color32::from_rgb(255, 200, 60));
+            clip.circle_filled(sun_pos, 1.5, egui::Color32::from_rgb(255, 220, 80));
         }
         clip.text(
-            sun_pos + egui::vec2(sun_r + 4.0, -6.0),
+            sun_pos + egui::vec2(sun_r.max(1.5) + 4.0, -6.0),
             egui::Align2::LEFT_CENTER,
             "Soleil",
             egui::FontId::proportional(13.0),
@@ -171,10 +202,11 @@ impl Panel for SolarSystemPanel {
         for body in PLANETS {
             let pos = ephemeris::heliocentric_ecliptic(body, jd);
             let screen = to_screen(pos.x, pos.y);
-            let r = planet_radius_px(body, self.zoom);
+            let extent = body.canvas_extent() as f32;
+            let globe_r = planet_globe_radius_px(body, size_scale);
+            let diam = globe_r * 2.0 * extent;
             if let Some(tex) = self.planets.get(&body) {
-                let size = egui::vec2(r * 2.0, r * 2.0);
-                let rect = egui::Rect::from_center_size(screen, size);
+                let rect = egui::Rect::from_center_size(screen, egui::vec2(diam, diam));
                 clip.image(
                     tex.texture.id(),
                     rect,
@@ -183,10 +215,10 @@ impl Panel for SolarSystemPanel {
                 );
             } else {
                 let [cr, cg, cb] = body.albedo();
-                clip.circle_filled(screen, r, egui::Color32::from_rgb(cr, cg, cb));
+                clip.circle_filled(screen, globe_r, egui::Color32::from_rgb(cr, cg, cb));
             }
             clip.text(
-                screen + egui::vec2(r + 4.0, -4.0),
+                screen + egui::vec2(diam * 0.5 + 4.0, -4.0),
                 egui::Align2::LEFT_CENTER,
                 body.name_fr(),
                 egui::FontId::proportional(12.0),
@@ -200,53 +232,93 @@ impl Panel for SolarSystemPanel {
 }
 
 impl SolarSystemPanel {
-    fn ensure_textures(&mut self, ctx: &egui::Context) {
+    fn ensure_sun(&mut self, ctx: &egui::Context) {
         let sun_stamp = bodies::texture_stamp_stem("sun");
-        let need_sun = match &self.sun {
+        let need = match &self.sun {
             None => true,
             Some(c) => c.stamp != sun_stamp,
         };
-        if need_sun {
-            if let Some(img) = bodies::load_texture_stem("sun") {
-                let color = circular_color_image(&img);
-                let texture = ctx.load_texture("solar-sun", color, egui::TextureOptions::LINEAR);
-                self.sun = Some(CachedTex {
-                    stamp: sun_stamp,
-                    texture,
-                });
-            } else {
-                self.sun = None;
-            }
+        if !need {
+            return;
         }
+        if let Some(img) = bodies::load_texture_stem("sun") {
+            let color = circular_color_image(&img);
+            let texture = ctx.load_texture("solar-sun", color, egui::TextureOptions::LINEAR);
+            self.sun = Some(CachedTex {
+                stamp: sun_stamp,
+                texture,
+            });
+        } else {
+            self.sun = None;
+        }
+    }
 
+    fn ensure_maps(&mut self) {
         for body in PLANETS {
             let stamp = bodies::texture_stamp(body);
-            let need = match self.planets.get(&body) {
+            let need = match self.maps.get(&body) {
                 None => true,
-                Some(c) => c.stamp != stamp,
+                Some(m) => m.stamp != stamp,
             };
             if !need {
                 continue;
             }
-            let color = if let Some(img) = bodies::load_texture(body) {
-                circular_color_image(&img)
-            } else {
-                albedo_disk(body)
-            };
-            let name = format!("solar-{}", body.file_stem());
-            let texture = ctx.load_texture(name, color, egui::TextureOptions::LINEAR);
-            self.planets.insert(
-                body,
-                CachedTex {
-                    stamp,
-                    texture,
-                },
-            );
+            let image = stamp.and_then(|_| bodies::load_texture(body)).map(Arc::new);
+            self.maps.insert(body, StoredMap { stamp, image });
         }
     }
 
-    fn ensure_orbits(&mut self, jd: f64) {
-        let day = jd.floor() as i64;
+    fn ensure_polar_disks(&mut self, ctx: &egui::Context, jd: f64, day: i64) {
+        for body in PLANETS {
+            let stamp = self.maps.get(&body).and_then(|m| m.stamp);
+            let need = match self.planets.get(&body) {
+                None => true,
+                Some(c) => c.day != day || c.stamp != stamp,
+            };
+            if !need {
+                continue;
+            }
+            let texture_ref = self
+                .maps
+                .get(&body)
+                .and_then(|m| m.image.as_ref())
+                .map(|a| a.as_ref());
+            let orientation = ephemeris::polar_orientation(body, jd);
+            let img = disk::render_disk(
+                &DiskInput {
+                    orientation: &orientation,
+                    flattening: body.flattening(),
+                    albedo: body.albedo(),
+                    texture: texture_ref,
+                    lon_offset_turns: body.texture_lon_offset(),
+                    bump: None,
+                    rings: body.ring_zones(),
+                    draw_axis: false,
+                },
+                POLAR_RADIUS_PX,
+                POLAR_MAX_SIDE,
+            );
+            let color = rgba_to_color_image(&img);
+            let name = format!("solar-polar-{}", body.file_stem());
+            if let Some(cached) = self.planets.get_mut(&body) {
+                cached.texture.set(color, egui::TextureOptions::LINEAR);
+                cached.day = day;
+                cached.stamp = stamp;
+            } else {
+                let texture = ctx.load_texture(name, color, egui::TextureOptions::LINEAR);
+                self.planets.insert(
+                    body,
+                    CachedPlanet {
+                        day,
+                        stamp,
+                        texture,
+                    },
+                );
+            }
+        }
+    }
+
+    fn ensure_orbits(&mut self, jd: f64, day: i64) {
         if self.orbits_day == Some(day) && self.orbits.len() == PLANETS.len() {
             return;
         }
@@ -300,27 +372,19 @@ fn paint_orbit(
     }
 }
 
-fn sun_radius_px(zoom: f64) -> f32 {
-    (22.0 * zoom.sqrt() as f32).clamp(12.0, 56.0)
-}
-
-fn planet_radius_px(body: Body, zoom: f64) -> f32 {
+/// Rayon du globe (sans anneaux), proportions réelles par rapport à Jupiter.
+fn planet_globe_radius_px(body: Body, size_scale: f64) -> f32 {
     let (eq, _) = body.radii_km();
-    let rel = (eq / 71_492.0).sqrt();
-    let base = 4.0 + rel * 10.0;
-    ((base * zoom.sqrt()) as f32).clamp(3.0, 32.0)
+    let rel = eq / JUPITER_EQ_KM;
+    ((JUPITER_GLOBE_R * rel * size_scale) as f32).clamp(3.0, 48.0)
 }
 
 fn circular_color_image(img: &RgbaImage) -> egui::ColorImage {
     let w = img.width().min(256).max(1);
     let h = img.height().min(256).max(1);
     let side = w.min(h);
-    let resized = image::imageops::resize(
-        img,
-        side,
-        side,
-        image::imageops::FilterType::Triangle,
-    );
+    let resized =
+        image::imageops::resize(img, side, side, image::imageops::FilterType::Triangle);
     let mut pixels = Vec::with_capacity((side * side * 4) as usize);
     let cx = (side as f32 - 1.0) * 0.5;
     let cy = (side as f32 - 1.0) * 0.5;
@@ -340,25 +404,11 @@ fn circular_color_image(img: &RgbaImage) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([side as usize, side as usize], &pixels)
 }
 
-fn albedo_disk(body: Body) -> egui::ColorImage {
-    let side = 64u32;
-    let [cr, cg, cb] = body.albedo();
-    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
-    let cx = (side as f32 - 1.0) * 0.5;
-    let cy = (side as f32 - 1.0) * 0.5;
-    let r2 = (side as f32 * 0.5).powi(2);
-    for y in 0..side {
-        for x in 0..side {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            if dx * dx + dy * dy <= r2 {
-                pixels.extend_from_slice(&[cr, cg, cb, 255]);
-            } else {
-                pixels.extend_from_slice(&[0, 0, 0, 0]);
-            }
-        }
-    }
-    egui::ColorImage::from_rgba_unmultiplied([side as usize, side as usize], &pixels)
+fn rgba_to_color_image(img: &RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    )
 }
 
 fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64) {
@@ -436,7 +486,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        "Vue du pôle Nord écliptique. Molette pour zoomer, glisser pour déplacer.",
+        "Vue Nord. Soleil à l'échelle UA ; planètes en proportions. Molette + glisser.",
         egui::FontId::proportional(14.0),
         DIM,
     );

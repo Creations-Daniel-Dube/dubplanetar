@@ -97,8 +97,9 @@ impl eframe::App for DubPlanetar {
 
         self.observation.waiting_for_image = false;
         let id = self.panels[self.current].id();
-        let sky = if self.observation.real_vision
-            && matches!(id, "solar-system" | "planets-scale" | "moon" | "soleil")
+        let sky = if id == "solar-system"
+            || (self.observation.real_vision
+                && matches!(id, "planets-scale" | "moon" | "soleil"))
         {
             Color32::BLACK
         } else {
