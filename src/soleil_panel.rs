@@ -1,6 +1,6 @@
 //! Le Soleil à l'heure de l'ordinateur, disque plein, taille selon la distance.
 
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use chrono::{Local, Utc};
@@ -9,7 +9,7 @@ use image::{Rgba, RgbaImage};
 use crate::ephemeris::{self, SunApparent};
 use crate::panel::Panel;
 use crate::state::{self, Observation, Viewpoint};
-use crate::sun_image::{self, Acquired};
+use crate::sun_image::{self, Acquired, SunFilter};
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -29,7 +29,10 @@ const SUN_FIELD_TEX: usize = 768;
 pub struct SoleilPanel {
     zoom: f64,
     pan: egui::Vec2,
-    incoming: Receiver<Acquired>,
+    filter: SunFilter,
+    load_generation: u64,
+    outgoing: Sender<(u64, Acquired)>,
+    incoming: Receiver<(u64, Acquired)>,
     photo: Option<RgbaImage>,
     status: Status,
     texture: Option<egui::TextureHandle>,
@@ -51,12 +54,18 @@ enum Status {
 impl Default for SoleilPanel {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
+        let filter = SunFilter::VisibleLight;
+        let load_generation = 1;
+        let tx_thread = tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(sun_image::acquire());
+            let _ = tx_thread.send((load_generation, sun_image::acquire(filter)));
         });
         Self {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
+            filter,
+            load_generation,
+            outgoing: tx,
             incoming: rx,
             photo: None,
             status: Status::Loading,
@@ -78,6 +87,10 @@ impl Panel for SoleilPanel {
         "Soleil"
     }
 
+    fn locks_shared_view(&self) -> bool {
+        self.filter != SunFilter::VisibleLight
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
         let full = ui.available_rect_before_wrap();
         if full.width() < 200.0 || full.height() < 240.0 {
@@ -85,20 +98,14 @@ impl Panel for SoleilPanel {
         }
         ui.allocate_rect(full, egui::Sense::hover());
         self.poll();
+        if self.locks_shared_view() {
+            lock_filtered_view(observation);
+        }
 
         let now = Local::now();
         let jd = ephemeris::julian_day_utc(now.with_timezone(&Utc));
-        let sun = ephemeris::sun_apparent_from(jd, observation.viewpoint);
+        let mut sun = ephemeris::sun_apparent_from(jd, observation.viewpoint);
         let painter = ui.painter().clone();
-        paint_header(
-            &painter,
-            full,
-            now,
-            observation.north_down,
-            observation.viewpoint,
-            observation.real_vision,
-            &self.status,
-        );
 
         let room = image_room(full);
         let mercury = ephemeris::sun_apparent_from(jd, Viewpoint::Mercury);
@@ -124,7 +131,7 @@ impl Panel for SoleilPanel {
 
         let cb = egui::Rect::from_min_size(
             egui::pos2(full.left() + 16.0, full.top() + 86.0),
-            egui::vec2(240.0, 22.0),
+            egui::vec2(168.0, 22.0),
         );
         ui.put(
             cb,
@@ -132,12 +139,40 @@ impl Panel for SoleilPanel {
         );
         let reset = reset_zoom_rect(ui, full);
         place_reset_button(ui, reset, &mut self.zoom, &mut self.pan);
+        let filter_right = full.left() + 400.0;
+        if filter_picker(
+            ui,
+            &mut self.filter,
+            full.left() + 188.0,
+            full.top() + 84.0,
+            filter_right.min(reset.left() - 12.0),
+        ) {
+            if self.locks_shared_view() {
+                lock_filtered_view(observation);
+            }
+            self.request_image();
+        }
+        if self.locks_shared_view() {
+            lock_filtered_view(observation);
+            sun = ephemeris::sun_apparent_from(jd, observation.viewpoint);
+        }
         viewpoint_picker(
             ui,
             observation,
-            full.left() + 268.0,
+            filter_right.min(reset.left() - 12.0) + 8.0,
             full.top() + 84.0,
             reset.left() - 12.0,
+            !self.locks_shared_view(),
+        );
+        paint_header(
+            &painter,
+            full,
+            now,
+            observation.north_down,
+            observation.viewpoint,
+            observation.real_vision,
+            self.filter,
+            &self.status,
         );
 
         let room_side = room.width().min(room.height());
@@ -182,7 +217,11 @@ impl Panel for SoleilPanel {
                 hover.on_hover_text(tooltip(&sun, observation.real_vision));
             }
         } else if !observation.real_vision && matches!(self.status, Status::Loading) {
-            paint_notice(ui.painter(), room, "Téléchargement de l'image SDO…");
+            paint_notice(
+                ui.painter(),
+                room,
+                &format!("Téléchargement de l'image SDO ({})…", self.filter.label()),
+            );
         }
         paint_labels(&painter, full, &sun, observation.real_vision);
 
@@ -196,25 +235,40 @@ impl Panel for SoleilPanel {
 }
 
 impl SoleilPanel {
-    fn poll(&mut self) {
-        let Ok(result) = self.incoming.try_recv() else {
-            return;
-        };
-        match result {
-            Acquired::Live(image) => {
-                self.status = Status::Live;
-                self.photo = Some(image);
-            }
-            Acquired::Cached(image) => {
-                self.status = Status::Cached;
-                self.photo = Some(image);
-            }
-            Acquired::Missing(err) => {
-                self.status = Status::Failed(err);
-                self.photo = Some(plain_disk(512));
-            }
-        }
+    fn request_image(&mut self) {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        let generation = self.load_generation;
+        let filter = self.filter;
+        let tx = self.outgoing.clone();
+        self.status = Status::Loading;
+        self.photo = None;
         self.texture = None;
+        std::thread::spawn(move || {
+            let _ = tx.send((generation, sun_image::acquire(filter)));
+        });
+    }
+
+    fn poll(&mut self) {
+        while let Ok((generation, result)) = self.incoming.try_recv() {
+            if generation != self.load_generation {
+                continue;
+            }
+            match result {
+                Acquired::Live(image) => {
+                    self.status = Status::Live;
+                    self.photo = Some(image);
+                }
+                Acquired::Cached(image) => {
+                    self.status = Status::Cached;
+                    self.photo = Some(image);
+                }
+                Acquired::Missing(err) => {
+                    self.status = Status::Failed(err);
+                    self.photo = Some(plain_disk(512));
+                }
+            }
+            self.texture = None;
+        }
     }
 
     fn sync_texture(
@@ -362,21 +416,58 @@ fn image_room(full: egui::Rect) -> egui::Rect {
     )
 }
 
-fn viewpoint_picker(ui: &mut egui::Ui, observation: &mut Observation, x: f32, y: f32, right: f32) {
+fn filter_picker(ui: &mut egui::Ui, filter: &mut SunFilter, x: f32, y: f32, right: f32) -> bool {
+    let width = (right - x).max(140.0);
+    let rect = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, 26.0));
+    let mut changed = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Filtre");
+            let combo = (ui.available_width() - 4.0).clamp(120.0, 200.0);
+            let before = *filter;
+            egui::ComboBox::from_id_salt("sun-filter")
+                .selected_text(filter.label())
+                .width(combo)
+                .show_ui(ui, |ui| {
+                    for choice in SunFilter::ALL {
+                        ui.selectable_value(filter, choice, choice.label());
+                    }
+                });
+            changed = *filter != before;
+        });
+    });
+    changed
+}
+
+fn lock_filtered_view(observation: &mut Observation) {
+    observation.real_vision = false;
+    observation.viewpoint = Viewpoint::Earth;
+}
+
+fn viewpoint_picker(
+    ui: &mut egui::Ui,
+    observation: &mut Observation,
+    x: f32,
+    y: f32,
+    right: f32,
+    enabled: bool,
+) {
     let width = (right - x).max(120.0);
     let rect = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, 26.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Vu depuis");
-            let combo = (ui.available_width() - 4.0).clamp(72.0, 150.0);
-            egui::ComboBox::from_id_salt("sun-viewpoint")
-                .selected_text(observation.viewpoint.label())
-                .width(combo)
-                .show_ui(ui, |ui| {
-                    for choice in Viewpoint::ALL {
-                        ui.selectable_value(&mut observation.viewpoint, choice, choice.label());
-                    }
-                });
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Vu depuis");
+                let combo = (ui.available_width() - 4.0).clamp(72.0, 150.0);
+                egui::ComboBox::from_id_salt("sun-viewpoint")
+                    .selected_text(observation.viewpoint.label())
+                    .width(combo)
+                    .show_ui(ui, |ui| {
+                        for choice in Viewpoint::ALL {
+                            ui.selectable_value(&mut observation.viewpoint, choice, choice.label());
+                        }
+                    });
+            });
         });
     });
 }
@@ -388,6 +479,7 @@ fn paint_header(
     north_down: bool,
     viewpoint: Viewpoint,
     real: bool,
+    filter: SunFilter,
     status: &Status,
 ) {
     painter.text(
@@ -417,9 +509,9 @@ fn paint_header(
         "Vision réelle : disque aveuglant selon la magnitude.".to_owned()
     } else {
         match status {
-            Status::Loading => "Téléchargement de l'image SDO…".to_owned(),
-            Status::Live => "Image SDO/HMI continuum.".to_owned(),
-            Status::Cached => "Dernière image SDO enregistrée.".to_owned(),
+            Status::Loading => format!("Téléchargement de l'image SDO ({})…", filter.label()),
+            Status::Live => filter.status_live().to_owned(),
+            Status::Cached => filter.status_cached().to_owned(),
             Status::Failed(err) => clip_line(&format!("Image SDO indisponible : {err}")),
         }
     };
