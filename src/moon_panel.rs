@@ -184,19 +184,7 @@ impl Panel for MoonPanel {
         let illuminated = app.illuminated;
         let field_pts = room.width().max(room.height());
         let raster_desired = f64::from(base_radius) * raster_zoom;
-        // Taille à l'écran du raster Affinity (noyau + marge moon_eyepiece).
-        let content_pts = {
-            let extent = Body::Moon.canvas_extent() as f32;
-            let base = (2.0 * raster_desired * f64::from(extent) / ppp) as f32;
-            let disk_px = (2.0 * f64::from(radius_px) * f64::from(extent)).ceil() as usize;
-            let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / ppp_f
-                * (raster_desired / f64::from(radius_px).max(1.0)) as f32;
-            if real {
-                base + affinity
-            } else {
-                base
-            }
-        };
+        let content_pts = moon_content_pts(raster_desired, radius_px, ppp_f, real);
         let busy = self.sync(
             ui.ctx(),
             &app,
@@ -252,7 +240,17 @@ impl Panel for MoonPanel {
             }
         }
         if (self.zoom - self.shown_zoom).abs() > 1.0e-3 {
-            let radius = disk_radius_pts(base_radius, self.zoom, ppp);
+            let radius = preview_limb_pts(
+                real,
+                base_radius,
+                self.zoom,
+                side_px,
+                app.eq_diameter_arcsec,
+                field_pts,
+                ppp,
+                ppp_f,
+                vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated),
+            );
             paint_zoom_ring(ui.painter(), room, room.center() + self.pan, radius);
         }
         paint_labels(&painter, content, &app);
@@ -590,7 +588,65 @@ fn wheel_gesture_active(last_wheel: Option<Instant>, now: Instant) -> bool {
     last_wheel.is_some_and(|t| now.saturating_duration_since(t) < WHEEL_SETTLE)
 }
 
-/// Rayon du limbe à l'écran, en points, pour le zoom `zoom`.
+/// Taille à l'écran du raster Affinity (noyau + marge `moon_eyepiece` en vue réelle).
+fn moon_content_pts(desired_px: f64, radius_px: i32, pixels_per_point: f32, real: bool) -> f32 {
+    let extent = Body::Moon.canvas_extent();
+    let ppp = f64::from(pixels_per_point).max(0.25);
+    let base = (2.0 * desired_px * extent / ppp) as f32;
+    if !real {
+        return base;
+    }
+    let disk_px = (2.0 * f64::from(radius_px) * extent).ceil() as usize;
+    let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / pixels_per_point.max(0.25)
+        * (desired_px / f64::from(radius_px).max(1.0)) as f32;
+    base + affinity
+}
+
+/// Côté du raster disque et rayon équatorial réellement dessiné, comme `render_disk`.
+fn raster_canvas(radius_px: i32) -> (f64, i32) {
+    let extent = Body::Moon.canvas_extent();
+    let mut eq = f64::from(radius_px).max(0.75);
+    let mut half = (eq * extent).ceil() as i32 + 1;
+    let mut size = half * 2 + 1;
+    if size > MAX_SIDE {
+        eq *= f64::from(MAX_SIDE) / f64::from(size);
+        half = (eq * extent).ceil() as i32 + 1;
+        size = half * 2 + 1;
+    }
+    (eq, size)
+}
+
+/// Rayon du limbe à l'écran, en points. En vue normale c'est le disque géométrique.
+/// En vue réelle, le même disque est une fraction de la texture (glow + halo)
+/// étirée sur le champ.
+fn preview_limb_pts(
+    real: bool,
+    base_radius_px: i32,
+    zoom: f64,
+    room_side_px: f64,
+    diameter_arcsec: f64,
+    field_pts: f32,
+    pixels_per_point: f64,
+    pixels_per_point_f: f32,
+    glare: f32,
+) -> f32 {
+    if !real {
+        return disk_radius_pts(base_radius_px, zoom, pixels_per_point);
+    }
+    let radius_px = zoomed_radius_px(room_side_px, diameter_arcsec, zoom);
+    let desired = f64::from(base_radius_px) * zoom;
+    let content = moon_content_pts(desired, radius_px, pixels_per_point_f, true);
+    let (eq, side) = raster_canvas(radius_px);
+    let glow = vision::glow_pad(side.max(1) as usize) as i32;
+    let core = side + glow * 2;
+    let pad = moon_glare_pad_px(core as f32, content, field_pts, glare) as i32;
+    let finished = core + pad * 2;
+    let factor = desired / f64::from(radius_px).max(1.0);
+    let display = f64::from(field_pts) * factor;
+    (display * eq / f64::from(finished).max(1.0)) as f32
+}
+
+/// Rayon du limbe à l'écran, en points, pour le zoom `zoom` (vue normale).
 fn disk_radius_pts(base_radius_px: i32, zoom: f64, pixels_per_point: f64) -> f32 {
     (f64::from(base_radius_px).max(1.0) * zoom / pixels_per_point.max(0.25)) as f32
 }
@@ -785,6 +841,26 @@ mod tests {
         assert!((disk_radius_pts(100, 1.0, 1.0) - 100.0).abs() < 1e-3);
         assert!((disk_radius_pts(100, 2.5, 1.0) - 250.0).abs() < 1e-3);
         assert!((disk_radius_pts(100, 2.0, 2.0) - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn real_preview_sits_on_the_limb_inside_the_halo() {
+        let room = 1_000.0;
+        let diam = FRAME_ARCSEC;
+        let base = moon_radius_px(room, diam);
+        let field = 900.0_f32;
+        let glare = 0.4_f32;
+        let at = |zoom: f64| {
+            preview_limb_pts(true, base, zoom, room, diam, field, 1.0, 1.0, glare)
+        };
+        let normal = disk_radius_pts(base, 1.0, 1.0);
+        let real = at(1.0);
+        assert!(real > 8.0, "{real}");
+        assert!(
+            real < normal * 0.85,
+            "le halo rétrécit le limbe à l'écran : réel {real} normal {normal}"
+        );
+        assert!(at(2.0) > real * 1.3, "zoom 2 : {} contre {real}", at(2.0));
     }
 
     #[test]
