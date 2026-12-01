@@ -276,16 +276,18 @@ fn signal(pixel: &Rgba<u8>) -> u8 {
     r.max(g).max(b)
 }
 
-/// Légende grise ou blanche en bas du cadre (SDO ou SUVI), pas la couronne colorée.
+/// Légende grise ou blanche en bas du cadre, y compris le halo pâle du texte.
+///
+/// La couronne est colorée : un écart entre canaux la laisse en place.
 fn is_neutral_caption(pixel: &Rgba<u8>, y: u32, height: u32) -> bool {
-    let margin = (height / 16).max(24);
+    let margin = (height / 12).max(36);
     if y + margin < height {
         return false;
     }
     let [r, g, b, _] = pixel.0;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    max >= 140 && u16::from(max - min) <= 28
+    max >= 8 && u16::from(max - min) <= 12
 }
 
 /// Légende SDO : blanc quasi pur dans la marge basse, absent du disque lui-même.
@@ -392,11 +394,13 @@ mod tests {
         for x in 4..70 {
             source.put_pixel(x, 190, Rgba([250, 250, 250, 255]));
         }
+        source.put_pixel(40, 188, Rgba([40, 40, 40, 255]));
 
         let image = erase_caption(source);
         assert_eq!(image.dimensions(), (200, 200));
         assert_eq!(image.get_pixel(8, 100).0, [220, 30, 0, 255]);
         assert_eq!(image.get_pixel(20, 190).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(40, 188).0, [0, 0, 0, 255]);
         assert_eq!(image.get_pixel(100, 100).0[0], 180);
     }
 }

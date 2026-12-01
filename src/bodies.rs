@@ -129,11 +129,13 @@ pub struct RingZone {
     pub brightness: f64,
 }
 
-/// Anneau principal de Jupiter (très ténu), en rayons équatoriaux.
+/// Anneau principal de Jupiter, en rayons équatoriaux.
+/// Quasi invisible en vrai (profondeur optique ~ 10⁻⁶) : l'éclat est relevé
+/// juste assez pour qu'on le devine.
 const JUPITER_RINGS: [RingZone; 1] = [RingZone {
     inner: 1.40,
     outer: 1.80,
-    brightness: 0.22,
+    brightness: 0.07,
 }];
 
 /// Rayons des anneaux de Saturne (C, B, A) rapportés au rayon équatorial 60 268 km.
@@ -155,31 +157,33 @@ const SATURN_RINGS: [RingZone; 3] = [
     },
 ];
 
-/// Anneaux d'Uranus (groupe principal + ε), en rayons équatoriaux.
+/// Anneaux d'Uranus (groupe intérieur, puis ε), en rayons équatoriaux.
+/// Particules très sombres : un peu plus clairs que la réalité, pour rester lisibles.
 const URANUS_RINGS: [RingZone; 2] = [
     RingZone {
         inner: 1.60,
         outer: 1.95,
-        brightness: 0.32,
+        brightness: 0.08,
     },
     RingZone {
         inner: 1.95,
         outer: 2.15,
-        brightness: 0.55,
+        brightness: 0.15,
     },
 ];
 
-/// Anneaux de Neptune (Le Verrier / Adams), en rayons équatoriaux.
+/// Anneaux de Neptune (Le Verrier, puis Adams), en rayons équatoriaux.
+/// Encore plus ténus que ceux d'Uranus ; même léger surcroît de lisibilité.
 const NEPTUNE_RINGS: [RingZone; 2] = [
     RingZone {
         inner: 2.10,
         outer: 2.35,
-        brightness: 0.28,
+        brightness: 0.05,
     },
     RingZone {
         inner: 2.40,
         outer: 2.55,
-        brightness: 0.42,
+        brightness: 0.09,
     },
 ];
 

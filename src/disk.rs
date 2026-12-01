@@ -104,7 +104,9 @@ fn pixel_color(
         eq_radius_px,
     );
     match (globe, ring) {
-        (Some(globe), Some(ring)) if ring.lambda < globe.lambda => Some(ring.rgb),
+        (Some(globe), Some(ring)) if ring.lambda < globe.lambda => {
+            Some(over(ring.rgb, ring.cover, globe.rgb))
+        }
         (Some(globe), _) => Some(globe.rgb),
         (None, Some(ring)) => Some(ring.rgb),
         (None, None) => None,
@@ -114,6 +116,8 @@ fn pixel_color(
 struct SurfaceHit {
     lambda: f64,
     rgb: [u8; 3],
+    /// 1 cache l'arrière-plan. Les anneaux ténus ne font que le voiler.
+    cover: f64,
 }
 
 fn globe_hit(
@@ -134,6 +138,7 @@ fn globe_hit(
     Some(SurfaceHit {
         lambda,
         rgb: shade(albedo, lambert),
+        cover: 1.0,
     })
 }
 
@@ -177,7 +182,27 @@ fn ring_hit(
     Some(SurfaceHit {
         lambda,
         rgb: shade(RING_RGB, zone.brightness * light),
+        cover: ring_cover(zone.brightness),
     })
+}
+
+/// Saturne (éclat ≥ 0,4) cache le globe. Jupiter, Uranus et Neptune ne font que le voiler,
+/// sinon un anneau peu lumineux deviendrait un masque noir.
+fn ring_cover(brightness: f64) -> f64 {
+    if brightness >= 0.40 {
+        1.0
+    } else {
+        brightness.clamp(0.0, 1.0)
+    }
+}
+
+fn over(front: [u8; 3], cover: f64, back: [u8; 3]) -> [u8; 3] {
+    let c = cover.clamp(0.0, 1.0);
+    if c >= 0.999 {
+        return front;
+    }
+    let mix = |a: u8, b: u8| (f64::from(a) * c + f64::from(b) * (1.0 - c)).round() as u8;
+    [mix(front[0], back[0]), mix(front[1], back[1]), mix(front[2], back[2])]
 }
 
 /// Première intersection (côté observateur) d'un rayon orthographique avec le sphéroïde.
@@ -557,6 +582,70 @@ mod tests {
             })
         });
         assert!(found, "les anneaux doivent dépasser le limbe du globe");
+    }
+
+    /// Pôle vers l'observateur et vers le Soleil : anneaux de face, pleinement éclairés.
+    fn face_on() -> Orientation {
+        Orientation {
+            x_axis: Vec3::new(1.0, 0.0, 0.0),
+            y_axis: Vec3::new(0.0, 1.0, 0.0),
+            z_axis: Vec3::new(0.0, 0.0, 1.0),
+            to_observer: Vec3::new(0.0, 0.0, 1.0),
+            to_sun: Vec3::new(0.0, 0.0, 1.0),
+        }
+    }
+
+    fn render_face_on(rings: &'static [crate::bodies::RingZone]) -> RgbaImage {
+        let orientation = face_on();
+        render_disk(
+            &DiskInput {
+                orientation: &orientation,
+                flattening: 0.0,
+                albedo: [220, 210, 180],
+                texture: None,
+                lon_offset_turns: 0.0,
+                bump: None,
+                rings,
+                draw_axis: false,
+            },
+            80.0,
+            1000,
+        )
+    }
+
+    #[test]
+    fn jupiter_rings_are_a_faint_hint_next_to_saturn() {
+        let jupiter = render_face_on(Body::Jupiter.ring_zones());
+        let saturn = render_face_on(Body::Saturn.ring_zones());
+        let j = ring_luma(&jupiter, 1.60);
+        let s = ring_luma(&saturn, 1.70);
+        assert!(j > 4, "l'anneau de Jupiter doit rester devinable, luma {j}");
+        assert!(j < 40, "l'anneau de Jupiter est trop clair, luma {j}");
+        assert!(s > 120, "l'anneau B de Saturne, luma {s}");
+        assert!(j * 4 < s, "Jupiter {j} devrait être bien plus sombre que Saturne {s}");
+    }
+
+    #[test]
+    fn faint_ring_veils_the_globe_instead_of_masking_it() {
+        let globe = [210, 200, 170];
+        let ring = shade(RING_RGB, 0.07);
+        let mixed = over(ring, ring_cover(0.07), globe);
+        assert_eq!(ring_cover(1.0), 1.0);
+        assert_eq!(ring_cover(0.42), 1.0);
+        assert!(luma(&Rgba([ring[0], ring[1], ring[2], 255])) < 30);
+        assert!(
+            luma(&Rgba([mixed[0], mixed[1], mixed[2], 255])) > 160,
+            "le globe doit rester visible sous un anneau ténu {mixed:?}"
+        );
+    }
+
+    fn ring_luma(img: &RgbaImage, rho: f64) -> i32 {
+        let cx = img.width() as f64 / 2.0;
+        let cy = img.height() as f64 / 2.0;
+        let radius = 80.0;
+        let x = (cx + rho * radius).round() as u32;
+        let y = cy.round() as u32;
+        luma(img.get_pixel(x, y))
     }
 
     #[test]
