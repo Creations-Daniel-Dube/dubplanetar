@@ -240,6 +240,13 @@ pub fn load_texture_stem(stem: &str) -> Option<RgbaImage> {
     })
 }
 
+/// Bande sol / horizon pour la Vision réelle Soleil : `{stem}_horizon.png|jpg`.
+///
+/// Le haut de l'image est la ligne d'horizon ; le ciel n'y figure pas.
+pub fn load_horizon(body: Body) -> Option<RgbaImage> {
+    load_texture_stem(&format!("{}_horizon", body.file_stem()))
+}
+
 /// Hauteurs normalisées. 0 est le bas, 65535 le haut.
 #[derive(Clone)]
 pub struct HeightMap {

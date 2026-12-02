@@ -6,6 +6,7 @@ use std::time::Duration;
 use chrono::{Local, Utc};
 use image::{Rgba, RgbaImage};
 
+use crate::bodies::{self, Body};
 use crate::ephemeris::{self, SunApparent};
 use crate::panel::Panel;
 use crate::state::{self, Observation, Viewpoint};
@@ -25,6 +26,16 @@ const ZOOM_CAP: f64 = 32.0;
 const RESET_ZOOM: &str = "Grossissement par défaut";
 /// Texture Vision réelle : le bloom remplit ce carré ; le noyau en occupe une fraction.
 const SUN_FIELD_TEX: usize = 768;
+/// Champ horizontal paysage (œil confortable) en Vision réelle Soleil.
+const LANDSCAPE_FOV_DEG: f64 = 55.0;
+/// Élévation du centre du Soleil au-dessus de l'horizon (Vision réelle).
+const SUN_ELEVATION_DEG: f64 = 15.0;
+/// Fraction de la hauteur du cadre occupée par la bande sol / horizon.
+const HORIZON_FRAC: f32 = 0.34;
+/// Côté du bloom affiché / diamètre du disque (Vision réelle paysage).
+const LANDSCAPE_BLOOM_SPAN: f32 = 16.0;
+/// Texture du halo atmosphérique (Terre / Mars).
+const ATMOS_HAZE_TEX: usize = 384;
 
 pub struct SoleilPanel {
     zoom: f64,
@@ -36,12 +47,19 @@ pub struct SoleilPanel {
     photo: Option<RgbaImage>,
     status: Status,
     texture: Option<egui::TextureHandle>,
+    horizon: Option<egui::TextureHandle>,
+    horizon_body: Option<Body>,
+    /// Halo doux teinté (Terre / Mars), régénéré si le corps change.
+    atmosphere_haze: Option<egui::TextureHandle>,
+    atmosphere_body: Option<Body>,
     shown_north_down: bool,
     shown_real: bool,
     /// Distance quantifiée (×1000 UA) du dernier fini Vision réelle.
     shown_distance_q: i32,
     /// Diamètre du noyau en pixels dans la dernière texture Vision réelle.
     shown_core_px: i32,
+    /// Soleil adapté au ciel diurne (Terre / Mars) : teinte packée, −1 sinon.
+    shown_day_sky_key: i32,
 }
 
 enum Status {
@@ -70,10 +88,15 @@ impl Default for SoleilPanel {
             photo: None,
             status: Status::Loading,
             texture: None,
+            horizon: None,
+            horizon_body: None,
+            atmosphere_haze: None,
+            atmosphere_body: None,
             shown_north_down: false,
             shown_real: false,
             shown_distance_q: -1,
             shown_core_px: -1,
+            shown_day_sky_key: -1,
         }
     }
 }
@@ -109,12 +132,17 @@ impl Panel for SoleilPanel {
 
         let room = image_room(full);
         let mercury = ephemeris::sun_apparent_from(jd, Viewpoint::Mercury);
-        let opening = sun_diameter_points(
-            room.width().min(room.height()),
-            sun.eq_diameter_arcsec,
-            mercury.eq_diameter_arcsec,
-        );
-        let zoom_max = sun_zoom_limit(room.width().min(room.height()), opening);
+        let real = observation.real_vision;
+        let zoom_max = if real {
+            landscape_zoom_limit(sun.eq_diameter_arcsec)
+        } else {
+            let opening = sun_diameter_points(
+                room.width().min(room.height()),
+                sun.eq_diameter_arcsec,
+                mercury.eq_diameter_arcsec,
+            );
+            sun_zoom_limit(room.width().min(room.height()), opening)
+        };
         self.zoom = self.zoom.clamp(ZOOM_MIN, zoom_max);
         let hover = ui.interact(
             room,
@@ -175,53 +203,13 @@ impl Panel for SoleilPanel {
             &self.status,
         );
 
-        let room_side = room.width().min(room.height());
-        let disk = shown_sun_diameter(
-            room_side,
-            sun.eq_diameter_arcsec,
-            mercury.eq_diameter_arcsec,
-            self.zoom,
-        );
-        // Carré qui couvre toute la zone de dessin : le bloom atteint les bords.
-        let field_pts = room.width().max(room.height());
-        let core_px = if observation.real_vision {
-            sun_core_px(field_pts, disk)
+        let tip = if observation.real_vision {
+            self.draw_landscape_sun(ui, room, &sun, observation.viewpoint)
         } else {
-            0
+            self.draw_detailed_sun(ui, room, &sun, &mercury, observation.north_down)
         };
-        self.sync_texture(
-            ui.ctx(),
-            observation.north_down,
-            observation.real_vision,
-            sun.distance_au,
-            core_px,
-        );
-        if let Some(texture) = self.texture.as_ref() {
-            let display = if observation.real_vision {
-                egui::vec2(field_pts, field_pts)
-            } else {
-                egui::vec2(disk, disk)
-            };
-            self.pan = clamp_pan(room, display, self.pan);
-            let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
-            ui.painter().with_clip_rect(room).image(
-                texture.id(),
-                image_rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-            if ui
-                .input(|i| i.pointer.hover_pos())
-                .is_some_and(|pos| image_rect.contains(pos))
-            {
-                hover.on_hover_text(tooltip(&sun, observation.real_vision));
-            }
-        } else if !observation.real_vision && matches!(self.status, Status::Loading) {
-            paint_notice(
-                ui.painter(),
-                room,
-                &format!("Téléchargement de l'image SDO ({})…", self.filter.label()),
-            );
+        if let Some(text) = tip {
+            hover.on_hover_text(text);
         }
         paint_labels(&painter, full, &sun, observation.real_vision);
 
@@ -235,6 +223,99 @@ impl Panel for SoleilPanel {
 }
 
 impl SoleilPanel {
+    fn draw_detailed_sun(
+        &mut self,
+        ui: &mut egui::Ui,
+        room: egui::Rect,
+        sun: &SunApparent,
+        mercury: &SunApparent,
+        north_down: bool,
+    ) -> Option<String> {
+        let room_side = room.width().min(room.height());
+        let disk = shown_sun_diameter(
+            room_side,
+            sun.eq_diameter_arcsec,
+            mercury.eq_diameter_arcsec,
+            self.zoom,
+        );
+        self.sync_texture(ui.ctx(), north_down, false, sun.distance_au, 0, None);
+        if let Some(texture) = self.texture.as_ref() {
+            let display = egui::vec2(disk, disk);
+            self.pan = clamp_pan(room, display, self.pan);
+            let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
+            ui.painter().with_clip_rect(room).image(
+                texture.id(),
+                image_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            if ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|pos| image_rect.contains(pos))
+            {
+                return Some(tooltip(sun, false));
+            }
+        } else if matches!(self.status, Status::Loading) {
+            paint_notice(
+                ui.painter(),
+                room,
+                &format!("Téléchargement de l'image SDO ({})…", self.filter.label()),
+            );
+        }
+        None
+    }
+
+    fn draw_landscape_sun(
+        &mut self,
+        ui: &mut egui::Ui,
+        room: egui::Rect,
+        sun: &SunApparent,
+        viewpoint: Viewpoint,
+    ) -> Option<String> {
+        let body = viewpoint.as_body();
+        let day_sky = atmosphere_tint(body);
+        let disk = landscape_disk_points(room.width(), sun.eq_diameter_arcsec, self.zoom);
+        let field_pts = landscape_field_points(room, disk, sun.distance_au);
+        let core_px = sun_core_px(field_pts, disk.max(0.5));
+        self.sync_texture(ui.ctx(), false, true, sun.distance_au, core_px, day_sky);
+        self.sync_horizon(ui.ctx(), body);
+        self.sync_atmosphere_haze(ui.ctx(), body);
+
+        let display = egui::vec2(field_pts, field_pts);
+        // Pan borné pour garder le disque (noyau) un peu dans le cadre.
+        self.pan = clamp_landscape_pan(room, disk, self.pan);
+        let center = landscape_sun_center(room, self.zoom, self.pan);
+        let image_rect = egui::Rect::from_center_size(center, display);
+
+        let clip = ui.painter().with_clip_rect(room);
+        // Ciel d'abord, puis glow clair (n'assombrit jamais le ciel), puis noyau.
+        if let Some(tint) = day_sky {
+            paint_atmosphere_sky(&clip, room, self.pan, tint, body);
+        }
+        paint_horizon_band(&clip, room, self.pan, self.horizon.as_ref(), body);
+        if let Some(haze) = self.atmosphere_haze.as_ref() {
+            let haze_side = field_pts * 1.55;
+            let haze_rect = egui::Rect::from_center_size(center, egui::vec2(haze_side, haze_side));
+            clip.image(
+                haze.id(),
+                haze_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        if let Some(texture) = self.texture.as_ref() {
+            clip.image(
+                texture.id(),
+                image_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        ui.input(|i| i.pointer.hover_pos())
+            .filter(|pos| room.contains(*pos))
+            .map(|_| tooltip(sun, true))
+    }
+
     fn request_image(&mut self) {
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
@@ -278,19 +359,29 @@ impl SoleilPanel {
         real: bool,
         distance_au: f64,
         core_px: usize,
+        day_sky: Option<[u8; 3]>,
     ) {
         if !real && self.photo.is_none() {
             return;
         }
         let distance_q = (distance_au * 1000.0).round() as i32;
         let core_q = core_px as i32;
+        let day_key = day_sky_key(day_sky);
         let stale = self.shown_north_down != north_down
             || self.shown_real != real
+            || self.shown_day_sky_key != day_key
             || (real && (self.shown_distance_q != distance_q || self.shown_core_px != core_q));
         if self.texture.is_some() && !stale {
             return;
         }
-        let color = present_sun(self.photo.as_ref(), north_down, real, distance_au, core_px);
+        let color = present_sun(
+            self.photo.as_ref(),
+            north_down,
+            real,
+            distance_au,
+            core_px,
+            day_sky,
+        );
         if let Some(texture) = &mut self.texture {
             texture.set(color, egui::TextureOptions::LINEAR);
         } else {
@@ -304,6 +395,46 @@ impl SoleilPanel {
         self.shown_real = real;
         self.shown_distance_q = distance_q;
         self.shown_core_px = core_q;
+        self.shown_day_sky_key = day_key;
+    }
+
+    fn sync_horizon(&mut self, ctx: &egui::Context, body: Body) {
+        if self.horizon_body == Some(body) && self.horizon.is_some() {
+            return;
+        }
+        let color = horizon_color_image(body);
+        if let Some(texture) = &mut self.horizon {
+            texture.set(color, egui::TextureOptions::LINEAR);
+        } else {
+            self.horizon = Some(ctx.load_texture(
+                "sun-horizon",
+                color,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        self.horizon_body = Some(body);
+    }
+
+    fn sync_atmosphere_haze(&mut self, ctx: &egui::Context, body: Body) {
+        let Some(tint) = atmosphere_tint(body) else {
+            self.atmosphere_haze = None;
+            self.atmosphere_body = None;
+            return;
+        };
+        if self.atmosphere_body == Some(body) && self.atmosphere_haze.is_some() {
+            return;
+        }
+        let color = atmosphere_haze_image(tint);
+        if let Some(texture) = &mut self.atmosphere_haze {
+            texture.set(color, egui::TextureOptions::LINEAR);
+        } else {
+            self.atmosphere_haze = Some(ctx.load_texture(
+                "sun-atmosphere-haze",
+                color,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        self.atmosphere_body = Some(body);
     }
 }
 
@@ -329,12 +460,190 @@ fn present_sun(
     real: bool,
     distance_au: f64,
     core_px: usize,
+    day_sky: Option<[u8; 3]>,
 ) -> egui::ColorImage {
     if real {
-        return vision::sun_star(SUN_FIELD_TEX, core_px.max(4), distance_au);
+        let mut star = vision::sun_star(SUN_FIELD_TEX, core_px.max(4), distance_au);
+        // Sur ciel clair, les pixels sombres du bloom assombrissent le fond :
+        // on les convertit en glow additif (RGB clair, alpha = énergie).
+        if let Some(tint) = day_sky {
+            adapt_sun_glow_for_day_sky(&mut star, tint);
+        }
+        return star;
     }
     let photo = north_up.expect("photo SDO requise hors Vision réelle");
     color_image(photo, north_down)
+}
+
+fn day_sky_key(day_sky: Option<[u8; 3]>) -> i32 {
+    match day_sky {
+        None => -1,
+        Some([r, g, b]) => i32::from(r) << 16 | i32::from(g) << 8 | i32::from(b),
+    }
+}
+
+/// Transforme le bloom « fond noir » en sprite de glow pour ciel diurne.
+///
+/// Sur noir, RGB sombre × alpha marche. Sur bleu ciel, ça fait un disque gris.
+/// Ici RGB reste clair (teinte atmosphère) et seule l'alpha porte l'intensité.
+///
+/// `egui::Color32` est pré-multiplié : `max(R,G,B)` ≈ l'énergie vue sur fond noir.
+fn adapt_sun_glow_for_day_sky(image: &mut egui::ColorImage, tint: [u8; 3]) {
+    for px in &mut image.pixels {
+        if px.a() == 0 {
+            continue;
+        }
+        let energy = f32::from(u8::max(px.r(), u8::max(px.g(), px.b()))) / 255.0;
+        if energy < 0.003 {
+            *px = egui::Color32::TRANSPARENT;
+            continue;
+        }
+        // Noyau → blanc ; ailes → teinte atmosphère, toujours lumineux.
+        let core = smoothstep_atm(0.35, 0.95, energy);
+        let r = (255.0 * core + f32::from(tint[0]) * (1.0 - core)).round() as u8;
+        let g = (255.0 * core + f32::from(tint[1]) * (1.0 - core)).round() as u8;
+        let b = (255.0 * core + f32::from(tint[2]) * (1.0 - core)).round() as u8;
+        let a = (energy.powf(0.62) * 255.0).round().clamp(0.0, 255.0) as u8;
+        *px = egui::Color32::from_rgba_unmultiplied(r, g, b, a.max(1));
+    }
+}
+
+fn horizon_color_image(body: Body) -> egui::ColorImage {
+    if let Some(image) = bodies::load_horizon(body) {
+        return egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+    }
+    let [r, g, b] = body.albedo();
+    let dark = egui::Color32::from_rgb(
+        (u16::from(r) * 2 / 5) as u8,
+        (u16::from(g) * 2 / 5) as u8,
+        (u16::from(b) * 2 / 5) as u8,
+    );
+    egui::ColorImage::filled([8, 8], dark)
+}
+
+/// Teinte près du Soleil / horizon (Vision réelle paysage).
+fn atmosphere_tint(body: Body) -> Option<[u8; 3]> {
+    match body {
+        Body::Earth => Some([0xFA, 0xFB, 0xF3]),
+        Body::Mars => Some([0xFC, 0xE7, 0xE4]),
+        _ => None,
+    }
+}
+
+/// Couleur du zénith (dégradé de ciel) — plus « vrai » que l'aplat unique.
+fn atmosphere_zenith(body: Body) -> [u8; 3] {
+    match body {
+        Body::Earth => [0x8E, 0xC0, 0xE8], // bleu jour
+        Body::Mars => [0xD4, 0x9A, 0x78],  // ocre / beurre
+        _ => [0x20, 0x20, 0x28],
+    }
+}
+
+fn paint_atmosphere_sky(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    pan: egui::Vec2,
+    near: [u8; 3],
+    body: Body,
+) {
+    let hy = (horizon_y(room) + pan.y).clamp(room.top(), room.bottom());
+    if hy <= room.top() + 1.0 {
+        return;
+    }
+    let sky_h = hy - room.top();
+    let zenith = atmosphere_zenith(body);
+    const BANDS: i32 = 48;
+    for i in 0..BANDS {
+        let t0 = i as f32 / BANDS as f32;
+        let t1 = (i + 1) as f32 / BANDS as f32;
+        // t = 0 en haut (zénith), t = 1 à l'horizon.
+        let y0 = room.top() + sky_h * t0;
+        let y1 = room.top() + sky_h * t1;
+        let t = (t0 + t1) * 0.5;
+        // Plus de teinte « près Soleil » bas vers l'horizon ; bleu/ocre en haut.
+        let w = t.powf(1.35);
+        let r = (zenith[0] as f32 * (1.0 - w) + near[0] as f32 * w).round() as u8;
+        let g = (zenith[1] as f32 * (1.0 - w) + near[1] as f32 * w).round() as u8;
+        let b = (zenith[2] as f32 * (1.0 - w) + near[2] as f32 * w).round() as u8;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(room.left(), y0),
+                egui::pos2(room.right(), y1.max(y0 + 0.5)),
+            ),
+            0.0,
+            egui::Color32::from_rgb(r, g, b),
+        );
+    }
+}
+
+/// Halo radial lisse : RGB toujours clair (n'assombrit pas le ciel).
+fn atmosphere_haze_image(rgb: [u8; 3]) -> egui::ColorImage {
+    let side = ATMOS_HAZE_TEX;
+    let mut image = egui::ColorImage::filled([side, side], egui::Color32::TRANSPARENT);
+    let cx = (side as f32 - 1.0) * 0.5;
+    let r_max = cx;
+    for y in 0..side {
+        for x in 0..side {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cx;
+            let t = ((dx * dx + dy * dy).sqrt() / r_max).clamp(0.0, 1.0);
+            let fall = (1.0 - smoothstep_atm(0.10, 0.98, t)).powf(1.85);
+            let a = (fall * 110.0).round().clamp(0.0, 255.0) as u8;
+            if a < 2 {
+                continue;
+            }
+            // Mélanger vers le blanc pour rester additif sur ciel bleu / rose.
+            let r = ((rgb[0] as u16 + 255) / 2) as u8;
+            let g = ((rgb[1] as u16 + 255) / 2) as u8;
+            let b = ((rgb[2] as u16 + 255) / 2) as u8;
+            image.pixels[y * side + x] =
+                egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+        }
+    }
+    image
+}
+
+fn smoothstep_atm(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn paint_horizon_band(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    pan: egui::Vec2,
+    horizon: Option<&egui::TextureHandle>,
+    body: Body,
+) {
+    let hy = horizon_y(room) + pan.y;
+    let band_h = (room.bottom() + pan.y - hy).max(room.height() * HORIZON_FRAC);
+    // Largeur généreuse pour couvrir le cadre pendant un pan horizontal.
+    let band = egui::Rect::from_center_size(
+        egui::pos2(room.center().x + pan.x, hy + band_h * 0.5),
+        egui::vec2(room.width() * 2.5, band_h),
+    );
+    if let Some(texture) = horizon {
+        painter.image(
+            texture.id(),
+            band,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        let [r, g, b] = body.albedo();
+        painter.rect_filled(
+            band,
+            0.0,
+            egui::Color32::from_rgb(
+                (u16::from(r) * 2 / 5) as u8,
+                (u16::from(g) * 2 / 5) as u8,
+                (u16::from(b) * 2 / 5) as u8,
+            ),
+        );
+    }
 }
 
 /// Le Soleil vu de Mercure remplit le cadre. Les autres disques suivent le même rapport.
@@ -357,6 +666,65 @@ fn sun_zoom_limit(room_side: f32, opening_diameter: f32) -> f64 {
         ZOOM_CAP
     };
     fill.max(ZOOM_AT_LEAST).min(ZOOM_CAP)
+}
+
+fn landscape_fov_deg(zoom: f64) -> f64 {
+    LANDSCAPE_FOV_DEG / zoom.clamp(ZOOM_MIN, ZOOM_CAP)
+}
+
+/// Diamètre écran du disque : `largeur × (θ / FOV_effectif)`.
+fn landscape_disk_points(room_width: f32, diameter_arcsec: f64, zoom: f64) -> f32 {
+    let fov = landscape_fov_deg(zoom).max(1e-6);
+    let theta_deg = diameter_arcsec / 3600.0;
+    room_width * (theta_deg / fov) as f32
+}
+
+fn landscape_zoom_limit(diameter_arcsec: f64) -> f64 {
+    let theta_deg = (diameter_arcsec / 3600.0).max(1e-9);
+    let fill = LANDSCAPE_FOV_DEG / theta_deg;
+    fill.max(ZOOM_AT_LEAST).min(ZOOM_CAP)
+}
+
+fn landscape_field_points(room: egui::Rect, disk_pts: f32, distance_au: f64) -> f32 {
+    let room_span = room.width().max(room.height());
+    let glare = vision::sun_glare_scale(vision::sun_magnitude(distance_au));
+    // Depuis Saturne le disque fait ~1 pt : sans plancher, le Soleil disparaît
+    // alors qu'il reste une étoile aveuglante (≫ Sirius). Halo = fraction du cadre.
+    let min_star = room_span * (0.22 + 0.28 * glare);
+    let from_disk = (disk_pts * LANDSCAPE_BLOOM_SPAN).max(disk_pts.max(8.0));
+    from_disk.max(min_star).min(room_span * 1.40)
+}
+
+fn landscape_vertical_fov_deg(room: egui::Rect, zoom: f64) -> f64 {
+    let aspect = f64::from(room.height() / room.width().max(1.0));
+    landscape_fov_deg(zoom) * aspect
+}
+
+fn horizon_y(room: egui::Rect) -> f32 {
+    room.bottom() - room.height() * HORIZON_FRAC
+}
+
+fn landscape_sun_center(room: egui::Rect, zoom: f64, pan: egui::Vec2) -> egui::Pos2 {
+    let v_fov = landscape_vertical_fov_deg(room, zoom).max(1e-6);
+    let elev_frac = (SUN_ELEVATION_DEG / v_fov) as f32;
+    let hy = horizon_y(room);
+    egui::pos2(
+        room.center().x + pan.x,
+        hy - elev_frac * room.height() + pan.y,
+    )
+}
+
+/// Élévation du limbe inférieur (degrés) : centre − demi-diamètre.
+#[cfg(test)]
+fn sun_limb_elevation_deg(diameter_arcsec: f64) -> f64 {
+    SUN_ELEVATION_DEG - diameter_arcsec / 3600.0 * 0.5
+}
+
+fn clamp_landscape_pan(room: egui::Rect, disk_pts: f32, pan: egui::Vec2) -> egui::Vec2 {
+    let margin = disk_pts.max(24.0) * 0.5;
+    let max_x = (room.width() * 0.45).max(margin);
+    let max_y = (room.height() * 0.45).max(margin);
+    egui::vec2(pan.x.clamp(-max_x, max_x), pan.y.clamp(-max_y, max_y))
 }
 
 fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64, zoom_max: f64) {
@@ -506,7 +874,10 @@ fn paint_header(
         "Nord vers le haut."
     };
     let source = if real {
-        "Vision réelle : disque aveuglant selon la magnitude.".to_owned()
+        format!(
+            "Vision réelle : ciel paysage (~{:.0}°) · Soleil à {:.0}° au-dessus de l'horizon.",
+            LANDSCAPE_FOV_DEG, SUN_ELEVATION_DEG
+        )
     } else {
         match status {
             Status::Loading => format!("Téléchargement de l'image SDO ({})…", filter.label()),
@@ -569,7 +940,12 @@ fn tooltip(sun: &SunApparent, real: bool) -> String {
     );
     if real {
         let mag = vision::sun_magnitude(sun.distance_au);
-        text.push_str(&format!("\nMagnitude : {}", fr_num(mag, 1)));
+        text.push_str(&format!(
+            "\nMagnitude : {}\nChamp paysage : ~{:.0}°\nÉlévation : {:.0}°",
+            fr_num(mag, 1),
+            LANDSCAPE_FOV_DEG,
+            SUN_ELEVATION_DEG
+        ));
     }
     text
 }
@@ -736,5 +1112,96 @@ mod tests {
         assert!(saturn > uranus, "Saturne {saturn} Uranus {uranus}");
         assert!(uranus > neptune, "Uranus {uranus} Neptune {neptune}");
         assert!(neptune >= 4, "Neptune trop petit {neptune}");
+    }
+
+    #[test]
+    fn landscape_disk_scales_with_angular_diameter_and_fov() {
+        let width = 800.0;
+        // Mercure ~83′, Terre ~32′.
+        let mercury = landscape_disk_points(width, 83.0 * 60.0, 1.0);
+        let earth = landscape_disk_points(width, 32.0 * 60.0, 1.0);
+        let ratio = f64::from(mercury / earth);
+        assert!(
+            (ratio - 83.0 / 32.0).abs() < 1e-4,
+            "ratio Mercure/Terre {ratio}"
+        );
+        let expected_earth = width * ((32.0 / 60.0) / LANDSCAPE_FOV_DEG) as f32;
+        assert!((earth - expected_earth).abs() < 0.05);
+        assert!(mercury < width * 0.05, "Mercure trop gros pour un FOV 55°");
+    }
+
+    #[test]
+    fn landscape_field_keeps_outer_sun_as_a_blinding_star() {
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        // Diamètre ~3,4′ depuis Saturne → disque ≪ 2 pts, mais halo large.
+        let saturn_disk = landscape_disk_points(room.width(), 202.0, 1.0);
+        let saturn_field = landscape_field_points(room, saturn_disk, 9.5);
+        assert!(saturn_disk < 3.0, "disque Saturne trop gros {saturn_disk}");
+        assert!(
+            saturn_field > room.width() * 0.30,
+            "halo Saturne trop petit {saturn_field}"
+        );
+        let neptune_disk = landscape_disk_points(room.width(), 64.0, 1.0);
+        let neptune_field = landscape_field_points(room, neptune_disk, 30.0);
+        assert!(
+            neptune_field > room.width() * 0.28,
+            "halo Neptune trop petit {neptune_field}"
+        );
+        assert!(saturn_field >= neptune_field * 0.95);
+    }
+
+    #[test]
+    fn landscape_zoom_narrows_fov_and_grows_the_disk() {
+        let width = 800.0;
+        let arcsec = 1_920.0;
+        let open = landscape_disk_points(width, arcsec, 1.0);
+        let zoomed = landscape_disk_points(width, arcsec, 4.0);
+        assert!((zoomed / open - 4.0).abs() < 1e-3);
+        assert!((landscape_zoom_limit(40.0) - ZOOM_CAP).abs() < 1e-9);
+    }
+
+    #[test]
+    fn atmosphere_tint_only_for_earth_and_mars() {
+        assert_eq!(atmosphere_tint(Body::Earth), Some([0xFA, 0xFB, 0xF3]));
+        assert_eq!(atmosphere_tint(Body::Mars), Some([0xFC, 0xE7, 0xE4]));
+        assert!(atmosphere_tint(Body::Mercury).is_none());
+        assert!(atmosphere_tint(Body::Venus).is_none());
+        assert!(atmosphere_tint(Body::Jupiter).is_none());
+    }
+
+    #[test]
+    fn day_sky_sun_glow_stays_bright_not_grey() {
+        let mut img = egui::ColorImage::filled([4, 4], egui::Color32::TRANSPARENT);
+        // Pixel sombre semi-transparent = ce qui grise le ciel bleu.
+        img.pixels[5] = egui::Color32::from_rgba_unmultiplied(40, 36, 30, 120);
+        adapt_sun_glow_for_day_sky(&mut img, [0xFA, 0xFB, 0xF3]);
+        let px = img.pixels[5];
+        assert!(px.a() > 0, "énergie perdue");
+        // Color32 est pré-multiplié : retrouver le RGB source.
+        let a = u16::from(px.a()).max(1);
+        let r = (u16::from(px.r()) * 255 / a) as u8;
+        let g = (u16::from(px.g()) * 255 / a) as u8;
+        let b = (u16::from(px.b()) * 255 / a) as u8;
+        assert!(r > 200 && g > 200 && b > 180, "encore sombre rgb=({r},{g},{b}) a={}", px.a());
+    }
+
+    #[test]
+    fn mercury_sun_limb_stays_above_the_horizon() {
+        // Diamètre max plausible à Mercure (~1,5°).
+        let mercury_arcsec = 1.5 * 3600.0;
+        let limb = sun_limb_elevation_deg(mercury_arcsec);
+        assert!(
+            limb > 1.0,
+            "limbe Mercure trop bas : {limb}° (élévation {SUN_ELEVATION_DEG}°)"
+        );
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let disk = landscape_disk_points(room.width(), mercury_arcsec, 1.0);
+        let center = landscape_sun_center(room, 1.0, egui::Vec2::ZERO);
+        let limb_y = center.y + disk * 0.5;
+        let hy = horizon_y(room);
+        assert!(
+            limb_y < hy - 1.0,
+            "limbe écran {limb_y} vs horizon {hy} (disque {disk})"
+        );
     }
 }

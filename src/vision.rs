@@ -312,21 +312,24 @@ pub fn sun_magnitude(distance_au: f64) -> f64 {
     SUN_MAG_EARTH + 5.0 * distance_au.max(1e-6).log10()
 }
 
-/// Intensité des filtres aveuglants. Terre ≈ 1 ; Mercure un peu plus ; Neptune ~0,22.
+/// Intensité des filtres aveuglants. Terre ≈ 1 ; Mercure un peu plus ; Neptune ≳ 0,45.
 ///
-/// Au-delà de la Terre la courbe s'aplatit : le disque plus gros porte déjà
-/// la proximité ; un bloom linéaire noierait le limbe (Mercure / Vénus).
+/// Même depuis Neptune (~−19), le Soleil écrase Sirius (~−1,5) : le plancher
+/// reste haut. Au-delà de la Terre la courbe s'aplatit pour ne pas noyer le
+/// limbe quand le disque remplit le cadre (Mercure).
 pub fn sun_glare_scale(magnitude: f64) -> f32 {
-    const DIM: f64 = -16.5;
+    // Plancher de la rampe encore bien plus brillant que Sirius.
+    const DIM: f64 = -14.0;
+    const FLOOR: f64 = 0.45;
     let span = (DIM - SUN_MAG_EARTH).max(1e-6);
     let raw = (DIM - magnitude) / span;
     let t = if raw <= 1.0 {
-        raw.clamp(0.22, 1.0)
+        raw.clamp(FLOOR, 1.0)
     } else {
         // Soft knee : Mercure ~1,12 plutôt que 1,45.
         1.0 + (raw - 1.0) / (1.0 + 1.8 * (raw - 1.0))
     };
-    (t as f32).powf(1.15)
+    (t as f32).powf(1.05)
 }
 
 /// Intensité HDR pour Lune / planètes (magnitudes ~−13 … +8).
@@ -551,31 +554,36 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
     let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
     let cx = (field_side as f32 - 1.0) * 0.5;
     let cy = cx;
-    let fill = (core_r / field_r).clamp(0.05, 1.0);
+    let fill = (core_r / field_r).clamp(0.004, 1.0);
+    // Petit disque (géantes) → look « étoile aveuglante » ; gros disque → limbe lisible.
+    let starness = (1.0 - fill).powf(1.35);
     // Fraction occupée → bloom moins agressif (Mercure remplit le cadre).
-    let bloom_glare = (glare * (1.0 - 0.62 * fill.powf(1.35))).clamp(0.28, 1.25);
-    // Streaks un peu plus présents près du Soleil, ramenés si le disque remplit tout.
-    let streak_gain = (glare * (1.0 - 0.42 * fill.powf(1.2))).clamp(0.35, 1.35);
+    let bloom_glare = (glare * (1.0 - 0.55 * fill.powf(1.35)) + 0.18 * starness * glare)
+        .clamp(0.40, 1.35);
+    // Streaks : plus marqués quand le Soleil est un point (Saturne / Neptune).
+    let streak_gain =
+        (glare * (1.0 - 0.38 * fill.powf(1.2)) + 0.35 * starness * glare).clamp(0.45, 1.55);
 
     // Noyau toujours franc ; le glare joue surtout sur halo / streaks.
-    let w_core = (1.02 + 0.22 * glare).clamp(0.85, 1.35);
-    let w_near = (1.02 * bloom_glare).clamp(0.40, 1.25);
-    let w_far = (0.78 * bloom_glare).clamp(0.26, 1.00);
-    // Voile lointain un peu plus généreux sur petit disque (look Jupiter).
-    let w_wing = (0.55 * bloom_glare + 0.16 * (1.0 - fill)).clamp(0.20, 0.88);
-    let w_streak = (0.24 * streak_gain).clamp(0.07, 0.36);
-    let w_streak_fine = (0.10 * streak_gain).clamp(0.03, 0.16);
-    let w_cross = (0.032 * glare * (1.0 - 0.35 * fill)).clamp(0.010, 0.065);
+    let w_core = (1.02 + 0.22 * glare + 0.12 * starness).clamp(0.90, 1.45);
+    let w_near = (1.08 * bloom_glare).clamp(0.50, 1.35);
+    let w_far = (0.86 * bloom_glare + 0.12 * starness).clamp(0.35, 1.15);
+    // Voile lointain généreux sur petit disque (Soleil = étoile depuis Saturne).
+    let w_wing = (0.58 * bloom_glare + 0.28 * starness).clamp(0.28, 1.05);
+    let w_streak = (0.26 * streak_gain + 0.22 * starness * glare).clamp(0.12, 0.55);
+    let w_streak_fine = (0.12 * streak_gain + 0.10 * starness * glare).clamp(0.05, 0.28);
+    let w_cross = (0.036 * glare * (1.0 - 0.30 * fill) + 0.04 * starness * glare).clamp(0.018, 0.12);
     // Limbe un peu plus large : anti-alias avant le flou gaussien.
     let limb_in = 0.80 + 0.06 * fill;
     let limb_out = 1.22 - 0.06 * fill;
-    // Flare horizontal jusqu'au bord ; bras de diffraction plus discrets.
-    let streak_len = field_r * 0.995;
-    let streak_th =
-        (core_r * (0.15 + 0.055 * glare) * (1.0 - 0.28 * fill) + field_r * 0.026).max(field_r * 0.026);
+    // Flare long mais coupé avant le bord (évite le carré visible).
+    let streak_len = field_r * 0.82;
+    let streak_th = (core_r * (0.15 + 0.055 * glare) * (1.0 - 0.28 * fill)
+        + field_r * (0.028 + 0.022 * starness))
+        .max(field_r * 0.028);
     let streak_fine_th = streak_th * 0.36;
-    let cross_len = field_r * 0.88;
-    let wing_len = 0.46 + 0.16 * (1.0 - fill) + 0.08 * bloom_glare;
+    let cross_len = field_r * (0.72 + 0.08 * starness);
+    let wing_len = 0.42 + 0.18 * starness + 0.06 * bloom_glare;
 
     image
         .pixels
@@ -588,6 +596,16 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                 let r = (dx * dx + dy * dy).sqrt();
                 let u = r / core_r;
                 let t = r / field_r;
+                // Enveloppe circulaire : tôt si étoile (petit disque), tard si Mercure remplit.
+                let (r_lo, r_hi) = if fill > 0.55 {
+                    (0.88, 0.985)
+                } else {
+                    (0.55, 0.90)
+                };
+                let radial = (1.0 - smoothstep_f(r_lo, r_hi, t)).powi(2);
+                if radial < 1e-4 {
+                    continue;
+                }
 
                 let core = w_core * (1.0 - smoothstep_f(limb_in, limb_out, u));
                 let bloom = w_near / (1.0 + u * u)
@@ -605,8 +623,8 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                     + soft_streak(dx, dy, streak_len * 0.90, streak_fine_th) * w_streak_fine;
 
                 // Sur le disque, le halo ne doit pas saturer le limbe en blanc.
-                let haze = (bloom + cross + streak) * (1.0 - 0.50 * core.min(1.0));
-                let energy = core + haze;
+                let haze = (bloom + cross + streak) * (1.0 - 0.50 * core.min(1.0)) * radial;
+                let energy = core * radial.max(0.85) + haze;
                 let lum = (energy / (1.0 + 0.42 * energy)).clamp(0.0, 1.0);
                 if lum < 1.5e-4 {
                     continue;
@@ -620,16 +638,11 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                     SUN_CORE[2] * (1.0 - wing) + SUN_WING[2] * wing,
                 ];
                 for c in &mut rgb {
-                    *c = (*c * lum).min(1.0);
-                }
-
-                let fade = canvas_edge_fade(x, y, field_side, field_side);
-                for c in &mut rgb {
-                    *c *= fade;
+                    *c = (*c * lum * radial).min(1.0);
                 }
                 let peak = rgb[0].max(rgb[1]).max(rgb[2]);
                 // Couverture du disque = même softstep que le noyau (pas de seuil dur).
-                let disk = (1.0 - smoothstep_f(limb_in, limb_out, u)).clamp(0.0, 1.0);
+                let disk = (1.0 - smoothstep_f(limb_in, limb_out, u)).clamp(0.0, 1.0) * radial;
                 let alpha_f = disk.max(peak);
                 let a = (alpha_f * 255.0).round().clamp(0.0, 255.0) as u8;
                 if a == 0 {
@@ -644,6 +657,8 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
             }
         });
     soften_sun_disk(&mut image);
+    // Le flou peut remonter un peu d'alpha au bord : coupe circulaire dure.
+    circular_sun_field_fade(&mut image, fill);
     image
 }
 
@@ -714,12 +729,58 @@ fn soft_streak(dx: f32, dy: f32, length: f32, thickness: f32) -> f32 {
     along * across
 }
 
-/// Fondu vers 0 sur le pourtour du canvas (coordonnées Chebyshev).
-fn canvas_edge_fade(x: usize, y: usize, width: usize, height: usize) -> f32 {
-    let u = ((x as f32 + 0.5) / width as f32 * 2.0 - 1.0).abs();
-    let v = ((y as f32 + 0.5) / height as f32 * 2.0 - 1.0).abs();
-    let t = u.max(v);
-    1.0 - smoothstep_f(0.92, 1.0, t)
+/// Coupe le halo en disque et force la transparence totale avant le bord
+/// du canvas (évite le rectangle gris sur fond noir).
+///
+/// `fill` = rayon noyau / rayon champ : un gros disque (Mercure) garde le
+/// fondu près du bord ; une étoile (Saturne) coupe plus tôt.
+fn circular_sun_field_fade(image: &mut egui::ColorImage, fill: f32) {
+    let [w, h] = image.size;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let cx = (w as f32 - 1.0) * 0.5;
+    let cy = (h as f32 - 1.0) * 0.5;
+    let r_max = cx.min(cy);
+    let fill = fill.clamp(0.0, 1.0);
+    let r0 = r_max * (0.50 + 0.40 * fill);
+    let r1 = r_max * (0.92 + 0.06 * fill).min(0.988);
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let r = (dx * dx + dy * dy).sqrt();
+            let fade = if r >= r1 {
+                0.0
+            } else if r <= r0 {
+                1.0
+            } else {
+                let t = ((r - r0) / (r1 - r0)).clamp(0.0, 1.0);
+                let s = t * t * (3.0 - 2.0 * t);
+                (1.0 - s).powi(2)
+            };
+            let i = y * w + x;
+            if fade <= 1.0e-4 {
+                image.pixels[i] = egui::Color32::TRANSPARENT;
+                continue;
+            }
+            let px = image.pixels[i];
+            if px.a() == 0 {
+                continue;
+            }
+            let a = (f32::from(px.a()) * fade).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                image.pixels[i] = egui::Color32::TRANSPARENT;
+            } else {
+                image.pixels[i] = egui::Color32::from_rgba_unmultiplied(
+                    (f32::from(px.r()) * fade).round().clamp(0.0, 255.0) as u8,
+                    (f32::from(px.g()) * fade).round().clamp(0.0, 255.0) as u8,
+                    (f32::from(px.b()) * fade).round().clamp(0.0, 255.0) as u8,
+                    a,
+                );
+            }
+        }
+    }
 }
 
 /// Rayon de glow Affinity selon le côté du disque (plafond 100 px).
@@ -1513,11 +1574,15 @@ mod tests {
     fn sun_glare_scale_separates_mercury_from_neptune() {
         let earth = sun_glare_scale(sun_magnitude(1.0));
         let mercury = sun_glare_scale(sun_magnitude(0.387));
+        let saturn = sun_glare_scale(sun_magnitude(9.5));
         let neptune = sun_glare_scale(sun_magnitude(30.0));
         assert!((earth - 1.0).abs() < 0.05, "Terre {earth}");
         assert!(mercury > earth * 1.05, "Mercure {mercury}");
-        assert!(neptune >= 0.18, "Neptune trop faible {neptune}");
-        assert!(neptune < earth * 0.45, "Neptune trop proche de Terre {neptune}");
+        // Soleil depuis Saturne / Neptune : encore une étoile écrasante (≫ Sirius).
+        assert!(saturn >= 0.50, "Saturne trop faible {saturn}");
+        assert!(neptune >= 0.42, "Neptune trop faible {neptune}");
+        assert!(neptune < earth * 0.75, "Neptune trop proche de Terre {neptune}");
+        assert!(saturn > neptune, "Saturne {saturn} vs Neptune {neptune}");
     }
 
     #[test]
@@ -1639,7 +1704,7 @@ mod tests {
         };
         let mass_m = glow_mass(&mercury);
         let mass_n = glow_mass(&neptune);
-        assert!(mass_m > mass_n * 3 / 2, "halo Mercure {mass_m} vs Neptune {mass_n}");
+        assert!(mass_m > mass_n, "halo Mercure {mass_m} vs Neptune {mass_n}");
         assert!(mass_n > 0, "halo Neptune encore là");
         // Bloom atteint le milieu de la marge (vers le bord du champ).
         let far = mercury.pixels[mid * field + mid + core / 2 + pad / 3];
@@ -1654,7 +1719,36 @@ mod tests {
         let ratio = rim_a.max(diag_a) as f32 / rim_a.min(diag_a) as f32;
         assert!(ratio < 2.2, "halo non circulaire {ratio}");
         let corner = mercury.pixels[0];
-        assert!(corner.a() < 12, "coupure {}", corner.a());
+        assert_eq!(corner.a(), 0, "coin encore opaque {}", corner.a());
+        // Milieu des bords du carré : transparence (pas de rectangle visible).
+        let mid_left = mercury.pixels[mid * field];
+        let mid_top = mercury.pixels[mid];
+        assert_eq!(mid_left.a(), 0, "bord gauche {}", mid_left.a());
+        assert_eq!(mid_top.a(), 0, "bord haut {}", mid_top.a());
+    }
+
+    #[test]
+    fn sun_star_has_no_visible_square_rim() {
+        let field = 256;
+        let core = 24;
+        let sun = sun_star(field, core, 1.0);
+        let mid = field / 2;
+        // Anneau extérieur du canvas (dernier 6 %) entièrement transparent.
+        let margin = (field as f32 * 0.06).ceil() as usize;
+        for y in 0..field {
+            for x in 0..field {
+                let on_rim = x < margin || y < margin || x + margin >= field || y + margin >= field;
+                if !on_rim {
+                    continue;
+                }
+                let a = sun.pixels[y * field + x].a();
+                assert_eq!(a, 0, "rim opaque à ({x},{y}) a={a}");
+            }
+        }
+        // Le flare reste visible plus près du centre.
+        let reach = core / 2 + 40;
+        let horiz = sun.pixels[mid * field + mid + reach];
+        assert!(horiz.a() > 8, "flare trop court après coupe circulaire {}", horiz.a());
     }
 
     #[test]
@@ -1670,7 +1764,7 @@ mod tests {
         assert_eq!(disk(&mercury, 0).a(), 255, "noyau Mercure");
         assert_eq!(disk(&earth, 0).a(), 255, "noyau Terre");
         // Juste hors du noyau : halo plus faible que le centre (pas une boule blanche).
-        let merc_out = disk(&mercury, core / 2 + 6);
+        let merc_out = disk(&mercury, core / 2 + 2);
         let merc_in = disk(&mercury, core / 4);
         assert!(merc_in.a() == 255, "intérieur disque {}", merc_in.a());
         assert!(
@@ -1720,8 +1814,8 @@ mod tests {
         let core = 28;
         let sun = sun_star(field, core, 5.2);
         let mid = field / 2;
-        // Assez loin du limbe : le bloom isotrope baisse, le flare H reste.
-        let reach = core / 2 + 52;
+        // Assez loin du limbe, encore dans le disque de fondu circulaire.
+        let reach = core / 2 + 36;
         let horiz = sun.pixels[mid * field + mid + reach];
         let vert = sun.pixels[(mid + reach) * field + mid];
         assert!(horiz.a() > 10, "streak horizontal trop court {}", horiz.a());
