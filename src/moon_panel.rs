@@ -28,10 +28,17 @@ const ZOOM_MAX: f64 = 8.0;
 const RADIUS_STEP: f64 = 32.0;
 /// Attente après le dernier cran de zoom avant un nouveau DiskJob.
 const ZOOM_RASTER_DEBOUNCE: Duration = Duration::from_millis(180);
+/// La molette est encore « en train » tant qu'un cran arrive dans ce délai.
+const WHEEL_SETTLE: Duration = Duration::from_millis(280);
 const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct MoonPanel {
+    /// Cible de la molette. L'image n'y passe qu'une fois le raster prêt.
     zoom: f64,
+    /// Grossissement réellement affiché (texture inchangée pendant la molette).
+    shown_zoom: f64,
+    /// Dernier cran de molette. `None` : pas d'aperçu en cours.
+    wheel_at: Option<Instant>,
     pan: egui::Vec2,
     map_stamp: Option<(u64, u64)>,
     map_loaded: bool,
@@ -52,6 +59,8 @@ impl Default for MoonPanel {
     fn default() -> Self {
         Self {
             zoom: 1.0,
+            shown_zoom: 1.0,
+            wheel_at: None,
             pan: egui::Vec2::ZERO,
             map_stamp: None,
             map_loaded: false,
@@ -119,7 +128,10 @@ impl Panel for MoonPanel {
             ui.scope_id().with("moon-zoom"),
             egui::Sense::click_and_drag(),
         );
-        magnify(ui, hover.hovered(), &mut self.zoom, ZOOM_MAX);
+        let wheeled = magnify(ui, hover.hovered(), &mut self.zoom, ZOOM_MAX);
+        if wheeled {
+            self.wheel_at = Some(Instant::now());
+        }
         if hover.dragged_by(egui::PointerButton::Primary) {
             self.pan += hover.drag_delta();
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -141,7 +153,19 @@ impl Panel for MoonPanel {
             ),
             egui::Checkbox::new(&mut observation.show_pole_axis, "Axe du pôle"),
         );
-        place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom, &mut self.pan);
+        if place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom, &mut self.pan) {
+            self.shown_zoom = self.zoom;
+            self.wheel_at = None;
+        }
+
+        let gesturing = wheel_gesture_active(self.wheel_at, Instant::now());
+        if gesturing {
+            ui.ctx().request_repaint_after(WHEEL_SETTLE);
+        } else {
+            self.wheel_at = None;
+        }
+        // Tant que la molette tourne, le raster reste sur l'image affichée.
+        let raster_zoom = if gesturing { self.shown_zoom } else { self.zoom };
 
         let real = observation.real_vision;
 
@@ -149,7 +173,7 @@ impl Panel for MoonPanel {
         let ppp_f = ui.ctx().pixels_per_point();
         let side_px = f64::from(room.width().min(room.height())) * ppp;
         let base_radius = moon_radius_px(side_px, app.eq_diameter_arcsec);
-        let radius_px = zoomed_radius_px(side_px, app.eq_diameter_arcsec, self.zoom);
+        let radius_px = zoomed_radius_px(side_px, app.eq_diameter_arcsec, raster_zoom);
         let minute = (jd * 1440.0).round() as i64;
         let grade = if real {
             Some(vision::gain_for(Body::Moon, &app, jd))
@@ -159,20 +183,8 @@ impl Panel for MoonPanel {
         let magnitude = real.then(|| vision::magnitude_of(Body::Moon, &app, jd));
         let illuminated = app.illuminated;
         let field_pts = room.width().max(room.height());
-        let desired = f64::from(base_radius) * self.zoom;
-        // Taille à l'écran du raster Affinity (noyau + marge moon_eyepiece).
-        let content_pts = {
-            let extent = Body::Moon.canvas_extent() as f32;
-            let base = (2.0 * desired * f64::from(extent) / ppp) as f32;
-            let disk_px = (2.0 * f64::from(radius_px) * f64::from(extent)).ceil() as usize;
-            let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / ppp_f
-                * (desired / f64::from(radius_px).max(1.0)) as f32;
-            if real {
-                base + affinity
-            } else {
-                base
-            }
-        };
+        let raster_desired = f64::from(base_radius) * raster_zoom;
+        let content_pts = moon_content_pts(raster_desired, radius_px, ppp_f, real);
         let busy = self.sync(
             ui.ctx(),
             &app,
@@ -190,12 +202,23 @@ impl Panel for MoonPanel {
             observation.waiting_for_image = true;
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
+        // L'image ne change de taille qu'avec le raster de la cible, pas pendant la molette.
+        if !gesturing {
+            let want = zoomed_radius_px(side_px, app.eq_diameter_arcsec, self.zoom);
+            if self
+                .raster
+                .as_ref()
+                .is_some_and(|cached| cached.key.radius_px == want)
+            {
+                self.shown_zoom = self.zoom;
+            }
+        }
+        let desired = f64::from(base_radius) * self.shown_zoom;
 
         if let Some(cached) = self.raster.as_ref() {
             let [w, h] = cached.texture.size();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
             let factor = (desired / cached_radius) as f32;
-            // Zoom immédiat : grossit la texture en attendant le raster HD.
             let display = if real {
                 egui::vec2(field_pts * factor, field_pts * factor)
             } else {
@@ -215,6 +238,20 @@ impl Panel for MoonPanel {
             {
                 hover.on_hover_text(tooltip(&app));
             }
+        }
+        if (self.zoom - self.shown_zoom).abs() > 1.0e-3 {
+            let radius = preview_limb_pts(
+                real,
+                base_radius,
+                self.zoom,
+                side_px,
+                app.eq_diameter_arcsec,
+                field_pts,
+                ppp,
+                ppp_f,
+                vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated),
+            );
+            paint_zoom_ring(ui.painter(), room, room.center() + self.pan, radius);
         }
         paint_labels(&painter, content, &app);
         if busy {
@@ -530,10 +567,11 @@ fn disk_fits(radius_px: i32) -> bool {
     half * 2 + 1 <= MAX_SIDE
 }
 
-fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64, zoom_max: f64) {
+fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64, zoom_max: f64) -> bool {
     if !hovered {
-        return;
+        return false;
     }
+    let before = *zoom;
     let wheel = ui.input(|i| i.zoom_delta());
     if (wheel - 1.0).abs() > 0.001 {
         *zoom = (*zoom * f64::from(wheel)).clamp(ZOOM_MIN, zoom_max);
@@ -543,6 +581,87 @@ fn magnify(ui: &egui::Ui, hovered: bool, zoom: &mut f64, zoom_max: f64) {
         let factor = (1.0 + f64::from(scroll) * 0.001_2).clamp(0.75, 1.3);
         *zoom = (*zoom * factor).clamp(ZOOM_MIN, zoom_max);
     }
+    (*zoom - before).abs() > 1.0e-6
+}
+
+fn wheel_gesture_active(last_wheel: Option<Instant>, now: Instant) -> bool {
+    last_wheel.is_some_and(|t| now.saturating_duration_since(t) < WHEEL_SETTLE)
+}
+
+/// Taille à l'écran du raster Affinity (noyau + marge `moon_eyepiece` en vue réelle).
+fn moon_content_pts(desired_px: f64, radius_px: i32, pixels_per_point: f32, real: bool) -> f32 {
+    let extent = Body::Moon.canvas_extent();
+    let ppp = f64::from(pixels_per_point).max(0.25);
+    let base = (2.0 * desired_px * extent / ppp) as f32;
+    if !real {
+        return base;
+    }
+    let disk_px = (2.0 * f64::from(radius_px) * extent).ceil() as usize;
+    let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / pixels_per_point.max(0.25)
+        * (desired_px / f64::from(radius_px).max(1.0)) as f32;
+    base + affinity
+}
+
+/// Côté du raster disque et rayon équatorial réellement dessiné, comme `render_disk`.
+fn raster_canvas(radius_px: i32) -> (f64, i32) {
+    let extent = Body::Moon.canvas_extent();
+    let mut eq = f64::from(radius_px).max(0.75);
+    let mut half = (eq * extent).ceil() as i32 + 1;
+    let mut size = half * 2 + 1;
+    if size > MAX_SIDE {
+        eq *= f64::from(MAX_SIDE) / f64::from(size);
+        half = (eq * extent).ceil() as i32 + 1;
+        size = half * 2 + 1;
+    }
+    (eq, size)
+}
+
+/// Rayon du limbe à l'écran, en points. En vue normale c'est le disque géométrique.
+/// En vue réelle, le même disque est une fraction de la texture (glow + halo)
+/// étirée sur le champ.
+fn preview_limb_pts(
+    real: bool,
+    base_radius_px: i32,
+    zoom: f64,
+    room_side_px: f64,
+    diameter_arcsec: f64,
+    field_pts: f32,
+    pixels_per_point: f64,
+    pixels_per_point_f: f32,
+    glare: f32,
+) -> f32 {
+    if !real {
+        return disk_radius_pts(base_radius_px, zoom, pixels_per_point);
+    }
+    let radius_px = zoomed_radius_px(room_side_px, diameter_arcsec, zoom);
+    let desired = f64::from(base_radius_px) * zoom;
+    let content = moon_content_pts(desired, radius_px, pixels_per_point_f, true);
+    let (eq, side) = raster_canvas(radius_px);
+    let glow = vision::glow_pad(side.max(1) as usize) as i32;
+    let core = side + glow * 2;
+    let pad = moon_glare_pad_px(core as f32, content, field_pts, glare) as i32;
+    let finished = core + pad * 2;
+    let factor = desired / f64::from(radius_px).max(1.0);
+    let display = f64::from(field_pts) * factor;
+    (display * eq / f64::from(finished).max(1.0)) as f32
+}
+
+/// Rayon du limbe à l'écran, en points, pour le zoom `zoom` (vue normale).
+fn disk_radius_pts(base_radius_px: i32, zoom: f64, pixels_per_point: f64) -> f32 {
+    (f64::from(base_radius_px).max(1.0) * zoom / pixels_per_point.max(0.25)) as f32
+}
+
+fn paint_zoom_ring(painter: &egui::Painter, room: egui::Rect, center: egui::Pos2, radius: f32) {
+    if radius < 1.0 {
+        return;
+    }
+    let paint = painter.with_clip_rect(room);
+    paint.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(4.0, egui::Color32::from_black_alpha(170)),
+    );
+    paint.circle_stroke(center, radius, egui::Stroke::new(2.0, SKY_GREEN));
 }
 
 fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
@@ -558,7 +677,8 @@ fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
     )
 }
 
-fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: &mut egui::Vec2) {
+fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: &mut egui::Vec2) -> bool {
+    let mut clicked = false;
     let enabled = (*zoom - 1.0).abs() > 1.0e-3 || pan.length_sq() > 1.0e-6;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.add_enabled_ui(enabled, |ui| {
@@ -568,9 +688,11 @@ fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: 
             {
                 *zoom = 1.0;
                 *pan = egui::Vec2::ZERO;
+                clicked = true;
             }
         });
     });
+    clicked
 }
 
 /// Borne le pan pour qu'une partie du disque reste visible dans `room`.
@@ -603,9 +725,9 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
         LABEL,
     );
     let subtitle = if observation.north_down {
-        "Telle que vue dans un télescope, le Nord vers le bas. Molette pour zoomer, glisser pour déplacer."
+        "Telle que vue dans un télescope, le Nord vers le bas. Cercle vert à la molette, image à l'arrêt."
     } else {
-        "Telle que vue avec le Nord vers le haut. Molette pour zoomer, glisser pour déplacer."
+        "Telle que vue avec le Nord vers le haut. Cercle vert à la molette, image à l'arrêt."
     };
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
@@ -701,6 +823,44 @@ mod tests {
             (f64::from(capped) * Body::Moon.canvas_extent() * 2.0 + 2.0) <= f64::from(MAX_SIDE) + 1.0,
             "plafond {capped} vs MAX_SIDE {MAX_SIDE}"
         );
+    }
+
+    #[test]
+    fn wheel_gesture_stays_active_until_the_settle_delay() {
+        let now = Instant::now();
+        assert!(!wheel_gesture_active(None, now));
+        assert!(wheel_gesture_active(Some(now), now));
+        let recent = now.checked_sub(Duration::from_millis(200)).unwrap();
+        assert!(wheel_gesture_active(Some(recent), now));
+        let idle = now.checked_sub(Duration::from_millis(400)).unwrap();
+        assert!(!wheel_gesture_active(Some(idle), now));
+    }
+
+    #[test]
+    fn preview_ring_tracks_the_target_zoom() {
+        assert!((disk_radius_pts(100, 1.0, 1.0) - 100.0).abs() < 1e-3);
+        assert!((disk_radius_pts(100, 2.5, 1.0) - 250.0).abs() < 1e-3);
+        assert!((disk_radius_pts(100, 2.0, 2.0) - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn real_preview_sits_on_the_limb_inside_the_halo() {
+        let room = 1_000.0;
+        let diam = FRAME_ARCSEC;
+        let base = moon_radius_px(room, diam);
+        let field = 900.0_f32;
+        let glare = 0.4_f32;
+        let at = |zoom: f64| {
+            preview_limb_pts(true, base, zoom, room, diam, field, 1.0, 1.0, glare)
+        };
+        let normal = disk_radius_pts(base, 1.0, 1.0);
+        let real = at(1.0);
+        assert!(real > 8.0, "{real}");
+        assert!(
+            real < normal * 0.85,
+            "le halo rétrécit le limbe à l'écran : réel {real} normal {normal}"
+        );
+        assert!(at(2.0) > real * 1.3, "zoom 2 : {} contre {real}", at(2.0));
     }
 
     #[test]

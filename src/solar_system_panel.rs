@@ -692,11 +692,14 @@ fn render_map_disc(
             else {
                 continue;
             };
-            let lit = (ring_illum * zone.brightness as f32).clamp(0.05, 1.0);
+            let b = zone.brightness as f32;
+            // Pas de plancher à 0,05 : il relevait Jupiter, Uranus et Neptune
+            // au même éclat qu'un anneau déjà bien visible.
+            let lit = (ring_illum * b).clamp(0.0, 1.0);
             rgb[o] = RING_RGB[0] * lit;
             rgb[o + 1] = RING_RGB[1] * lit;
             rgb[o + 2] = RING_RGB[2] * lit;
-            alpha[i] = ring_a * (0.55 + 0.45 * zone.brightness as f32);
+            alpha[i] = ring_a * (0.55 + 0.45 * b);
         }
     }
 

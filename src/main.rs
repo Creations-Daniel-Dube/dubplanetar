@@ -29,7 +29,7 @@ use panel::Panel;
 use planets_panel::PlanetsPanel;
 use solar_system_panel::SolarSystemPanel;
 use soleil_panel::SoleilPanel;
-use state::Observation;
+use state::{Observation, Viewpoint};
 use std::sync::Arc;
 use time_panel::DatePanel;
 
@@ -97,8 +97,14 @@ impl eframe::App for DubPlanetar {
         self.current = current;
 
         self.observation.waiting_for_image = false;
+        let lock_view = self.panels[self.current].locks_shared_view();
+        if lock_view {
+            self.observation.real_vision = false;
+            self.observation.viewpoint = Viewpoint::Earth;
+        }
         let id = self.panels[self.current].id();
         let sky = if id == "solar-system"
+            || lock_view
             || (self.observation.real_vision
                 && matches!(id, "planets-scale" | "moon" | "soleil"))
         {
@@ -110,10 +116,12 @@ impl eframe::App for DubPlanetar {
             .frame(egui::Frame::central_panel(ui.style()).fill(sky))
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                ui.checkbox(
-                    &mut self.observation.real_vision,
-                    "Vision réelle des objets",
-                );
+                ui.add_enabled_ui(!lock_view, |ui| {
+                    ui.checkbox(
+                        &mut self.observation.real_vision,
+                        "Vision réelle des objets",
+                    );
+                });
                 ui.add_space(2.0);
                 self.panels[self.current].ui(ui, &mut self.observation);
             });

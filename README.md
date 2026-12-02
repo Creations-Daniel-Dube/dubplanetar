@@ -37,7 +37,7 @@ Case en haut de chaque écran, et dans la fenêtre des satellites. Décochée pa
 
 Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : disque blanc, halo large, limbe fondu dans le ciel. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît : ce n'est pas de la lumière.
 
-Le fond juste derrière chaque disque imite le ciel terrestre à 45° N, avec la longitude du fuseau horaire de l'ordinateur. Loin du Soleil, la nuit, il est presque noir (Saturne à l'opposition). Près du Soleil, ou en plein jour, il devient clair (Mercure au crépuscule, Lune de jour). Depuis une autre planète, ce ciel ne s'applique pas : la Lune, elle, reste vue de la Terre. Le disque du Soleil garde la couleur de la photo ; une large auréole claire l'enveloppe, et un voile blanc couvre le centre.
+Le fond juste derrière chaque disque imite le ciel terrestre à 45° N, avec la longitude du fuseau horaire de l'ordinateur. Loin du Soleil, la nuit, il est presque noir (Saturne à l'opposition). Près du Soleil, ou en plein jour, il devient clair (Mercure au crépuscule, Lune de jour). Depuis une autre planète, ce ciel ne s'applique pas : la Lune, elle, reste vue de la Terre. Sur l'onglet **Soleil**, la Vision réelle montre un disque aveuglant dans un **ciel paysage** (~55°) avec bande d'horizon, le Soleil à ~15° au-dessus du sol.
 
 ### Date et heure
 
@@ -134,9 +134,11 @@ Cet onglet **ne suit pas** la date des autres vues. Il affiche toujours le Solei
 
 À chaque lancement, le logiciel télécharge l'image **SDO/HMI continuum** (quick-look NASA) et n'en garde que le disque : la légende en bas de la photo est retirée. Le Soleil n'a pas de phase : le cercle est toujours entier. Sa taille à l'écran suit la **vraie distance entre l'observateur et le Soleil**, avec le Soleil vu de **Mercure** comme référence : ce disque remplit le cadre, et les autres planètes sont plus petites dans le même rapport. Le texte sous le disque garde le diamètre réel en minutes d'arc. Depuis la Terre, il est un peu plus grand début janvier, au périhélie, qu'au début juillet, à l'aphélie (environ 3 %). Depuis Neptune le disque devient très petit. La photo reste celle vue de la Terre : seule la taille change.
 
+En **Vision réelle**, l'échelle change : le cadre imite un **champ paysage d'environ 55°**, avec une bande de sol / horizon sous le ciel (fichier optionnel `{planète}_horizon`, sinon une teinte unie). Le Soleil (rendu aveuglant) est placé à **environ 15° au-dessus de l'horizon**, assez haut pour que même vu de Mercure le disque reste entièrement au-dessus. Sa taille suit alors `largeur × (diamètre angulaire / 55°)`, ce qui rend visible la différence Mercure / Terre / planètes lointaines « dans le ciel ».
+
 La liste **Vu depuis** est la même que dans **Planètes à l'échelle**.
 
-**Grossissement** : même geste que pour la Lune, et le même bouton **Grossissement par défaut**. La taille d'ouverture est celle du paragraphe ci-dessus : le Soleil vu de Mercure remplit le cadre, les autres points de vue sont plus petits dans le même rapport. La molette agrandit au moins huit fois, et davantage quand le disque est petit, sans dépasser **trente-deux fois**. Depuis une planète lointaine, le petit disque s'agrandit nettement, et il peut remplir le cadre tant que le plafond de trente-deux fois le permet. La photo reste celle de SDO : le zoom l'agrandit, il n'en fabrique pas une plus fine.
+**Grossissement** : même geste que pour la Lune, et le même bouton **Grossissement par défaut**. Hors Vision réelle, la taille d'ouverture est celle du paragraphe ci-dessus : le Soleil vu de Mercure remplit le cadre. En Vision réelle, la molette **rétrécit le champ** (55° / zoom) et grossit le Soleil dans le paysage, sans dépasser **trente-deux fois**. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine.
 
 **En-tête** : titre, heure de l'ordinateur, origine de l'image, case **Nord vers le bas** (rotation de 180°, les textes restent lisibles). Le sous-titre rappelle : molette pour zoomer.
 
@@ -166,8 +168,11 @@ Le logiciel **n'inclut pas** de photos NASA dans le dépôt. Vous pouvez enrichi
 | `jupiter.png`, `saturn.png`, `uranus.png`, `neptune.png` | Planètes |
 | `earth.png` | Terre (même cadrage que les autres planètes) |
 | `moon.png` | Lune (carte équatoriale, nord en haut) |
+| `mercury_horizon.png` … `neptune_horizon.png`, `earth_horizon.png` | Bande sol / horizon (Vision réelle Soleil) |
 
 Formats acceptés : **PNG** ou **JPEG**. Les planètes utilisent la longitude 0° **à gauche** de l'image ; la Lune place la longitude 0° **au centre** (face principale au milieu).
+
+**Horizon Soleil (optionnel)** : image de **sol seulement**, le **haut** de l'image = ligne d'horizon (pas de ciel dans le fichier). Utilisée uniquement en Vision réelle sur l'onglet Soleil ; sans fichier, une teinte dérivée de l'albédo de la planète remplace la bande.
 
 **Relief lunaire (optionnel)** : `moon_bump.png` (ou `.jpg`), en **niveaux de gris**, **plus clair = plus haut**, même cadrage que `moon.png`. Sans ce fichier, la Lune reste lisse à part le terminateur.
 
@@ -221,7 +226,7 @@ Checkbox at the top of every screen, and in the satellite window. Unchecked by d
 
 Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Venus becomes an almost white disk with a glow. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden: it is not light.
 
-The patch behind each disk imitates the terrestrial sky at 45° N, using the longitude of the computer's time zone. Far from the Sun at night it is nearly black (Saturn at opposition). Close to the Sun, or in daytime, it turns bright (Mercury in twilight, the Moon by day). From another planet that sky is not applied; the Moon stays as seen from Earth. The Sun's disk keeps its color, with a pale aureole around it.
+The patch behind each disk imitates the terrestrial sky at 45° N, using the longitude of the computer's time zone. Far from the Sun at night it is nearly black (Saturn at opposition). Close to the Sun, or in daytime, it turns bright (Mercury in twilight, the Moon by day). From another planet that sky is not applied; the Moon stays as seen from Earth. On the **Soleil** tab, Vision réelle shows a blinding disk in a **landscape sky** (~55°) with a horizon strip, the Sun about 15° above the ground.
 
 ### Date and time
 
@@ -318,9 +323,11 @@ This tab **does not follow** the date used by the other views. It always shows t
 
 On each launch the app downloads the NASA **SDO/HMI continuum** quick-look and keeps only the disk: the caption along the bottom of the photo is removed. The Sun has no phase, so the circle is always full. Its on-screen size follows the **true distance from the chosen planet to the Sun**, with the Sun as seen from **Mercury** as the reference: that disk fills the frame, and the other planets are smaller in the same ratio. The caption under the disk keeps the real diameter in arcminutes. From Earth it is slightly larger in early January, at perihelion, than in early July, at aphelion (about 3%). From Neptune the disk becomes very small. The photo stays the one taken from Earth: only the size changes.
 
+With **Vision réelle**, the scale switches to a **~55° landscape field**, with an optional ground / horizon strip under the sky (`{planet}_horizon`, or a solid tint). The blinding Sun sits about **15° above the horizon**, high enough that even from Mercury the disk stays fully above it. Size is then `width × (angular diameter / 55°)`, so Mercury vs Earth vs the outer planets reads as “Sun in the sky”.
+
 The **Vu depuis** list is the same one as on **Planètes à l'échelle**.
 
-**Magnification**: the same gesture as on the Moon, and the same **Grossissement par défaut** button. The opening size is the one described above: the Sun as seen from Mercury fills the frame, and the other viewpoints are smaller in the same ratio. The wheel enlarges at least eight times, and further when the disk is small, up to **thirty-two times**. From a distant planet the small disk grows sharply, and it can fill the frame as long as the thirty-two-times ceiling allows. The photo remains the SDO image: zoom makes it larger, it does not invent a sharper one.
+**Magnification**: the same gesture as on the Moon, and the same **Grossissement par défaut** button. Outside Vision réelle, the opening size is the Mercury-fills-frame scale above. In Vision réelle, the wheel **narrows the field** (55° / zoom) and enlarges the Sun in the landscape, up to **thirty-two times**. The SDO photo is used only outside Vision réelle: zoom makes it larger, it does not invent a sharper one.
 
 **Header**: title, computer time, image source, and the **Nord vers le bas** checkbox (a 180° turn; labels stay upright). The subtitle reminds you: use the wheel to zoom.
 
@@ -349,8 +356,11 @@ The app **does not ship** planetary photo maps. Place files in **`assets/texture
 | `mercury.png` … `neptune.png` | Planets |
 | `earth.png` | Earth (same framing as the other planets) |
 | `moon.png` | Moon (equirectangular, north up) |
+| `mercury_horizon.png` … `neptune_horizon.png`, `earth_horizon.png` | Ground / horizon strip (Sun Vision réelle) |
 
 **PNG** or **JPEG**. Planets: longitude 0° at the **left** edge of the map. Moon: longitude 0° at the **center** (near side centered).
+
+**Optional Sun horizon**: **ground only**, **top of the image** = horizon line (no sky in the file). Used only with Vision réelle on the Soleil tab; without a file, a tint from the planet albedo fills the band.
 
 **Optional Moon relief**: `moon_bump.png` or `.jpg`, grayscale, **brighter = higher**, same framing as `moon.png`. Without it, the Moon uses smooth lighting only.
 
