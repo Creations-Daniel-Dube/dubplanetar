@@ -271,7 +271,8 @@ struct Camera {
 }
 
 impl Camera {
-    /// `pitch = −π/2` : dessus (XY écliptique). `yaw` tourne autour de +Z.
+    /// `pitch = −π/2` : dessus (XY écliptique, depuis +Z). `yaw` tourne autour de +Z.
+    /// `pitch = 0` : tranche de l'écliptique, nord (+Z) vers le haut de l'écran.
     fn from_angles(yaw: f64, pitch: f64) -> Self {
         let c = yaw.cos();
         let s = yaw.sin();
@@ -279,11 +280,11 @@ impl Camera {
         let angle = pitch + FRAC_PI_2;
         let cp = angle.cos();
         let sp = angle.sin();
-        // Colonnes de la base caméra dans le monde.
-        // pitch = −π/2 → cp=1,sp=0 : right/up = XY, profondeur = +Z.
+        // Base orthonormée droite : right × look = up.
+        // pitch = −π/2 → cp=1,sp=0 : right/up = XY, look = −Z (vue depuis le nord).
         let right = Vec3::new(c, s, 0.0);
-        let up = Vec3::new(-s * cp, c * cp, -sp);
-        let look = Vec3::new(-s * sp, c * sp, cp);
+        let look = Vec3::new(-s * sp, c * sp, -cp);
+        let up = Vec3::new(-s * cp, c * cp, sp);
         Self { right, up, look }
     }
 
@@ -331,8 +332,9 @@ impl Panel for SolarSystemPanel {
         {
             let delta = ui.input(|i| i.pointer.delta());
             self.yaw += f64::from(delta.x) * 0.008;
+            // Souris vers le haut (delta.y < 0) : on bascule du pôle nord vers la tranche.
             self.pitch =
-                (self.pitch + f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
+                (self.pitch - f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.dragged_by(egui::PointerButton::Primary) && px_per_au > 0.0 {
             let delta = response.drag_delta();
@@ -417,7 +419,8 @@ impl Panel for SolarSystemPanel {
                 radius: r,
             });
         }
-        markers.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
+        // depth = p·look : plus grand = plus loin le long de la vue → peindre loin d'abord.
+        markers.sort_by(|a, b| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal));
 
         for m in &markers {
             if let Some(body) = m.body {
@@ -889,7 +892,7 @@ fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
         let d = pointer.distance(m.screen);
         let hit_r = m.radius.max(10.0) + 4.0;
         if d <= hit_r {
-            let closer = best.is_none_or(|(_, _, depth)| m.depth >= depth);
+            let closer = best.is_none_or(|(_, _, depth)| m.depth <= depth);
             if closer {
                 best = Some((body, d, m.depth));
             }

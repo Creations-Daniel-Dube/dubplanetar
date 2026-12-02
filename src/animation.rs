@@ -1,22 +1,41 @@
-//! Bandeau d'animation partagé par les vues Planètes et Lune.
+//! Bandeau d'animation et de date/heure partagé par les vues Planètes et Lune.
 
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Datelike, Duration as DateDuration, Local, Timelike};
+use chrono::{DateTime, Datelike, Duration as DateDuration, Local, NaiveDate, Timelike};
 
 use crate::state::{self, Observation, Playback, StepUnit};
 
 /// Hauteur réservée sous le ciel pour le bandeau.
-pub const RESERVE_H: f32 = 72.0;
+pub const RESERVE_H: f32 = 84.0;
 const STEP_EVERY: Duration = Duration::from_millis(700);
 
 const FILL: egui::Color32 = egui::Color32::from_rgb(4, 10, 28);
 const EDGE: egui::Color32 = egui::Color32::from_rgb(30, 150, 60);
 const TITLE: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(220, 228, 236);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(150, 160, 175);
 const PILL: egui::Color32 = egui::Color32::from_rgb(16, 28, 52);
 const PILL_ON: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const PILL_ON_TEXT: egui::Color32 = egui::Color32::from_rgb(8, 16, 28);
+const DAY_HEADERS: [&str; 7] = ["lu", "ma", "me", "je", "ve", "sa", "di"];
+
+#[derive(Clone, Copy)]
+struct CalendarUi {
+    open: bool,
+    year: i32,
+    month: u32,
+}
+
+impl CalendarUi {
+    fn from_when(when: DateTime<Local>) -> Self {
+        Self {
+            open: false,
+            year: when.year(),
+            month: when.month(),
+        }
+    }
+}
 
 /// Avance la date si le pas est dû, puis redemande une image.
 pub fn tick(ctx: &egui::Context, observation: &mut Observation) {
@@ -128,48 +147,42 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
         egui::StrokeKind::Inside,
     );
 
-    let mut bar_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(14.0, 6.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Center))
-            .id_salt("animation-bar"),
-    );
-    bar_ui.spacing_mut().item_spacing.x = 8.0;
-    bar_ui.label(egui::RichText::new("Animation").size(16.0).color(TITLE));
-    bar_ui.add_space(10.0);
+    let inner = rect.shrink2(egui::vec2(14.0, 6.0));
+    const DATE_BLOCK_W: f32 = 560.0;
+    let split = (inner.right() - DATE_BLOCK_W).max(inner.left() + 520.0);
+    let left_rect = egui::Rect::from_min_max(inner.min, egui::pos2(split - 12.0, inner.bottom()));
+    let right_rect = egui::Rect::from_min_max(egui::pos2(split, inner.top()), inner.max);
 
-    if pill(
-        &mut bar_ui,
-        "Reculer",
-        observation.playback == Playback::Backward,
-    )
-    .clicked()
-    {
-        start(observation, Playback::Backward, bar_ui.ctx());
+    let mut left = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(left_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .id_salt("animation-bar-left"),
+    );
+    left.spacing_mut().item_spacing.x = 8.0;
+    left.label(egui::RichText::new("Animation").size(16.0).color(TITLE));
+    left.add_space(10.0);
+
+    if pill(&mut left, "Reculer", observation.playback == Playback::Backward).clicked() {
+        start(observation, Playback::Backward, left.ctx());
     }
-    if pill(
-        &mut bar_ui,
-        "Lecture",
-        observation.playback == Playback::Forward,
-    )
-    .clicked()
-    {
-        start(observation, Playback::Forward, bar_ui.ctx());
+    if pill(&mut left, "Lecture", observation.playback == Playback::Forward).clicked() {
+        start(observation, Playback::Forward, left.ctx());
     }
-    if pill(&mut bar_ui, "1 fois", false).clicked() {
+    if pill(&mut left, "1 fois", false).clicked() {
         once(observation);
-        bar_ui.ctx().request_repaint();
+        left.ctx().request_repaint();
     }
-    if pill(&mut bar_ui, "Arrêt", false).clicked() {
+    if pill(&mut left, "Arrêt", false).clicked() {
         observation.playback = Playback::Stopped;
         observation.next_step = None;
     }
 
-    bar_ui.add_space(18.0);
-    bar_ui.label(egui::RichText::new("Saut").color(LABEL));
+    left.add_space(18.0);
+    left.label(egui::RichText::new("Saut").color(LABEL));
     let max_amount = observation.step_unit.max_amount();
     observation.step_amount = observation.step_amount.clamp(1, max_amount);
-    bar_ui.add(
+    left.add(
         egui::DragValue::new(&mut observation.step_amount)
             .range(1..=max_amount)
             .speed(0.25),
@@ -178,7 +191,7 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     egui::ComboBox::from_id_salt("animation-step-unit")
         .selected_text(unit.label())
         .width(108.0)
-        .show_ui(&mut bar_ui, |ui| {
+        .show_ui(&mut left, |ui| {
             ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
             ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
             ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
@@ -186,6 +199,244 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     if unit != observation.step_unit {
         observation.step_unit = unit;
         observation.step_amount = observation.step_amount.clamp(1, unit.max_amount());
+    }
+
+    let mut right = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(right_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .id_salt("animation-bar-right"),
+    );
+    right.spacing_mut().item_spacing.x = 8.0;
+    date_summary(&mut right, observation);
+    right.add_space(10.0);
+    if right
+        .add(
+            egui::Button::new(egui::RichText::new("Maintenant").color(LABEL).size(14.0))
+                .fill(PILL)
+                .corner_radius(8.0)
+                .min_size(egui::vec2(110.0, 32.0)),
+        )
+        .clicked()
+    {
+        observation.when = state::truncate_minute(Local::now());
+    }
+    // Dans un layout RTL, ajouter Minute puis Heure pour lire Heure | Minute.
+    time_fields_rtl(&mut right, observation);
+    right.add_space(10.0);
+    right.label(egui::RichText::new("Date").size(16.0).color(TITLE));
+}
+
+fn time_fields_rtl(ui: &mut egui::Ui, observation: &mut Observation) {
+    let mut hour = observation.when.hour();
+    let mut minute = observation.when.minute();
+    let before = (hour, minute);
+
+    // Ordre d'ajout RTL → affichage LTR : Heure | valeur | Minute | valeur.
+    ui.add(egui::DragValue::new(&mut minute).range(0u32..=59).speed(0.2));
+    ui.label(egui::RichText::new("Minute").color(LABEL));
+    ui.add_space(8.0);
+    ui.add(egui::DragValue::new(&mut hour).range(0u32..=23).speed(0.2));
+    ui.label(egui::RichText::new("Heure").color(LABEL));
+
+    if (hour, minute) != before {
+        observation.when = state::with_civil(
+            observation.when,
+            observation.when.year(),
+            observation.when.month(),
+            observation.when.day(),
+            hour,
+            minute,
+        );
+    }
+}
+
+fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
+    let cal_id = ui.make_persistent_id("animation-calendar");
+    let mut cal = ui.ctx().data_mut(|data| {
+        data.get_persisted::<CalendarUi>(cal_id)
+            .unwrap_or_else(|| CalendarUi::from_when(observation.when))
+    });
+
+    let local = state::format_local(observation.when);
+    let utc = format!("Heure locale  ·  UTC : {}", state::format_utc(observation.when));
+    let desired = egui::vec2(268.0, 48.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    response = response.on_hover_text("Double-cliquez pour changer la date");
+
+    let painter = ui.painter_at(rect);
+    painter.text(
+        egui::pos2(rect.right(), rect.top() + 4.0),
+        egui::Align2::RIGHT_TOP,
+        local,
+        egui::FontId::proportional(18.0),
+        TITLE,
+    );
+    painter.text(
+        egui::pos2(rect.right(), rect.top() + 26.0),
+        egui::Align2::RIGHT_TOP,
+        utc,
+        egui::FontId::proportional(12.0),
+        MUTED,
+    );
+
+    if response.double_clicked() {
+        if cal.open {
+            cal.open = false;
+        } else {
+            cal.open = true;
+            cal.year = observation.when.year();
+            cal.month = observation.when.month();
+        }
+    }
+
+    if cal.open {
+        calendar_popup(ui, &response, observation, &mut cal);
+    }
+
+    ui.ctx()
+        .data_mut(|data| data.insert_persisted(cal_id, cal));
+}
+
+fn calendar_popup(
+    ui: &mut egui::Ui,
+    anchor: &egui::Response,
+    observation: &mut Observation,
+    cal: &mut CalendarUi,
+) {
+    let popup_id = ui.make_persistent_id("animation-calendar-popup");
+    let mut close = false;
+    let mut picked: Option<u32> = None;
+    let mut nav = 0i32;
+
+    let area = egui::Area::new(popup_id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::pos2(anchor.rect.right() - 260.0, anchor.rect.top() - 8.0))
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .constrain(true)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .fill(FILL)
+                .stroke(egui::Stroke::new(1.0, EDGE))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    // Taille fixe : 6 semaines toujours, sinon ▶ bouge et on
+                    // clique à côté en naviguant rapidement.
+                    ui.set_min_size(egui::vec2(240.0, 210.0));
+                    ui.set_max_size(egui::vec2(240.0, 210.0));
+                    let title = format!(
+                        "{} {}",
+                        state::MONTHS[(cal.month as usize).saturating_sub(1)],
+                        cal.year
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui
+                            .add_sized(egui::vec2(28.0, 22.0), egui::Button::new("◀"))
+                            .clicked()
+                        {
+                            nav = -1;
+                        }
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(176.0, 22.0),
+                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            |ui| {
+                                ui.label(egui::RichText::new(title).color(TITLE).size(15.0));
+                            },
+                        );
+                        if ui
+                            .add_sized(egui::vec2(28.0, 22.0), egui::Button::new("▶"))
+                            .clicked()
+                        {
+                            nav = 1;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        for name in DAY_HEADERS {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(28.0, 18.0),
+                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                |ui| {
+                                    ui.label(egui::RichText::new(name).size(11.0).color(MUTED));
+                                },
+                            );
+                        }
+                    });
+
+                    let days = state::days_in_month(cal.year, cal.month);
+                    let offset = NaiveDate::from_ymd_opt(cal.year, cal.month, 1)
+                        .map(|d| d.weekday().num_days_from_monday() as usize)
+                        .unwrap_or(0);
+                    let selected = observation.when.year() == cal.year
+                        && observation.when.month() == cal.month;
+                    let selected_day = observation.when.day();
+
+                    let mut day: u32 = 1;
+                    for row in 0..6 {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for col in 0..7 {
+                                let cell = egui::vec2(28.0, 24.0);
+                                let empty = (row == 0 && col < offset) || day > days;
+                                if empty {
+                                    ui.allocate_exact_size(cell, egui::Sense::hover());
+                                    continue;
+                                }
+                                let this_day = day;
+                                day += 1;
+                                let active = selected && this_day == selected_day;
+                                let text = egui::RichText::new(format!("{this_day}"))
+                                    .size(13.0)
+                                    .color(if active { PILL_ON_TEXT } else { LABEL });
+                                let button = egui::Button::new(text)
+                                    .fill(if active { PILL_ON } else { PILL })
+                                    .corner_radius(4.0)
+                                    .min_size(cell);
+                                if ui.add(button).clicked() {
+                                    picked = Some(this_day);
+                                }
+                            }
+                        });
+                    }
+                });
+        });
+
+    if nav != 0 {
+        if let Some((year, month)) = shift_months(cal.year, cal.month, nav) {
+            if (state::YEAR_MIN..=state::YEAR_MAX).contains(&year) {
+                cal.year = year;
+                cal.month = month;
+            }
+        }
+        // Ne pas fermer sur le clic de navigation (même s'il tombe juste
+        // hors du rect le temps d'un recalcul).
+        close = false;
+    } else if let Some(day) = picked {
+        observation.when = state::with_civil(
+            observation.when,
+            cal.year,
+            cal.month,
+            day,
+            observation.when.hour(),
+            observation.when.minute(),
+        );
+        close = true;
+    } else {
+        let clicked_elsewhere = ui.ctx().input(|i| {
+            i.pointer.any_click()
+                && i.pointer.interact_pos().is_some_and(|pos| {
+                    !area.response.rect.contains(pos) && !anchor.rect.contains(pos)
+                })
+        });
+        if clicked_elsewhere {
+            close = true;
+        }
+    }
+
+    if close {
+        cal.open = false;
     }
 }
 

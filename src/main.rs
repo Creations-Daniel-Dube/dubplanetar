@@ -20,7 +20,6 @@ mod solar_system_panel;
 mod soleil_panel;
 mod state;
 mod sun_image;
-mod time_panel;
 mod vision;
 
 use egui::Color32;
@@ -31,14 +30,13 @@ use solar_system_panel::SolarSystemPanel;
 use soleil_panel::SoleilPanel;
 use state::{Observation, Viewpoint};
 use std::sync::Arc;
-use time_panel::DatePanel;
 
 const TITLE: &str = concat!("dubPlanetar v", env!("CARGO_PKG_VERSION"));
 
 fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1380.0, 860.0])
-        .with_min_inner_size([960.0, 640.0])
+        .with_inner_size([1780.0, 890.0])
+        .with_min_inner_size([1780.0, 890.0])
         .with_title(TITLE);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../images/dubPlanetar.png"))
     {
@@ -71,13 +69,12 @@ impl DubPlanetar {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
-                Box::new(DatePanel),
                 Box::new(SolarSystemPanel::default()),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::default()),
                 Box::new(SoleilPanel::default()),
             ],
-            current: 1,
+            current: 0,
         }
     }
 }
