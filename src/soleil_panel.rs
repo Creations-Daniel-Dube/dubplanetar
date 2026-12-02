@@ -284,15 +284,18 @@ impl SoleilPanel {
         let display = egui::vec2(field_pts, field_pts);
         // Pan borné pour garder le disque (noyau) un peu dans le cadre.
         self.pan = clamp_landscape_pan(room, disk, self.pan);
-        let center = landscape_sun_center(room, self.zoom, self.pan);
+        // Zoom ancré sur le Soleil : sa position écran reste celle de l'ouverture ;
+        // l'horizon descend quand le FOV se resserre (sinon le Soleil sort du cadre).
+        let center = landscape_sun_center(room, self.pan);
+        let hy = landscape_horizon_y(room, self.zoom, center);
         let image_rect = egui::Rect::from_center_size(center, display);
 
         let clip = ui.painter().with_clip_rect(room);
         // Ciel d'abord, puis glow clair (n'assombrit jamais le ciel), puis noyau.
         if let Some(tint) = day_sky {
-            paint_atmosphere_sky(&clip, room, self.pan, tint, body);
+            paint_atmosphere_sky(&clip, room, hy, tint, body);
         }
-        paint_horizon_band(&clip, room, self.pan, self.horizon.as_ref(), body);
+        paint_horizon_band(&clip, room, hy, self.pan.x, self.horizon.as_ref(), body);
         if let Some(haze) = self.atmosphere_haze.as_ref() {
             let haze_side = field_pts * 1.55;
             let haze_rect = egui::Rect::from_center_size(center, egui::vec2(haze_side, haze_side));
@@ -545,11 +548,11 @@ fn atmosphere_zenith(body: Body) -> [u8; 3] {
 fn paint_atmosphere_sky(
     painter: &egui::Painter,
     room: egui::Rect,
-    pan: egui::Vec2,
+    horizon_screen_y: f32,
     near: [u8; 3],
     body: Body,
 ) {
-    let hy = (horizon_y(room) + pan.y).clamp(room.top(), room.bottom());
+    let hy = horizon_screen_y.clamp(room.top(), room.bottom());
     if hy <= room.top() + 1.0 {
         return;
     }
@@ -614,15 +617,20 @@ fn smoothstep_atm(e0: f32, e1: f32, x: f32) -> f32 {
 fn paint_horizon_band(
     painter: &egui::Painter,
     room: egui::Rect,
-    pan: egui::Vec2,
+    horizon_screen_y: f32,
+    pan_x: f32,
     horizon: Option<&egui::TextureHandle>,
     body: Body,
 ) {
-    let hy = horizon_y(room) + pan.y;
-    let band_h = (room.bottom() + pan.y - hy).max(room.height() * HORIZON_FRAC);
+    let hy = horizon_screen_y;
+    // Si l'horizon est sous le cadre (zoom fort), plus de bande sol visible.
+    if hy >= room.bottom() {
+        return;
+    }
+    let band_h = (room.bottom() - hy).max(room.height() * HORIZON_FRAC);
     // Largeur généreuse pour couvrir le cadre pendant un pan horizontal.
     let band = egui::Rect::from_center_size(
-        egui::pos2(room.center().x + pan.x, hy + band_h * 0.5),
+        egui::pos2(room.center().x + pan_x, hy + band_h * 0.5),
         egui::vec2(room.width() * 2.5, band_h),
     );
     if let Some(texture) = horizon {
@@ -704,14 +712,24 @@ fn horizon_y(room: egui::Rect) -> f32 {
     room.bottom() - room.height() * HORIZON_FRAC
 }
 
-fn landscape_sun_center(room: egui::Rect, zoom: f64, pan: egui::Vec2) -> egui::Pos2 {
-    let v_fov = landscape_vertical_fov_deg(room, zoom).max(1e-6);
+/// Centre du Soleil à l'ouverture (FOV paysage) + pan utilisateur.
+///
+/// Le zoom ne déplace pas ce point : on vise le Soleil, l'horizon s'éloigne.
+fn landscape_sun_center(room: egui::Rect, pan: egui::Vec2) -> egui::Pos2 {
+    let v_fov = landscape_vertical_fov_deg(room, ZOOM_MIN).max(1e-6);
     let elev_frac = (SUN_ELEVATION_DEG / v_fov) as f32;
     let hy = horizon_y(room);
     egui::pos2(
         room.center().x + pan.x,
         hy - elev_frac * room.height() + pan.y,
     )
+}
+
+/// Y écran de l'horizon pour le zoom courant : `SUN_ELEVATION_DEG` sous le Soleil.
+fn landscape_horizon_y(room: egui::Rect, zoom: f64, sun_center: egui::Pos2) -> f32 {
+    let v_fov = landscape_vertical_fov_deg(room, zoom).max(1e-6);
+    let elev_frac = (SUN_ELEVATION_DEG / v_fov) as f32;
+    sun_center.y + elev_frac * room.height()
 }
 
 /// Élévation du limbe inférieur (degrés) : centre − demi-diamètre.
@@ -1196,12 +1214,40 @@ mod tests {
         );
         let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
         let disk = landscape_disk_points(room.width(), mercury_arcsec, 1.0);
-        let center = landscape_sun_center(room, 1.0, egui::Vec2::ZERO);
+        let center = landscape_sun_center(room, egui::Vec2::ZERO);
         let limb_y = center.y + disk * 0.5;
-        let hy = horizon_y(room);
+        let hy = landscape_horizon_y(room, 1.0, center);
         assert!(
             limb_y < hy - 1.0,
             "limbe écran {limb_y} vs horizon {hy} (disque {disk})"
+        );
+    }
+
+    #[test]
+    fn landscape_zoom_keeps_the_sun_and_drops_the_horizon() {
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 600.0));
+        let sun = landscape_sun_center(room, egui::Vec2::ZERO);
+        let hy_open = landscape_horizon_y(room, 1.0, sun);
+        let hy_zoomed = landscape_horizon_y(room, 4.0, sun);
+        assert!(
+            (hy_open - horizon_y(room)).abs() < 0.5,
+            "à l'ouverture l'horizon reste à sa bande sol"
+        );
+        assert!(
+            hy_zoomed > hy_open + 50.0,
+            "en zoomant l'horizon descend (open {hy_open}, zoom {hy_zoomed})"
+        );
+        // Le Soleil reste dans le cadre ; avant le correctif, elev_frac × zoom le faisait sortir.
+        assert!(
+            sun.y > room.top() + 20.0 && sun.y < room.bottom(),
+            "Soleil hors cadre à y={}",
+            sun.y
+        );
+        let above_open = hy_open - sun.y;
+        let above_zoomed = hy_zoomed - sun.y;
+        assert!(
+            (above_zoomed / above_open - 4.0).abs() < 1e-3,
+            "écart Soleil–horizon doit suivre le zoom (×4)"
         );
     }
 }
