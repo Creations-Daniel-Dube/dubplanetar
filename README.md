@@ -1,12 +1,12 @@
-# dubPlanetar — Planètes à l'échelle
+# dubPlanetar — Visualisateur objets du Système Solaire
 
-**Version 0.9.400**
+**Version 1.0.500**
 
 Application de bureau pour visualiser les planètes, la Lune et le Soleil telles qu'elles apparaîtraient dans un télescope, avec les vraies tailles angulaires. Les planètes et la Lune montrent aussi leur phase, à l'instant choisi. Le Soleil suit l'heure de l'ordinateur.
 
 On peut en outre :
 
-- parcourir le **Système Solaire** en vue 3D (orbites, zoom, rotation, pan) et ouvrir le détail d'une planète d'un clic ;
+- parcourir le **Système Solaire** en vue 3D (orbites, zoom, rotation, pan), voir les **comètes** proches du périhélie, et ouvrir le détail d'une planète ou d'une comète d'un clic ;
 - regarder les planètes et le Soleil **depuis une autre planète** que la Terre (la Lune reste vue de la Terre) ;
 - ouvrir, par un double-clic, les **satellites** de Mars, Jupiter, Saturne, Uranus et Neptune, quand la vue est depuis la Terre ;
 - **grossir** la Lune et le Soleil à la molette (et les déplacer en glissant), puis revenir à la taille d'ouverture avec **Grossissement par défaut** ;
@@ -28,7 +28,7 @@ Quatre entrées mènent aux parties du logiciel :
 
 | Bouton | Rôle |
 |--------|------|
-| **Système Solaire** | Carte 3D du Système solaire (Soleil et planètes). |
+| **Système Solaire** | Carte 3D du Système solaire (Soleil, planètes et comètes). |
 | **Planètes à l'échelle** | Mercure à Neptune sur une même échelle en secondes d'arc. |
 | **Lune** | La Lune seule, en grand sur tout l'écran. |
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
@@ -68,7 +68,11 @@ Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Planè
 
 ### Système Solaire
 
-Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, planètes texturées éclairées, étiquettes en français.
+Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, planètes texturées éclairées, comètes (noyau + queues), étiquettes en français.
+
+**Comètes**
+
+Au démarrage, un fil d'arrière-plan charge le catalogue MPC **CometEls.txt** (cache `%LOCALAPPDATA%/dubPlanetar/`, rafraîchi s'il a plus de 7 jours). Sur **Système Solaire**, seules les comètes avec périhélie dans la fenêtre **[−1 mois, +12 mois]** autour de la date affichée et `q < 2 UA` sont dessinées. Un bandeau jaune **Traitement des comètes en cours...** apparaît tant que le catalogue n'est pas prêt. **Clic** sur une comète : fenêtre de détail (éléments orbitaux, distance, rendu agrandi).
 
 **Commandes**
 
@@ -76,7 +80,9 @@ Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, 
 - **Bouton droit** + glisser : rotation (yaw / pitch).
 - **Bouton gauche** + glisser : pan.
 - **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Vision réelle / Nord / Axe du pôle). Échap ferme la fenêtre.
+- **Clic** sur une comète : ouvre sa fenêtre de détail.
 - Case **Afficher les orbites** (cochée par défaut).
+- Case **Afficher les comètes** (cochée par défaut).
 - Curseur **Luminosité Soleil** (réglage du halo).
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
 - Barre d'échelle en UA.
@@ -220,7 +226,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 ### Limites connues (version bêta)
 
 - Un seul instant à la fois (pas de comparaison entre plusieurs dates).
-- Pas de comètes ni d'astéroïdes. Les satellites montrés sont les plus lumineux de chaque planète ; Neptune n'affiche que Triton.
+- Les comètes viennent du catalogue MPC courant (éléments képlériens deux-corps, sans forces non-gravitationnelles). Pas d'astéroïdes. Les satellites montrés sont les plus lumineux de chaque planète ; Neptune n'affiche que Triton.
 - Leur place est celle d'un atlas amateur (environ une minute d'arc), pas une éphéméride de sonde.
 - Les photos des planètes et de la Lune sont des cartes fixes : pas de météo, pas de taches en évolution sur Jupiter, etc.
 - L'image du Soleil est le dernier cliché du filtre choisi disponible au moment du téléchargement (souvent différé de quelques minutes), pas une reconstitution pour une date passée. Depuis une autre planète, cette photo ne tourne pas pour montrer l'hémisphère solaire qui lui fait face.
@@ -255,7 +261,7 @@ You can browse the **Solar System** in 3D, view the planets and the Sun **from a
 
 | Button | Purpose |
 |--------|---------|
-| **Système Solaire** | 3D map of the Solar System (Sun and planets). |
+| **Système Solaire** | 3D map of the Solar System (Sun, planets, and comets). |
 | **Planètes à l'échelle** | Mercury through Neptune on one arcsecond scale. |
 | **Lune** | The Moon alone, large on screen. |
 | **Soleil** | The Sun right now, on the computer's clock. |
@@ -295,7 +301,11 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Planètes à 
 
 ### Solar System
 
-**3D** view of the Solar System at the chosen instant: bright Sun at the centre, lit textured planets, French labels.
+**3D** view of the Solar System at the chosen instant: bright Sun at the centre, lit textured planets, luminous comets, French labels.
+
+**Comets**
+
+At launch a background thread loads the MPC **CometEls.txt** catalog (cached under `%LOCALAPPDATA%/dubPlanetar/`, refreshed if older than 7 days). On **Système Solaire**, only comets with perihelion in **[−1 month, +12 months]** around the displayed date and `q < 2 AU` are drawn. A yellow banner **Traitement des comètes en cours...** shows while the catalog loads. **Click** a comet for its detail window.
 
 **Controls**
 
@@ -303,7 +313,9 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Planètes à 
 - **Right-drag**: rotate (yaw / pitch).
 - **Left-drag**: pan.
 - **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, Real vision / North / Pole-axis checkboxes). Escape closes it.
+- **Click** a comet: opens its detail window.
 - **Afficher les orbites** (on by default).
+- **Afficher les comètes** (on by default).
 - **Luminosité Soleil** slider (halo brightness).
 - **Grossissement par défaut**: restores opening zoom, pan, and orientation (top-down ecliptic).
 - Scale bar in AU.
@@ -446,7 +458,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 ### Known limits (beta)
 
 - One instant at a time (no multi-date comparison).
-- No comets or asteroids. The moons shown are the brightest of each planet; Neptune shows only Triton.
+- Comets use the current MPC catalog (two-body Kepler elements; no non-gravitational forces). No asteroids. The moons shown are the brightest of each planet; Neptune shows only Triton.
 - Their places are amateur-atlas accuracy (about one arcminute), not a spacecraft ephemeris.
 - Planet and Moon textures are static; no weather or evolving surface features.
 - The Sun picture is the latest frame for the chosen filter at download time (often a few minutes behind), not a reconstruction for a past date. From another planet, that photo does not rotate to the solar hemisphere facing that planet.

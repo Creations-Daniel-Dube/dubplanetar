@@ -7,6 +7,10 @@
 
 mod animation;
 mod bodies;
+mod comet_catalog;
+mod comet_ephemeris;
+mod comet_render;
+mod comet_view_window;
 mod disk;
 mod ephemeris;
 mod moon_panel;
@@ -65,11 +69,13 @@ impl DubPlanetar {
         visuals.panel_fill = Color32::from_rgb(8, 12, 32);
         visuals.window_fill = Color32::from_rgb(0, 0, 40);
         cc.egui_ctx.set_visuals(visuals);
+        let comet_store = comet_catalog::new_store();
+        comet_catalog::start_background_load(Arc::clone(&comet_store));
         Self {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
-                Box::new(SolarSystemPanel::default()),
+                Box::new(SolarSystemPanel::new(comet_store)),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::default()),
                 Box::new(SoleilPanel::default()),
