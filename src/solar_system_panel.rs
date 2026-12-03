@@ -24,12 +24,17 @@ const HEADER_H: f32 = 148.0;
 /// Seuil par défaut : n'afficher que les comètes avec m estimée ≤ cette valeur.
 const COMET_MAG_LIMIT_DEFAULT: f32 = 12.0;
 const COMET_MAG_LIMIT_MIN: f32 = 0.0;
-const COMET_MAG_LIMIT_MAX: f32 = 20.0;
+/// Au-delà de 20 : H catalogue jusqu'à ~23 + pente n élevée (ex. n=16) à r ≤ 8 UA
+/// → m ≈ H + 5 log₁₀(Δ) + 2.5 n log₁₀(r) peut atteindre ~64.
+const COMET_MAG_LIMIT_MAX: f32 = 65.0;
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
-const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 160, 190);
+/// Plus sombre / transparent que `ORBIT` : le faisceau de comètes ne doit pas masquer les planètes.
+const COMET_ORBIT: egui::Color32 =
+        egui::Color32::from_rgba_unmultiplied_const(48, 72, 95, 70);
+const COMET_LABEL: egui::Color32 = egui::Color32::from_rgb(110, 155, 175);
 const COMET_BANNER: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 const COMET_BANNER_TEXT: egui::Color32 = egui::Color32::from_rgb(20, 20, 10);
 const RESET_ZOOM: &str = "Grossissement par défaut";
@@ -576,7 +581,7 @@ impl Panel for SolarSystemPanel {
                         egui::Align2::LEFT_CENTER,
                         comet.label(),
                         egui::FontId::proportional(11.0),
-                        COMET_ORBIT,
+                        COMET_LABEL,
                     );
                 }
                 comet_markers.push(CometMarker {
