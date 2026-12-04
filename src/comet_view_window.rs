@@ -151,7 +151,7 @@ impl CometViewWindow {
                     None => true,
                 };
                 if need_new {
-                    let image = comet_render::sprite_image(tex_w, mag);
+                    let image = comet_render::sprite_image(tex_w, &comet.designation, mag, r_au);
                     let tex = ctx.load_texture(
                         format!("comet-detail-{}", comet.designation),
                         image,
