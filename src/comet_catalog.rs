@@ -1,4 +1,8 @@
-//! Catalogue MPC CometEls.txt : cache local, téléchargement et filtrage.
+//! Catalogue MPC AllCometEls.txt : historique complet, cache local et filtrage.
+//!
+//! `CometEls.txt` ne garde que les comètes « courantes » (le MPC retire les
+//! long-période une fois trop loin). Pour revisiter NEOWISE, Hale-Bopp, etc.,
+//! on utilise le fichier historique `AllCometEls.txt` (même format d'export).
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -11,14 +15,14 @@ use crate::ephemeris;
 
 /// Rafraîchir le fichier s'il est plus vieux que ceci.
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// AllCometEls ≈ 0,8 Mo aujourd'hui ; marge pour la croissance du catalogue.
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Miroirs ASCII uniquement (en-têtes HTTP). Le portail data.minorplanetcenter.net
-/// n'expose pas CometEls en URL directe (404).
+/// Miroirs ASCII uniquement (en-têtes HTTP).
 const URLS: [&str; 2] = [
-    "https://www.minorplanetcenter.net/iau/MPCORB/CometEls.txt",
-    "https://minorplanetcenter.net/iau/MPCORB/CometEls.txt",
+    "https://www.minorplanetcenter.net/iau/MPCORB/AllCometEls.txt",
+    "https://minorplanetcenter.net/iau/MPCORB/AllCometEls.txt",
 ];
 
 /// Périhélie dans [−3 mois, +12 mois] autour de la date de référence.
@@ -101,7 +105,9 @@ pub fn start_background_load(store: CometStore) {
 fn load_catalog() -> CatalogStatus {
     match ensure_text() {
         Ok(text) => match parse_cometels(&text) {
-            Ok(comets) if !comets.is_empty() => CatalogStatus::Ready(comets),
+            Ok(comets) if !comets.is_empty() => {
+                CatalogStatus::Ready(apply_orbit_overrides(comets))
+            }
             Ok(_) => CatalogStatus::Failed("catalogue comètes vide".into()),
             Err(err) => CatalogStatus::Failed(err),
         },
@@ -109,12 +115,121 @@ fn load_catalog() -> CatalogStatus {
     }
 }
 
+/// Orbites JPL / SAO plus fiables pour quelques apparitions célèbres dont
+/// `AllCometEls` a des T / angles faux ou H vides (West, Grande comète 1882…).
+fn orbit_overrides() -> Vec<CometElements> {
+    // Grande comète de septembre 1882 : AllCometEls met T≈janv. 1883 et des
+    // ω/Ω incohérents (surtout B) → fragments sur des orbites « différentes ».
+    // JPL/SAO : même périhélie 1882-09-17.724, q≈0.00775 UA, i≈142°, Ω≈347.65°.
+    let great_1882_tp = 2_408_706.224_1;
+    let great_1882_h = 1.0_f64;
+    let great_1882_n = 4.0_f64;
+    vec![
+        // C/1975 V1 (West) — JPL SBDB solution 2 ; M1=4.4, K1=8.25 → n=K1/2.5.
+        CometElements {
+            designation: "CJ75V01a".into(),
+            name: "C/1975 V1 (West)".into(),
+            q_au: 0.196_594_97,
+            e: 1.000_016_09,
+            peri_deg: 358.431_72,
+            node_deg: 118.917_53,
+            incl_deg: 43.074_04,
+            tp_jd: 2_442_833.721_98, // 1976-02-25.222
+            h_mag: 4.4,
+            slope: 8.25 / 2.5,
+        },
+        // C/1882 R1-A — SAO_2008 / JPL.
+        CometElements {
+            designation: "CI82R01a".into(),
+            name: "C/1882 R1-A (Great September)".into(),
+            q_au: 0.007_750,
+            e: 0.999_899,
+            peri_deg: 69.584_3,
+            node_deg: 347.656_3,
+            incl_deg: 142.011_2,
+            tp_jd: great_1882_tp,
+            h_mag: great_1882_h,
+            slope: great_1882_n,
+        },
+        // C/1882 R1-B — JPL solution 5.
+        CometElements {
+            designation: "CI82R01b".into(),
+            name: "C/1882 R1-B (Great September)".into(),
+            q_au: 0.007_752_63,
+            e: 0.999_907_00,
+            peri_deg: 69.609_13,
+            node_deg: 347.685_86,
+            incl_deg: 142.020_70,
+            tp_jd: 2_408_706.223_99,
+            h_mag: great_1882_h,
+            slope: great_1882_n,
+        },
+        // C/1882 R1-C — SAO_2008 / JPL.
+        CometElements {
+            designation: "CI82R01c".into(),
+            name: "C/1882 R1-C (Great September)".into(),
+            q_au: 0.007_751,
+            e: 0.999_915,
+            peri_deg: 69.584_0,
+            node_deg: 347.654_5,
+            incl_deg: 142.010_5,
+            tp_jd: great_1882_tp,
+            h_mag: great_1882_h,
+            slope: great_1882_n,
+        },
+        // C/1882 R1-D — SAO_2008 / JPL.
+        CometElements {
+            designation: "CI82R01d".into(),
+            name: "C/1882 R1-D (Great September)".into(),
+            q_au: 0.007_749,
+            e: 0.999_920,
+            peri_deg: 69.580_8,
+            node_deg: 347.651_0,
+            incl_deg: 142.009_3,
+            tp_jd: great_1882_tp,
+            h_mag: great_1882_h,
+            slope: great_1882_n,
+        },
+    ]
+}
+
+fn apply_orbit_overrides(mut comets: Vec<CometElements>) -> Vec<CometElements> {
+    for ovr in orbit_overrides() {
+        if let Some(existing) = comets.iter_mut().find(|c| matches_override(c, &ovr)) {
+            *existing = ovr;
+        } else {
+            comets.push(ovr);
+        }
+    }
+    comets
+}
+
+fn matches_override(c: &CometElements, ovr: &CometElements) -> bool {
+    if c.designation.eq_ignore_ascii_case(&ovr.designation) {
+        return true;
+    }
+    let name = c.name.to_ascii_uppercase();
+    let key = ovr.name.to_ascii_uppercase();
+    // « C/1975 V1-A (West) » ↔ « C/1975 V1 (West) »
+    if name.contains("C/1975 V1") && key.contains("C/1975 V1") {
+        return true;
+    }
+    name == key
+}
+
+/// Fragments / Kreutz SOHO : H et n du catalogue donnent des m absurdes près du Soleil
+/// (jamais « visibles » à l'œil comme NEOWISE). Exclus de la carte.
+pub fn is_soho_catalog_object(c: &CometElements) -> bool {
+    let name = c.name.to_ascii_uppercase();
+    name.contains("SOHO") || name.contains("(SOHO)")
+}
+
 fn cache_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(std::env::temp_dir);
-    base.join("dubPlanetar").join("CometEls.txt")
+    base.join("dubPlanetar").join("AllCometEls.txt")
 }
 
 fn file_is_fresh(path: &std::path::Path) -> bool {
@@ -178,7 +293,7 @@ fn download_url(url: &str) -> Result<String, String> {
     // En-têtes HTTP = ASCII strict (ureq refuse autrement).
     let response = ureq::get(url)
         .timeout(DOWNLOAD_TIMEOUT)
-        .set("User-Agent", "dubPlanetar/1.0 (comet catalog; MPC CometEls)")
+        .set("User-Agent", "dubPlanetar/1.0 (comet catalog; MPC AllCometEls)")
         .call()
         .map_err(|err| simplify_ureq_err(err))?;
     let mut bytes = Vec::new();
@@ -210,9 +325,11 @@ fn simplify_ureq_err(err: ureq::Error) -> String {
 }
 
 fn looks_like_cometels(text: &str) -> bool {
+    // AllCometEls commence par ~295 orbites antiques lacunaires (pas d'époque H/n) :
+    // il faut scanner assez loin pour trouver la première ligne moderne.
     text.lines()
         .filter(|l| !l.trim().is_empty())
-        .take(5)
+        .take(500)
         .any(|line| parse_line(line).is_some())
 }
 
@@ -224,10 +341,15 @@ pub fn parse_cometels(text: &str) -> Result<Vec<CometElements>, String> {
         }
     }
     if out.is_empty() {
-        Err("aucune comète lisible dans CometEls.txt".into())
+        Err("aucune comète lisible dans AllCometEls.txt".into())
     } else {
         Ok(out)
     }
+}
+
+fn looks_like_epoch_token(s: &str) -> bool {
+    // YYYYMMDD (éventuellement préfixe 0 pour années < 1000).
+    s.len() == 8 && s.chars().all(|c| c.is_ascii_digit())
 }
 
 fn parse_line(line: &str) -> Option<CometElements> {
@@ -236,7 +358,8 @@ fn parse_line(line: &str) -> Option<CometElements> {
         return None;
     }
     let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 12 {
+    // desig + T(y,m,d) + q,e,ω,Ω,i  → 9 champs mini.
+    if parts.len() < 9 {
         return None;
     }
 
@@ -249,16 +372,36 @@ fn parse_line(line: &str) -> Option<CometElements> {
     let peri_deg: f64 = parts[6].parse().ok()?;
     let node_deg: f64 = parts[7].parse().ok()?;
     let incl_deg: f64 = parts[8].parse().ok()?;
-    // parts[9] = époque YYYYMMDD (ignorée pour la propagation T-périhélie)
-    let h_mag: f64 = parts[10].parse().ok()?;
-    let slope: f64 = parts[11].parse().ok()?;
 
     if !(0.0..100.0).contains(&q_au) || !(0.0..10.0).contains(&e) {
         return None;
     }
 
+    // AllCometEls : époque et/ou H,n souvent absents. On exige au moins l'un des deux
+    // pour écarter les orbites antiques trop lacunaires (ex. C/-146 P1).
+    let rest = &parts[9..];
+    let has_epoch = rest.first().is_some_and(|t| looks_like_epoch_token(t));
+    let (h_mag, slope, name_tokens) = if has_epoch {
+        let after_ep = &rest[1..];
+        match after_ep {
+            [h, n, name @ ..] => match (h.parse::<f64>(), n.parse::<f64>()) {
+                (Ok(h), Ok(n)) => (h, n, name),
+                _ => (10.0, 4.0, after_ep), // H/n vides → nom juste après l'époque
+            },
+            _ => (10.0, 4.0, after_ep),
+        }
+    } else {
+        match rest {
+            [h, n, name @ ..] => match (h.parse::<f64>(), n.parse::<f64>()) {
+                (Ok(h), Ok(n)) => (h, n, name), // époque absente, H/n présents
+                _ => return None,               // trop lacunaire
+            },
+            _ => return None,
+        }
+    };
+
     let tp_jd = jd_from_calendar(year, month, day)?;
-    let name = format_name(&parts[12..]);
+    let name = format_name(name_tokens);
 
     Some(CometElements {
         designation,
@@ -278,7 +421,7 @@ fn format_name(tokens: &[&str]) -> String {
     if tokens.is_empty() {
         return String::new();
     }
-    // Retirer la référence MPC / MPEC en fin de ligne.
+    // Retirer la référence MPC / MPEC / « 83, 64 » (CCO) en fin de ligne.
     let mut end = tokens.len();
     if end >= 2 {
         let a = tokens[end - 2];
@@ -287,6 +430,11 @@ fn format_name(tokens: &[&str]) -> String {
             end -= 2;
         } else if b.starts_with("MPC") || b.starts_with("MPEC") {
             end -= 1;
+        } else if a.ends_with(',') && a[..a.len() - 1].chars().all(|c| c.is_ascii_digit()) {
+            // Ex. « 83, 64 » (Catalogue of Cometary Orbits).
+            if b.chars().all(|c| c.is_ascii_digit()) {
+                end -= 2;
+            }
         }
     }
     tokens[..end].join(" ")
@@ -380,5 +528,147 @@ mod tests {
         assert!(in_perihelion_window(&c, 2_460_000.0));
         assert!(in_perihelion_window(&c, 2_460_000.0 + 60.0)); // encore dans −90 j
         assert!(!in_perihelion_window(&c, 2_460_000.0 + 100.0)); // > 90 j après T
+    }
+
+    #[test]
+    fn soho_fragments_detected_by_name() {
+        let soho = CometElements {
+            designation: "CK20P04b".into(),
+            name: "C/2020 P4-B (SOHO)".into(),
+            q_au: 0.1,
+            e: 1.0,
+            peri_deg: 0.0,
+            node_deg: 0.0,
+            incl_deg: 0.0,
+            tp_jd: 2_459_000.0,
+            h_mag: 0.0,
+            slope: 6.0,
+        };
+        assert!(is_soho_catalog_object(&soho));
+        let neowise = CometElements {
+            designation: "CK20F030".into(),
+            name: "C/2020 F3 (NEOWISE)".into(),
+            ..soho.clone()
+        };
+        assert!(!is_soho_catalog_object(&neowise));
+    }
+
+    #[test]
+    fn parse_neowise_from_allcometels_line() {
+        // Ligne réelle AllCometEls.txt (époque actuelle, éléments proches 2020).
+        let line = " CK20F030 2020 07 5.1107 0.293448 0.999285 37.3150 61.0673 129.1048 20251121 7.5 5.2 C/2020 F3 (NEOWISE) MPC194166";
+        let c = parse_line(line).expect("NEOWISE");
+        assert_eq!(c.designation, "CK20F030");
+        assert!(c.name.contains("C/2020 F3"));
+        assert!(c.name.contains("NEOWISE"));
+        assert!((c.q_au - 0.293448).abs() < 1e-6);
+        assert!((c.h_mag - 7.5).abs() < 1e-6);
+        assert!(!c.name.contains("MPC"));
+    }
+
+    #[test]
+    fn parse_allcometels_skips_ancient_sparse_orbits() {
+        let ancient = "C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257";
+        assert!(parse_line(ancient).is_none());
+        let sample = "\
+ CK20F030 2020 07 5.1107 0.293448 0.999285 37.3150 61.0673 129.1048 20251121 7.5 5.2 C/2020 F3 (NEOWISE) MPC194166
+C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257
+0417P 2027 05 20.2465 1.566150 0.537325 142.1307 95.2746 11.3572 20251121 16.5 4.0 417P/NEOWISE MPC191632
+";
+        let parsed = parse_cometels(sample).expect("parse");
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed.iter().any(|c| c.designation == "CK20F030"));
+        assert!(parsed.iter().any(|c| c.designation == "0417P"));
+    }
+
+    #[test]
+    fn looks_like_accepts_file_with_leading_ancient_orbits() {
+        // Simule AllCometEls : beaucoup de lignes antiques avant la 1ʳᵉ moderne (~l.296).
+        let mut text = String::new();
+        for _ in 0..300 {
+            text.push_str("C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257\n");
+        }
+        text.push_str(
+            " DI84O010 1884 08 16.643 1.27959 0.98395 314.852 256.898 5.471 20251121 9.0 4.0 D/1884 O1 (Barnard) MPC194071\n",
+        );
+        assert!(looks_like_cometels(&text));
+        assert!(!looks_like_cometels("not a catalog\n<html>error</html>\n"));
+    }
+
+    #[test]
+    fn parse_west_line_missing_hn() {
+        let line = "    CJ75V01a  1976 01 18.0585  0.198669  0.999969  358.2406  119.2099   41.8899  20230225             C/1975 V1-A (West)                                        83,   64";
+        let c = parse_line(line).expect("West sans H/n");
+        assert_eq!(c.designation, "CJ75V01a");
+        assert!(c.name.contains("C/1975 V1"), "name={}", c.name);
+        assert!(c.name.contains("West"));
+        assert!(!c.name.contains("83"));
+        assert!((c.h_mag - 10.0).abs() < 1e-6);
+        assert!((c.slope - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn override_replaces_west_with_jpl_elements() {
+        let line = "    CJ75V01a  1976 01 18.0585  0.198669  0.999969  358.2406  119.2099   41.8899  20230225             C/1975 V1-A (West)                                        83,   64";
+        let parsed = parse_cometels(line).expect("parse");
+        let merged = apply_orbit_overrides(parsed);
+        let west = merged
+            .iter()
+            .find(|c| c.designation == "CJ75V01a")
+            .expect("West");
+        assert_eq!(west.name, "C/1975 V1 (West)");
+        // Périhélie JPL ≈ 1976-02-25, pas le T AllCometEls (18 jan).
+        assert!(
+            (west.tp_jd - 2_442_833.72).abs() < 0.05,
+            "tp_jd={}",
+            west.tp_jd
+        );
+        assert!((west.h_mag - 4.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn override_fixes_great_september_1882_fragments() {
+        // Lignes AllCometEls (T janv. 1883 + angles faux, surtout B).
+        let sample = "\
+    CI82R01a  1883 01 13.8889  0.010192  0.999859   17.7557   94.1172  144.9314  20220809             C/1882 R1-A (Great September comet)                        6,   41
+    CI82R01b  1883 01 23.6894  0.012272  0.999844   96.7716   20.1955  148.4568  20230225             C/1882 R1-B (Great September comet)                      209,   20
+    CI82R01c  1883 01  9.8150  0.010348  0.999879   18.8924   95.0653  144.9044  20220809             C/1882 R1-C (Great September comet)                        6,   37
+    CI82R01d  1883 01  8.7359  0.010390  0.999885   19.2033   95.3240  144.8953  20220809             C/1882 R1-D (Great September comet)                        6,   40
+";
+        let parsed = parse_cometels(sample).expect("parse");
+        assert_eq!(parsed.len(), 4);
+        let merged = apply_orbit_overrides(parsed);
+        let frags: Vec<_> = merged
+            .iter()
+            .filter(|c| c.designation.to_ascii_lowercase().starts_with("ci82r01"))
+            .collect();
+        assert_eq!(frags.len(), 4);
+        for f in &frags {
+            // Périhélie commun ≈ 17 sept. 1882, pas janvier 1883.
+            assert!(
+                (f.tp_jd - 2_408_706.224).abs() < 0.02,
+                "{} tp={}",
+                f.designation,
+                f.tp_jd
+            );
+            assert!(f.q_au < 0.01, "{} q={}", f.designation, f.q_au);
+            assert!(
+                (f.node_deg - 347.65).abs() < 0.1,
+                "{} Ω={}",
+                f.designation,
+                f.node_deg
+            );
+            assert!(
+                (f.incl_deg - 142.01).abs() < 0.05,
+                "{} i={}",
+                f.designation,
+                f.incl_deg
+            );
+        }
+        // Les fragments restent proches (pas des orbites disjointes).
+        let nodes: Vec<f64> = frags.iter().map(|c| c.node_deg).collect();
+        let n_min = nodes.iter().cloned().fold(f64::INFINITY, f64::min);
+        let n_max = nodes.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!(n_max - n_min < 0.1, "Ω span={}", n_max - n_min);
     }
 }

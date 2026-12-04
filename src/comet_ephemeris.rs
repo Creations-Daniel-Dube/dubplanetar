@@ -7,6 +7,11 @@ use crate::ephemeris::{self, Vec3};
 /// Garder la comète à l'écran tant que r ≤ ceci, même si T est hors fenêtre.
 /// 8 UA (pas 5) : évite les « sauteuses » qui clignotent quand r ≈ 4,99 ↔ 5,01.
 const KEEP_NEAR_SUN_AU: f64 = 8.0;
+/// Plancher de r dans la formule de magnitude : près du Soleil (SOHO, q≪0,2),
+/// `2.5 n log r` explose et invente des mag −15 « monstres ».
+const R_MAG_FLOOR_AU: f64 = 0.25;
+/// Plus brillant que ça = hors modèle (aligné sur `comet_render::MAG_SPECTACULAR`).
+const MAG_BRIGHT_CLAMP: f64 = -4.0;
 
 /// Constante gravitationnelle de Gauss (rad / jour), UA-soleil.
 const K_GAUSS: f64 = 0.017_202_098_95;
@@ -38,6 +43,9 @@ pub fn filter_visible(catalog: &[CometElements], jd_ref: f64) -> Vec<CometElemen
     catalog
         .iter()
         .filter(|c| {
+            if comet_catalog::is_soho_catalog_object(c) {
+                return false;
+            }
             if c.q_au >= comet_catalog::MAX_Q_AU {
                 return false;
             }
@@ -55,6 +63,7 @@ pub fn filter_visible(catalog: &[CometElements], jd_ref: f64) -> Vec<CometElemen
 ///
 /// H et n viennent du catalogue ; r = distance héliocentrique, Δ = géocentrique.
 /// Approximation grossière : l'activité réelle d'une comète varie beaucoup.
+/// `r` est plafonné inférieurement à `R_MAG_FLOOR_AU` pour le terme `log r`.
 pub fn predicted_magnitude(c: &CometElements, jd: f64) -> Option<f64> {
     let r = heliocentric_distance(c, jd);
     let delta = geocentric_distance(c, jd);
@@ -66,7 +75,8 @@ pub fn predicted_magnitude(c: &CometElements, jd: f64) -> Option<f64> {
     if !h.is_finite() {
         return None;
     }
-    let m = h + 5.0 * delta.log10() + 2.5 * n * r.log10();
+    let r_mag = r.max(R_MAG_FLOOR_AU);
+    let m = (h + 5.0 * delta.log10() + 2.5 * n * r_mag.log10()).max(MAG_BRIGHT_CLAMP);
     m.is_finite().then_some(m)
 }
 
@@ -306,6 +316,60 @@ mod tests {
         assert!(m.is_finite());
         // Près du Soleil et pas trop loin de la Terre : plus brillant que H seul.
         assert!(m < 20.0);
+    }
+
+    #[test]
+    fn magnitude_clamp_blocks_soho_style_monsters() {
+        // Comme C/2020 P4-C : H négatif, n élevé, q ≪ 0,25 → sans garde-fou, m ≈ −15.
+        let mut c = sample_comet(1.01, 0.09);
+        c.h_mag = -1.6;
+        c.slope = 6.0;
+        let m = predicted_magnitude(&c, c.tp_jd).expect("mag");
+        assert!(m.is_finite());
+        assert!(
+            (m - MAG_BRIGHT_CLAMP).abs() < 1e-9,
+            "doit être clampé à {MAG_BRIGHT_CLAMP}, got {m}"
+        );
+    }
+
+    #[test]
+    fn soho_excluded_from_visible_set() {
+        let soho = CometElements {
+            designation: "CK20P04b".into(),
+            name: "C/2020 P4-B (SOHO)".into(),
+            q_au: 0.10,
+            e: 1.000_551,
+            peri_deg: 173.0,
+            node_deg: 171.0,
+            incl_deg: 26.0,
+            tp_jd: 2_459_068.5, // ~2020-08-07
+            h_mag: 0.0,
+            slope: 6.0,
+        };
+        let jd = 2_459_045.5; // ~2020-07-15
+        assert!(filter_visible(std::slice::from_ref(&soho), jd).is_empty());
+    }
+
+    #[test]
+    fn neowise_visible_mid_july_2020() {
+        let neowise = CometElements {
+            designation: "CK20F030".into(),
+            name: "C/2020 F3 (NEOWISE)".into(),
+            q_au: 0.294_650_6,
+            e: 0.999_180_5,
+            peri_deg: 37.278_73,
+            node_deg: 61.010_47,
+            incl_deg: 128.937_46,
+            tp_jd: 2_459_034.178_96,
+            h_mag: 7.5,
+            slope: 4.0,
+        };
+        let jd = 2_459_045.5; // ~2020-07-15
+        assert_eq!(filter_visible(std::slice::from_ref(&neowise), jd).len(), 1);
+        let m = predicted_magnitude(&neowise, jd).expect("mag");
+        assert!(m.is_finite());
+        assert!(m < 10.0, "NEOWISE devrait être bien visible (m={m})");
+        assert!(m > -2.0, "NEOWISE ne doit pas être un monstre (m={m})");
     }
 
     #[test]

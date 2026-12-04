@@ -142,17 +142,16 @@ impl CometViewWindow {
                 painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
 
                 let minute = (jd * 1440.0).round() as i64;
-                let side = (sky.width().min(sky.height()) * 0.85)
-                    .round()
-                    .clamp(128.0, 360.0) as usize;
+                // Texture large (silhouette de comète), calée sur la largeur dispo.
+                let tex_w = (sky.width() * 0.92).round().clamp(160.0, 520.0) as usize;
                 let need_new = match &self.texture {
                     Some((id, m, tex)) => {
-                        id != &comet.designation || *m != minute || tex.size()[0] != side
+                        id != &comet.designation || *m != minute || tex.size()[0] != tex_w
                     }
                     None => true,
                 };
                 if need_new {
-                    let image = comet_render::sprite_image(side, mag);
+                    let image = comet_render::sprite_image(tex_w, mag);
                     let tex = ctx.load_texture(
                         format!("comet-detail-{}", comet.designation),
                         image,
@@ -162,9 +161,15 @@ impl CometViewWindow {
                 }
                 if let Some((_, _, tex)) = &self.texture {
                     let [w, h] = tex.size();
-                    let ppp = ctx.pixels_per_point();
-                    let display = egui::vec2(w as f32 / ppp, h as f32 / ppp);
-                    let rect = egui::Rect::from_center_size(sky.center(), display);
+                    let aspect = (w as f32 / h as f32).max(1.0);
+                    let max_w = sky.width() * 0.92;
+                    let max_h = sky.height() * 0.72;
+                    let (dw, dh) = if max_w / aspect <= max_h {
+                        (max_w, max_w / aspect)
+                    } else {
+                        (max_h * aspect, max_h)
+                    };
+                    let rect = egui::Rect::from_center_size(sky.center(), egui::vec2(dw, dh));
                     painter.image(
                         tex.id(),
                         rect,
