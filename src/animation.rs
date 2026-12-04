@@ -59,16 +59,24 @@ fn format_iso_date(when: DateTime<Local>) -> String {
     format!("{:04}-{:02}-{:02}", when.year(), when.month(), when.day())
 }
 
-/// Accepte `AAAA-MM-JJ` (zéros optionnels pour mois/jour). Bornes d'année du projet.
+/// Accepte `AAAA-MM-JJ` (zéros optionnels pour mois/jour ; année négative OK, ex. `-43-5-24`).
 fn parse_iso_date(text: &str) -> Option<(i32, u32, u32)> {
     let text = text.trim();
-    let mut parts = text.split('-');
-    let year: i32 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
+    // Années négatives : le premier `-` est le signe, pas un séparateur.
+    let (year_str, rest) = if let Some(rest) = text.strip_prefix('-') {
+        let (y, r) = rest.split_once('-')?;
+        (format!("-{y}"), r)
+    } else {
+        let (y, r) = text.split_once('-')?;
+        (y.to_owned(), r)
+    };
+    let (month_str, day_str) = rest.split_once('-')?;
+    if day_str.contains('-') {
         return None;
     }
+    let year: i32 = year_str.parse().ok()?;
+    let month: u32 = month_str.parse().ok()?;
+    let day: u32 = day_str.parse().ok()?;
     if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&year) {
         return None;
     }
@@ -127,7 +135,7 @@ pub fn apply_step(observation: &mut Observation) -> bool {
     }
 }
 
-/// Pas civil. L'heure et la minute restent. `None` si l'année sort de 1000–2500.
+/// Pas civil. L'heure et la minute restent. `None` si l'année sort de YEAR_MIN…YEAR_MAX.
 pub fn step_time(
     when: DateTime<Local>,
     amount: i32,
@@ -412,7 +420,11 @@ fn calendar_popup(
                     });
                     if cal.draft_invalid {
                         ui.label(
-                            egui::RichText::new("Date invalide (1000–2500)")
+                            egui::RichText::new(format!(
+                                "Date invalide ({}–{})",
+                                state::YEAR_MIN,
+                                state::YEAR_MAX
+                            ))
                                 .size(11.0)
                                 .color(egui::Color32::from_rgb(255, 120, 100)),
                         );
@@ -654,11 +666,12 @@ mod tests {
         assert_eq!(parse_iso_date("2020-07-10"), Some((2020, 7, 10)));
         assert_eq!(parse_iso_date("2120-1-5"), Some((2120, 1, 5)));
         assert_eq!(parse_iso_date("  1000-12-31  "), Some((1000, 12, 31)));
+        assert_eq!(parse_iso_date("-43-5-24"), Some((-43, 5, 24)));
     }
 
     #[test]
     fn iso_date_rejects_out_of_range_and_impossible_days() {
-        assert_eq!(parse_iso_date("0999-01-01"), None);
+        assert_eq!(parse_iso_date("-101-01-01"), None);
         assert_eq!(parse_iso_date("2501-01-01"), None);
         assert_eq!(parse_iso_date("2020-02-30"), None);
         assert_eq!(parse_iso_date("2020/07/10"), None);

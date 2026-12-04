@@ -1,9 +1,13 @@
 //! Rendu des comètes : marqueur pour les faibles ; billboard texturé (coma + queues) pour les brillantes.
 //!
 //! Générateur procédural **seedé** (Mulberry32) : morphologie, ratio poussière/ion, intensité
-//! de coma C₂/CN et antitail dérivés de la désignation. L'activité suit aussi la distance
+//! de coma C₂/CN et antitail dérivés de la désignation. Palette (vert C₂, chaleur poussière,
+//! bleu ion) via taxonomie embarquée ou fallback seedé. L'activité suit aussi la distance
 //! héliocentrique `r`. Pas de géométrie 3D — couches 2D dans l'atlas / la fenêtre détail.
 
+use crate::comet_taxonomy::{
+    designation_looks_periodic, resolve_composition, CompositionClass,
+};
 use crate::ephemeris::Vec3;
 
 /// Référence « spectacle » : magnitude ≈ −4 (coma + longues queues).
@@ -32,7 +36,8 @@ const ATLAS_ASPECT: f32 = ATLAS_W as f32 / ATLAS_H as f32;
 /// Position U du noyau (plus à gauche → plus de place pour les queues).
 const NUCLEUS_U: f32 = 0.14;
 pub const N_TIERS: usize = 4;
-pub const N_VARIANTS: usize = 8;
+/// Morphologie × palette (4 classes couleur × 4 morphologies).
+pub const N_VARIANTS: usize = 16;
 
 /// Intensité de queue cuite dans chaque palier d'atlas (faible → spectacle).
 const TIER_TAIL: [f32; N_TIERS] = [0.28, 0.48, 0.70, 0.95];
@@ -86,6 +91,14 @@ pub struct CometTraits {
     pub dust_to_ion_ratio: f32,
     /// 0…1 — force de l'émission émeraude/cyan (C₂/CN).
     pub coma_gas_intensity: f32,
+    /// 0…1 — fraction C₂ (0 = depleted / pas de vert, 1 = coma émeraude forte).
+    pub c2_green: f32,
+    /// 0…1 — teinte CN / violet-cyan du gaz (indépendant du vert).
+    pub cn_violet: f32,
+    /// 0…1 — chaleur de la poussière (crème → ambre/roux).
+    pub dust_warmth: f32,
+    /// 0…1 — profondeur bleue de la queue d'ions (0 = cyan, 1 = bleu CO⁺).
+    pub ion_blue: f32,
     /// 0.5…2.0 — échelle d'outgassing intrinsèque.
     pub activity_scale: f32,
     pub antitail: bool,
@@ -212,6 +225,20 @@ pub fn traits_from_seed(seed: u32) -> CometTraits {
         nucleus_type,
         dust_to_ion_ratio: rng.range_f32(0.2, 2.5),
         coma_gas_intensity: rng.range_f32(0.0, 1.0),
+        // Distribution biaisée vers un peu de C₂, avec une queue depleted réelle.
+        c2_green: {
+            let u = rng.next_f32();
+            if u < 0.18 {
+                rng.range_f32(0.0, 0.22)
+            } else if u < 0.55 {
+                rng.range_f32(0.35, 0.70)
+            } else {
+                rng.range_f32(0.70, 1.0)
+            }
+        },
+        cn_violet: rng.range_f32(0.15, 0.85),
+        dust_warmth: rng.range_f32(0.20, 0.90),
+        ion_blue: rng.range_f32(0.25, 0.95),
         activity_scale: rng.range_f32(0.5, 2.0),
         // Pas d'anti-queue procédurale : un spike soleilward est lu comme un artefact.
         antitail: false,
@@ -225,6 +252,48 @@ pub fn traits_from_seed(seed: u32) -> CometTraits {
     }
 }
 
+/// Applique une classe taxonomique aux axes couleur / ratios (morphologie conservée).
+pub fn apply_composition_class(traits: &mut CometTraits, class: CompositionClass) {
+    match class {
+        CompositionClass::Typical => {
+            traits.c2_green = 0.72;
+            traits.cn_violet = 0.38;
+            traits.dust_warmth = 0.42;
+            traits.ion_blue = 0.62;
+            traits.coma_gas_intensity = traits.coma_gas_intensity.max(0.55);
+        }
+        CompositionClass::CarbonChainDepleted => {
+            traits.c2_green = 0.10;
+            traits.cn_violet = 0.55;
+            traits.dust_warmth = 0.48;
+            traits.ion_blue = 0.58;
+            traits.coma_gas_intensity = (traits.coma_gas_intensity * 0.45).min(0.40);
+        }
+        CompositionClass::Dusty => {
+            traits.c2_green = 0.32;
+            traits.cn_violet = 0.28;
+            traits.dust_warmth = 0.82;
+            traits.ion_blue = 0.45;
+            traits.dust_to_ion_ratio = traits.dust_to_ion_ratio.max(1.55);
+            traits.coma_gas_intensity = (traits.coma_gas_intensity * 0.7).clamp(0.25, 0.60);
+        }
+        CompositionClass::GasRich => {
+            traits.c2_green = 0.92;
+            traits.cn_violet = 0.42;
+            traits.dust_warmth = 0.35;
+            traits.ion_blue = 0.78;
+            traits.dust_to_ion_ratio = traits.dust_to_ion_ratio.min(1.05);
+            traits.coma_gas_intensity = traits.coma_gas_intensity.max(0.78);
+        }
+    }
+}
+
+/// Biais JFC : les périodiques sont plus souvent carbon-chain depleted.
+fn apply_periodic_color_bias(traits: &mut CometTraits) {
+    traits.c2_green = (traits.c2_green * 0.62).clamp(0.0, 0.58);
+    traits.coma_gas_intensity = (traits.coma_gas_intensity * 0.85).clamp(0.0, 0.75);
+}
+
 /// Presets nommés (morphologie typique).
 pub fn preset_traits(name: &str) -> Option<CometTraits> {
     let base = |seed: u32, edit: fn(&mut CometTraits)| {
@@ -236,6 +305,10 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
         "Hale-Bopp" => Some(base(0xA7EB_0BB1, |t| {
             t.dust_to_ion_ratio = 1.15;
             t.coma_gas_intensity = 0.92;
+            t.c2_green = 0.90;
+            t.cn_violet = 0.40;
+            t.dust_warmth = 0.38;
+            t.ion_blue = 0.80;
             t.activity_scale = 1.85;
             t.antitail = false;
             t.dust_curve = 0.14;
@@ -248,6 +321,10 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
         "NEOWISE" => Some(base(0x4E45_5757, |t| {
             t.dust_to_ion_ratio = 2.05;
             t.coma_gas_intensity = 0.55;
+            t.c2_green = 0.34;
+            t.cn_violet = 0.30;
+            t.dust_warmth = 0.85;
+            t.ion_blue = 0.48;
             t.activity_scale = 1.55;
             t.antitail = false;
             t.dust_curve = 0.28;
@@ -260,6 +337,10 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
         "67P" => Some(base(0x0067_C067, |t| {
             t.dust_to_ion_ratio = 1.4;
             t.coma_gas_intensity = 0.35;
+            t.c2_green = 0.55;
+            t.cn_violet = 0.36;
+            t.dust_warmth = 0.50;
+            t.ion_blue = 0.55;
             t.activity_scale = 0.85;
             t.antitail = false;
             t.dust_curve = 0.18;
@@ -272,6 +353,10 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
         "Halley" => Some(base(0xA477_E700, |t| {
             t.dust_to_ion_ratio = 0.95;
             t.coma_gas_intensity = 0.72;
+            t.c2_green = 0.74;
+            t.cn_violet = 0.40;
+            t.dust_warmth = 0.44;
+            t.ion_blue = 0.70;
             t.activity_scale = 1.35;
             t.antitail = false;
             t.dust_curve = 0.22;
@@ -285,22 +370,34 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
     }
 }
 
-/// Preset si la désignation / le libellé matche, sinon traits seedés.
+/// Preset si la désignation / le libellé matche, sinon traits seedés + taxonomie.
 pub fn resolve_traits(designation: &str) -> CometTraits {
     let lower = designation.to_ascii_lowercase();
-    if lower.contains("hale-bopp") || lower.contains("hale bopp") || lower.contains("c/1995 o1") {
-        return preset_traits("Hale-Bopp").expect("preset");
+    let mut traits = if lower.contains("hale-bopp")
+        || lower.contains("hale bopp")
+        || lower.contains("c/1995 o1")
+    {
+        preset_traits("Hale-Bopp").expect("preset")
+    } else if lower.contains("neowise") || lower.contains("c/2020 f3") {
+        preset_traits("NEOWISE").expect("preset")
+    } else if lower.contains("67p") || lower.contains("churyumov") {
+        preset_traits("67P").expect("preset")
+    } else if lower.contains("halley") || lower.contains("1p/") || lower.starts_with("1p ") {
+        preset_traits("Halley").expect("preset")
+    } else {
+        let mut t = traits_from_seed(seed_from_designation(designation));
+        if let Some(class) = resolve_composition(designation) {
+            apply_composition_class(&mut t, class);
+        } else if designation_looks_periodic(designation) {
+            apply_periodic_color_bias(&mut t);
+        }
+        return t;
+    };
+    // Presets morphologiques : ré-applique la classe couleur si connue (cohérence table).
+    if let Some(class) = resolve_composition(designation) {
+        apply_composition_class(&mut traits, class);
     }
-    if lower.contains("neowise") || lower.contains("c/2020 f3") {
-        return preset_traits("NEOWISE").expect("preset");
-    }
-    if lower.contains("67p") || lower.contains("churyumov") {
-        return preset_traits("67P").expect("preset");
-    }
-    if lower.contains("halley") || lower.contains("1p/") || lower.starts_with("1p ") {
-        return preset_traits("Halley").expect("preset");
-    }
-    traits_from_seed(seed_from_designation(designation))
+    traits
 }
 
 /// Config associée à une désignation (preset ou défaut).
@@ -334,6 +431,19 @@ pub fn activity_from_r(r_au: f64) -> f32 {
     }
 }
 
+/// Slot couleur atlas aligné sur `atlas_traits` (`variant % 4`).
+fn palette_slot(traits: &CometTraits) -> usize {
+    if traits.c2_green >= 0.85 {
+        0 // GasRich
+    } else if traits.c2_green <= 0.22 {
+        1 // CarbonChainDepleted
+    } else if traits.dust_warmth >= 0.70 && traits.dust_to_ion_ratio >= 1.35 {
+        2 // Dusty
+    } else {
+        3 // Typical
+    }
+}
+
 fn traits_variant_index(traits: &CometTraits) -> usize {
     let mut h = 0x811c_9dc5_u32;
     let mix = |h: &mut u32, v: u32| {
@@ -350,15 +460,29 @@ fn traits_variant_index(traits: &CometTraits) -> usize {
     );
     mix(&mut h, (traits.dust_to_ion_ratio * 1000.0) as u32);
     mix(&mut h, (traits.coma_gas_intensity * 1000.0) as u32);
-    mix(&mut h, u32::from(traits.antitail));
+    mix(&mut h, (traits.cn_violet * 1000.0) as u32);
     mix(&mut h, (traits.dust_curve * 1000.0) as u32);
     mix(&mut h, (traits.morph_seed * 100.0) as u32);
-    (h as usize) % N_VARIANTS
+    let morph = (h as usize) % 4;
+    morph * 4 + palette_slot(traits)
 }
 
 fn atlas_cell_seed(variant: usize) -> u32 {
     // Indépendant du palier : même morphologie / coma pour une variante à toute magnitude.
     0xA71A_55ED_u32 ^ (variant as u32).wrapping_mul(1009)
+}
+
+/// Traits d'une case d'atlas : morphologie seedée + palette forcée (4 classes × 4 morph).
+fn atlas_traits(variant: usize) -> CometTraits {
+    let mut traits = traits_from_seed(atlas_cell_seed(variant));
+    let color_slot = variant % 4;
+    match color_slot {
+        0 => apply_composition_class(&mut traits, CompositionClass::GasRich),
+        1 => apply_composition_class(&mut traits, CompositionClass::CarbonChainDepleted),
+        2 => apply_composition_class(&mut traits, CompositionClass::Dusty),
+        _ => apply_composition_class(&mut traits, CompositionClass::Typical),
+    }
+    traits
 }
 
 /// Index de variante d'atlas pour une désignation.
@@ -377,7 +501,7 @@ impl CometSpriteAtlas {
             std::array::from_fn(|_| std::array::from_fn(|_| None));
         for tier in 0..N_TIERS {
             for variant in 0..N_VARIANTS {
-                let traits = traits_from_seed(atlas_cell_seed(variant));
+                let traits = atlas_traits(variant);
                 let image = billboard_image(
                     ATLAS_W,
                     ATLAS_H,
@@ -947,6 +1071,26 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let dust_w = (traits.dust_to_ion_ratio / 1.15).clamp(0.22, 2.4);
     let ion_w = (1.15 / traits.dust_to_ion_ratio).clamp(0.22, 2.4);
     let gas_i = traits.coma_gas_intensity.clamp(0.0, 1.0);
+    let c2 = traits.c2_green.clamp(0.0, 1.0);
+    let cn_v = traits.cn_violet.clamp(0.0, 1.0);
+    let dust_warm = traits.dust_warmth.clamp(0.0, 1.0);
+    let ion_b = traits.ion_blue.clamp(0.0, 1.0);
+    // Palette dérivée : ions (cyan ↔ bleu CO⁺), poussière (crème ↔ ambre/roux).
+    let ion_lo = lerp3(ION_CYAN, ION_BLUE, ion_b);
+    let ion_hi = lerp3(
+        [0.55, 0.85, 1.0],
+        [0.18, 0.45, 0.95],
+        ion_b,
+    );
+    let dust_lo = lerp3(DUST_CREAM, [1.0, 0.92, 0.78], dust_warm * 0.45);
+    let dust_hi = lerp3(DUST_AMBER, [0.95, 0.55, 0.32], dust_warm);
+    let coma_disk_col = lerp3(
+        lerp3([0x9a as f32 / 255.0, 0x90 as f32 / 255.0, 0x82 as f32 / 255.0], dust_lo, 0.55),
+        COMA_DISK,
+        c2,
+    );
+    let gas_cyan = lerp3(COMA_CYAN, [0x6a as f32 / 255.0, 0x5c as f32 / 255.0, 0xe8 as f32 / 255.0], cn_v);
+    let gas_emerald = lerp3(gas_cyan, COMA_EMERALD, 0.55 + 0.45 * c2);
 
     let dust_curve = traits.dust_curve;
     let dust_fan = traits.dust_fan;
@@ -1038,7 +1182,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let filament = 0.40 + 0.60 * (0.5 + 0.5 * (n2 * 6.283).sin()).powf(2.2);
                 let fade = tip.powf(1.05) * smoke_d * alpha * ion_w * cfg.ion_opacity;
                 let ion = profile * fade * filament * (1.15 - 0.25 * t);
-                let icol = lerp3(ION_BLUE, ION_CYAN, t * 0.65);
+                let icol = lerp3(ion_lo, ion_hi, t * 0.65);
                 premul_add(&mut tail_px, icol, (ion * 0.95).clamp(0.0, 1.0));
             }
 
@@ -1077,7 +1221,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     * (0.55 + 0.50 * tip);
                 let fade = tip.powf(1.25) * smoke_d * alpha * dust_w * cfg.dust_opacity;
                 let smoke = envelope * fade * density;
-                let dcol = lerp3(DUST_CREAM, DUST_AMBER, t.powf(0.85));
+                let dcol = lerp3(dust_lo, dust_hi, t.powf(0.85) * (0.45 + 0.55 * dust_warm));
                 premul_add(&mut tail_px, dcol, (smoke * 0.85).clamp(0.0, 1.0));
 
                 let dust_half = half * (0.70 + 0.12 * dust_fan);
@@ -1094,7 +1238,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let dust = dust_lobe * dust_fade * grain * (0.70 + 0.30 * tip);
                 premul_add(
                     &mut tail_px,
-                    DUST_AMBER,
+                    dust_hi,
                     (dust * 0.70).clamp(0.0, 1.0),
                 );
 
@@ -1108,7 +1252,8 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                         0.0
                     };
                     let d2 = lobe2 * fade * (0.70 + 0.30 * wisps);
-                    premul_add(&mut tail_px, [0.85, 0.75, 0.55], (d2 * 0.55).clamp(0.0, 1.0));
+                    let side = lerp3([0.85, 0.75, 0.55], dust_hi, 0.55);
+                    premul_add(&mut tail_px, side, (d2 * 0.55).clamp(0.0, 1.0));
                 }
             }
 
@@ -1129,7 +1274,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     * cfg.coma_opacity)
                     .clamp(0.0, 0.55);
                 if a_dust > 1e-4 {
-                    let near_dust = lerp3(DUST_CREAM, DUST_AMBER, 0.40);
+                    let near_dust = lerp3(dust_lo, dust_hi, 0.40);
                     layer_dust[idx] = near_dust[0] * a_dust;
                     layer_dust[idx + 1] = near_dust[1] * a_dust;
                     layer_dust[idx + 2] = near_dust[2] * a_dust * 0.88;
@@ -1146,17 +1291,18 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     layer_core[idx + 3] = a_core;
                 }
 
-                // 3) Halo C₂/CN émeraude-cyan — falloff lisse (pas d'anneau / plateau).
+                // 3) Halo C₂/CN — alpha × c2_green (0 ⇒ pas de vert).
                 let t = (rn / gas_r.max(1.0)).clamp(0.0, 3.0);
                 let gas_fall = (-(t * t * 1.15)).exp() * (1.0 - (t / 2.4).clamp(0.0, 1.0)).powf(1.35);
                 let a_gas = (gas_fall
                     * (0.42 + 0.70 * gas_i)
+                    * c2
                     * alpha
                     * coma_k
                     * cfg.coma_opacity)
                     .clamp(0.0, 0.72);
                 if a_gas > 1e-4 {
-                    let gas_col = lerp3(COMA_CYAN, COMA_EMERALD, 0.40 + 0.50 * gas_i);
+                    let gas_col = lerp3(gas_cyan, gas_emerald, 0.35 + 0.65 * c2);
                     layer_gas[idx] = gas_col[0] * a_gas;
                     layer_gas[idx + 1] = gas_col[1] * a_gas;
                     layer_gas[idx + 2] = gas_col[2] * a_gas;
@@ -1164,13 +1310,13 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 }
             }
 
-            // Couche ellipse coma (#7EA59A @ 50 %) — disque plein, flouté après.
+            // Couche ellipse coma — teinte poussière si peu de C₂, sage/vert sinon.
             let rd = (dx * dx + dy * dy).sqrt();
             if rd <= coma_disk_r {
-                let a = COMA_DISK_ALPHA * alpha * cfg.coma_opacity;
-                layer_coma_disk[idx] = COMA_DISK[0] * a;
-                layer_coma_disk[idx + 1] = COMA_DISK[1] * a;
-                layer_coma_disk[idx + 2] = COMA_DISK[2] * a;
+                let a = COMA_DISK_ALPHA * alpha * cfg.coma_opacity * (0.55 + 0.45 * c2.max(0.25));
+                layer_coma_disk[idx] = coma_disk_col[0] * a;
+                layer_coma_disk[idx + 1] = coma_disk_col[1] * a;
+                layer_coma_disk[idx + 2] = coma_disk_col[2] * a;
                 layer_coma_disk[idx + 3] = a;
             }
         }
@@ -1383,6 +1529,8 @@ mod tests {
         assert_eq!(a.nucleus_type, b.nucleus_type);
         assert!((a.dust_to_ion_ratio - b.dust_to_ion_ratio).abs() < 1e-6);
         assert!((a.coma_gas_intensity - b.coma_gas_intensity).abs() < 1e-6);
+        assert!((a.c2_green - b.c2_green).abs() < 1e-6);
+        assert!((a.dust_warmth - b.dust_warmth).abs() < 1e-6);
         assert_eq!(a.antitail, b.antitail);
     }
 
@@ -1392,9 +1540,22 @@ mod tests {
         let b = traits_from_seed(2);
         let same = (a.dust_to_ion_ratio - b.dust_to_ion_ratio).abs() < 1e-4
             && (a.coma_gas_intensity - b.coma_gas_intensity).abs() < 1e-4
+            && (a.c2_green - b.c2_green).abs() < 1e-4
             && a.nucleus_type == b.nucleus_type
             && a.antitail == b.antitail;
         assert!(!same, "seeds distincts doivent diverger");
+    }
+
+    #[test]
+    fn taxonomy_colors_green_vs_depleted() {
+        let ztf = resolve_traits("C/2022 E3 (ZTF)");
+        let gz = resolve_traits("21P/Giacobini-Zinner");
+        assert!(ztf.c2_green > 0.85, "ZTF gas-rich c2={}", ztf.c2_green);
+        assert!(gz.c2_green < 0.25, "21P depleted c2={}", gz.c2_green);
+        let neo = resolve_traits("C/2020 F3 (NEOWISE)");
+        assert!(neo.dust_warmth > 0.70, "NEOWISE dusty warmth={}", neo.dust_warmth);
+        assert_eq!(palette_slot(&ztf) % 4, 0);
+        assert_eq!(palette_slot(&gz) % 4, 1);
     }
 
     #[test]
@@ -1514,6 +1675,8 @@ mod tests {
     fn head_outer_ring_favors_cyan_emerald_over_white() {
         let mut traits = traits_from_seed(3);
         traits.coma_gas_intensity = 1.0;
+        traits.c2_green = 1.0;
+        traits.cn_violet = 0.35;
         traits.dust_to_ion_ratio = 0.8;
         traits.antitail = false;
         let img = billboard_image(192, 72, params_with(traits, 0.9, 1.3));
@@ -1607,5 +1770,67 @@ mod tests {
             spike < 8,
             "pas de spike anti-Soleil allongé attendu : lit={spike}"
         );
+    }
+
+    #[test]
+    fn depleted_coma_is_not_emerald() {
+        let mut green = traits_from_seed(3);
+        green.c2_green = 1.0;
+        green.coma_gas_intensity = 1.0;
+        green.dust_to_ion_ratio = 0.9;
+        let mut depleted = green;
+        depleted.c2_green = 0.0;
+        depleted.coma_gas_intensity = 0.3;
+
+        let score_green = |img: &egui::ColorImage| {
+            let w = img.width();
+            let h = img.height();
+            let cx = ((w as f32 - 1.0) * NUCLEUS_U) as isize;
+            let cy = (h as isize) / 2;
+            let mut g = 0.0_f64;
+            for y in 0..h {
+                for x in 0..w {
+                    let p = img.pixels[y * w + x];
+                    if p.a() < 25 {
+                        continue;
+                    }
+                    let dx = x as isize - cx;
+                    let dy = y as isize - cy;
+                    let r2 = dx * dx + dy * dy;
+                    if !(80..480).contains(&r2) {
+                        continue;
+                    }
+                    let r = f64::from(p.r());
+                    let gg = f64::from(p.g());
+                    let b = f64::from(p.b());
+                    g += (gg - r).max(0.0) + (gg - b).max(0.0) * 0.35;
+                }
+            }
+            g
+        };
+        let g_img = billboard_image(192, 72, params_with(green, 0.85, 1.2));
+        let d_img = billboard_image(192, 72, params_with(depleted, 0.85, 1.2));
+        let sg = score_green(&g_img);
+        let sd = score_green(&d_img);
+        assert!(
+            sg > sd * 1.35 + 50.0,
+            "coma C₂ doit être nettement plus verte : green={sg} depleted={sd}"
+        );
+    }
+
+    #[test]
+    fn atlas_has_sixteen_color_morph_slots() {
+        assert_eq!(N_VARIANTS, 16);
+        let gas = atlas_traits(0);
+        let dep = atlas_traits(1);
+        let dust = atlas_traits(2);
+        let typ = atlas_traits(3);
+        assert!(gas.c2_green > 0.85);
+        assert!(dep.c2_green < 0.25);
+        assert!(dust.dust_warmth > 0.70);
+        assert!(typ.c2_green > 0.55 && typ.c2_green < 0.85);
+        assert_eq!(palette_slot(&gas), 0);
+        assert_eq!(traits_variant_index(&gas) % 4, 0);
+        assert_eq!(traits_variant_index(&dep) % 4, 1);
     }
 }
