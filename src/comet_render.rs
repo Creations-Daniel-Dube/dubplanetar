@@ -19,6 +19,8 @@ const SIZE_SCALE_MIN: f64 = 0.7;
 const SIZE_SCALE_MAX: f64 = 28.0;
 /// Plafond tête comète au zoom max (px) — suit le zoom, sans manger tout l'écran.
 const HEAD_DIAM_CAP_PX: f32 = 220.0;
+/// Diamètre du noyau hyper-blanc à l'écran quand la tête est au plafond de zoom.
+const NUCLEUS_DIAM_AT_MAX_ZOOM_PX: f32 = 10.0;
 /// Fraction de la hauteur atlas occupée par le diamètre du halo (2 × dust_r / H).
 const HEAD_TEX_FRAC: f32 = 0.30;
 
@@ -516,22 +518,6 @@ pub fn paint_comet(
     let tint_a = (65.0 + 160.0 * glow + 45.0 * style.tail).clamp(65.0, 255.0) as u8;
     let tint = egui::Color32::from_rgba_unmultiplied(255, 255, 255, tint_a);
     paint_billboard(painter, tex.id(), nucleus, tx, ty, width, height, tint);
-
-    // Poinçon discret émeraude/cyan — renforce le halo C₂/CN sans disque blanc opaque.
-    if glow > 0.72 {
-        let punch = ((glow - 0.72) / 0.28).clamp(0.0, 1.0);
-        let core_r = (head_diam * (0.10 + 0.08 * punch)).clamp(1.0, head_diam * 0.28);
-        painter.circle_filled(
-            nucleus,
-            core_r * 2.1,
-            egui::Color32::from_rgba_unmultiplied(46, 232, 158, (28.0 + 40.0 * punch) as u8),
-        );
-        painter.circle_filled(
-            nucleus,
-            core_r * 0.45,
-            egui::Color32::from_rgba_unmultiplied(255, 248, 220, (90.0 + 70.0 * punch) as u8),
-        );
-    }
 }
 
 fn paint_faint_marker(painter: &egui::Painter, nucleus: egui::Pos2, style: MagStyle) {
@@ -734,6 +720,83 @@ fn gaussian_blur_premul(buf: &mut [f32], width: usize, height: usize, sigma: f32
     }
 }
 
+/// Léger adoucissement directionnel le long de +X (anti-Soleil seulement).
+///
+/// Conserve les filaments : rayon faible, kernel **unilatéral** (échantillonne
+/// seulement vers la tête), puis coupe tout pixel côté Soleil (−X du noyau).
+fn soften_tail_streaks_x(
+    buf: &mut [f32],
+    width: usize,
+    height: usize,
+    radius_px: f32,
+    nucleus_x: usize,
+) {
+    if width < 4 || height < 2 || buf.len() < width * height * 4 {
+        return;
+    }
+    let radius = radius_px.round().clamp(2.0, (width as f32) * 0.08) as usize;
+    // Kernel unilatéral : i ∈ [-radius, 0] — ne projette rien derrière la tête.
+    let mut kernel = Vec::with_capacity(radius + 1);
+    let mut sum = 0.0_f32;
+    for i in -(radius as i32)..=0 {
+        let t = (-i) as f32 / radius.max(1) as f32;
+        let w = (-(t * t) * 3.5).exp();
+        kernel.push((i, w));
+        sum += w;
+    }
+    for (_, w) in &mut kernel {
+        *w /= sum;
+    }
+
+    let mut tmp = vec![0.0_f32; buf.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let mut acc = [0.0_f32; 4];
+            for &(di, kw) in &kernel {
+                let sx = (x as i32 + di).clamp(0, width as i32 - 1) as usize;
+                let i = (y * width + sx) * 4;
+                acc[0] += buf[i] * kw;
+                acc[1] += buf[i + 1] * kw;
+                acc[2] += buf[i + 2] * kw;
+                acc[3] += buf[i + 3] * kw;
+            }
+            let o = (y * width + x) * 4;
+            tmp[o..o + 4].copy_from_slice(&acc);
+        }
+    }
+    // Pas de fantôme côté Soleil.
+    let cut = nucleus_x.saturating_sub(1);
+    for y in 0..height {
+        for x in 0..cut {
+            let o = (y * width + x) * 4;
+            tmp[o..o + 4].fill(0.0);
+        }
+    }
+    // Léger flou across — très faible pour garder les streamers.
+    let across_sigma = (height as f32 * 0.018).clamp(0.45, 1.4);
+    let k_y = gaussian_kernel(across_sigma);
+    let ry = k_y.len() / 2;
+    for y in 0..height {
+        for x in cut..width {
+            let mut acc = [0.0_f32; 4];
+            for (ki, &kw) in k_y.iter().enumerate() {
+                let sy = (y as i32 + ki as i32 - ry as i32).clamp(0, height as i32 - 1) as usize;
+                let i = (sy * width + x) * 4;
+                acc[0] += tmp[i] * kw;
+                acc[1] += tmp[i + 1] * kw;
+                acc[2] += tmp[i + 2] * kw;
+                acc[3] += tmp[i + 3] * kw;
+            }
+            let o = (y * width + x) * 4;
+            buf[o..o + 4].copy_from_slice(&acc);
+        }
+        for x in 0..cut {
+            let o = (y * width + x) * 4;
+            buf[o..o + 4].fill(0.0);
+        }
+    }
+}
+
 fn write_premul_pixel(image: &mut egui::ColorImage, idx: usize, premul: [f32; 4]) {
     let a = premul[3].clamp(0.0, 1.0);
     if a < 1.0e-4 {
@@ -799,12 +862,21 @@ fn nucleus_occupancy(nx: f32, ny: f32, scale: f32, traits: &CometTraits) -> f32 
 }
 
 /// Texture détail / atlas : queues vers **+X**, noyau à `NUCLEUS_U`.
+///
+/// Tête : chaque couche (poussière, cœur, halo C₂/CN) est floutée **séparément**,
+/// puis composée poussière → cœur → halo (par-dessus).
 pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> egui::ColorImage {
     let width = width.clamp(64, 768);
     let height = height.clamp(32, 384);
     let w = width as f32;
     let h = height as f32;
     let mut image = egui::ColorImage::filled([width, height], egui::Color32::TRANSPARENT);
+    // Noyau ; queues (flou mouvement) ; 3 couches de tête floutées séparément.
+    let mut base = vec![0.0_f32; width * height * 4];
+    let mut layer_tail = vec![0.0_f32; width * height * 4];
+    let mut layer_dust = vec![0.0_f32; width * height * 4];
+    let mut layer_core = vec![0.0_f32; width * height * 4];
+    let mut layer_gas = vec![0.0_f32; width * height * 4];
 
     let tail = params.tail.clamp(0.0, 1.0);
     let alpha = params.alpha.clamp(0.05, 1.0);
@@ -812,7 +884,6 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let cfg = params.config;
     let seed = traits.morph_seed;
     let activity = params.activity.clamp(0.0, 2.5);
-    // Activité effective : magnitude (tail) × distance Soleil (activity).
     let act = (0.18 + 0.55 * tail + 0.45 * activity.min(1.4)).clamp(0.12, 1.55);
     let dust_w = (traits.dust_to_ion_ratio / 1.15).clamp(0.22, 2.4);
     let ion_w = (1.15 / traits.dust_to_ion_ratio).clamp(0.22, 2.4);
@@ -830,14 +901,14 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let smoke_w = 0.38 + 0.40 * tail * act.sqrt();
     let smoke_d = 0.22 + 0.95 * tail * (0.45 + 0.55 * activity.min(1.2));
 
-    let core_r = h * (0.018 + 0.016 * act);
-    let coma_r = h * (0.048 + 0.038 * act * (0.55 + 0.45 * gas_i));
-    let gas_r = h * (0.090 + 0.048 * act * (0.4 + 0.6 * gas_i));
-    let dust_r = h * (0.12 + 0.028 * act);
+    // Rayons tête : halo gaz = coma ; cœur texture très compact (le noyau blanc
+    // net est dessiné à l'écran dans `paint_comet`, pas ici).
+    let core_r = h * (0.008 + 0.006 * act);
+    let gas_r = h * (0.110 + 0.055 * act * (0.45 + 0.55 * gas_i));
+    let dust_r = h * (0.085 + 0.030 * act);
     let nuc_scale = h * (0.028 + 0.012 * act);
 
     let reach = (1.0 - NUCLEUS_U) * w;
-    // Activité très faible (loin du Soleil) : queues presque absentes.
     let tail_gate = if activity < 0.12 && tail < 0.55 {
         (activity / 0.12).clamp(0.0, 1.0) * (0.35 + 0.65 * tail)
     } else {
@@ -865,67 +936,31 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
             let dy = y as f32 - cy;
             let along = dx;
             let across = dy;
-            let mut rgb = [0.0_f32; 3];
-            let mut a = 0.0_f32;
+            let idx = (y * width + x) * 4;
 
-            // Compression soleil (−X) / étirement anti-soleil (+X) pour la coma.
             let bow = if along < 0.0 { 1.18 } else { 0.88 };
             let rn = ((dx * bow).powi(2) + dy * dy).sqrt();
 
-            // --- Noyau sombre irrégulier ---
+            // --- Noyau / antitail dans `base` ; ion+poussière dans `layer_tail` ---
             let nuc = nucleus_occupancy(dx, dy, nuc_scale, &traits);
+            let mut base_px = [0.0_f32; 4];
+            let mut tail_px = [0.0_f32; 4];
+
             if nuc > 0.05 {
                 let shade = 0.55 + 0.45 * fbm2(dx * 0.35 + seed, dy * 0.35, 2);
                 let ncol = lerp3(NUCLEUS_DARK, NUCLEUS_LIT, shade);
-                let g = nuc * 0.95 * alpha * cfg.nucleus_opacity;
-                rgb[0] += ncol[0] * g * 0.35;
-                rgb[1] += ncol[1] * g * 0.35;
-                rgb[2] += ncol[2] * g * 0.35;
-                a = a.max((nuc * 90.0 * cfg.nucleus_opacity).min(140.0));
+                let mut px = [0.0_f32; 4];
+                premul_add(
+                    &mut px,
+                    ncol,
+                    (nuc * 0.55 * alpha * cfg.nucleus_opacity).clamp(0.0, 0.55),
+                );
+                premul_over(&mut base_px, px);
             }
 
-            if rn < dust_r * 2.8 {
-                let core = (-(rn / core_r.max(0.4)).powi(2)).exp();
-                let coma = (-(rn / coma_r.max(0.8)).powi(2)).exp();
-                let gas_fall = (-(rn / gas_r.max(1.0)).powi(2)).exp();
-                let gas_ring = {
-                    let u = (rn / gas_r.max(1.0) - 0.55).abs();
-                    (-(u * 2.8).powi(2)).exp() * 0.55 + gas_fall * 0.35
-                };
-                let dust_veil = (-(rn / dust_r.max(1.0)).powi(2)).exp();
-
-                let g_core = core * 2.05 * alpha * cfg.coma_opacity;
-                let g_coma = coma * 0.72 * alpha * cfg.coma_opacity;
-                let g_gas = gas_ring * 0.62 * alpha * (0.35 + 0.65 * gas_i) * act * cfg.coma_opacity;
-                let g_dust = dust_veil * 0.24 * alpha * (0.30 + 0.70 * tail) * dust_w.min(1.4);
-
-                // Cœur blanc-jaune.
-                rgb[0] += g_core * 1.05 + g_coma * 0.85;
-                rgb[1] += g_core * 0.98 + g_coma * 0.95;
-                rgb[2] += g_core * 0.82 + g_coma * 0.78;
-
-                // Halo émeraude / cyan (C₂ / CN).
-                let gas_col = lerp3(COMA_CYAN, COMA_EMERALD, 0.35 + 0.55 * gas_i);
-                rgb[0] += g_gas * gas_col[0];
-                rgb[1] += g_gas * gas_col[1];
-                rgb[2] += g_gas * gas_col[2];
-
-                // Voile poussière proche tête.
-                let near_dust = lerp3(DUST_CREAM, DUST_AMBER, 0.35);
-                rgb[0] += g_dust * near_dust[0];
-                rgb[1] += g_dust * near_dust[1];
-                rgb[2] += g_dust * near_dust[2] * 0.85;
-
-                let glow_a = (g_core * 255.0)
-                    .max(g_coma * 210.0)
-                    .max(g_gas * 170.0)
-                    .max(g_dust * 95.0);
-                a = a.max(glow_a.min(255.0));
-            }
-
-            // --- Queue ionique : cyan fine, streamers droits ---
-            if ion_len > 1.0 && along > -core_r * 0.35 && along < ion_len {
-                let t = (along / ion_len).clamp(0.0, 1.0);
+            // Queues anti-Soleil seulement (along ≥ 0) — pas de matière côté Soleil.
+            if ion_len > 1.0 && along >= -core_r * 0.15 && along < ion_len {
+                let t = (along.max(0.0) / ion_len).clamp(0.0, 1.0);
                 let half = h
                     * (0.034 + 0.080 * t)
                     * ion_slim
@@ -933,7 +968,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     * smoke_w.sqrt();
                 let n1 = value_noise(along * 0.075 + seed, across * 0.11);
                 let n2 = value_noise(along * 0.20 + 40.0, across * 0.32 + seed * 0.3);
-                let kink = (value_noise(along * 0.04 + seed * 0.5, 9.0) - 0.5) * half * 0.9;
+                let kink = (value_noise(along * 0.04 + seed * 0.5, 9.0) - 0.5) * half * 0.65;
                 let wobble = (n1 - 0.5) * half * 0.65 + kink;
                 let ac = across - wobble;
                 let profile = (-(ac / half.max(0.55)).powi(2)).exp();
@@ -941,32 +976,25 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let fade = (1.0 - t).powf(0.48) * smoke_d * alpha * ion_w * cfg.ion_opacity;
                 let ion = profile * fade * filament * (1.25 - 0.40 * t);
                 let icol = lerp3(ION_BLUE, ION_CYAN, t * 0.65);
-                rgb[0] += ion * icol[0] * 1.15;
-                rgb[1] += ion * icol[1] * 1.05;
-                rgb[2] += ion * icol[2] * 1.25;
-                a = a.max((ion * 220.0).min(255.0));
+                premul_add(&mut tail_px, icol, (ion * 0.95).clamp(0.0, 1.0));
             }
 
-            // --- Queue de poussière : éventail or/ambre courbé ---
-            if dust_len > 1.0 && along > -core_r * 0.25 && along < dust_len {
-                let t = (along / dust_len).clamp(0.0, 1.0);
+            if dust_len > 1.0 && along >= -core_r * 0.1 && along < dust_len {
+                let t = (along.max(0.0) / dust_len).clamp(0.0, 1.0);
                 let curve = dust_curve * t * t;
                 let center = curve * h * 0.50 + dust_bias * along * 0.7;
                 let ac = across - center;
-
                 let half = h
-                    * (0.055 + 0.20 * t.sqrt() * dust_fan)
+                    * (0.055 + 0.18 * t.sqrt() * dust_fan)
                     * smoke_w
                     * (0.72 + 0.32 * act);
                 let u = ac / half.max(0.8);
-
                 let envelope = if u.abs() < 1.25 {
                     let ww = (1.0 - (u / 1.25).abs()).max(0.0);
                     ww * ww * (-(u * u * 2.4)).exp()
                 } else {
                     0.0
                 };
-
                 let smoke_n = fbm2(along * 0.028 + seed * 0.17, across * 0.08 + 3.1, 4);
                 let wisps = fbm2(
                     along * 0.085 + seed * 0.41,
@@ -981,16 +1009,11 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     * (0.50 + 0.50 * wisps)
                     * stream
                     * (1.05 - 0.55 * t);
-
                 let fade =
                     (1.0 - t).powf(0.72) * smoke_d * alpha * dust_w * cfg.dust_opacity;
                 let smoke = envelope * fade * density;
-
                 let dcol = lerp3(DUST_CREAM, DUST_AMBER, t.powf(0.85));
-                rgb[0] += smoke * dcol[0];
-                rgb[1] += smoke * dcol[1];
-                rgb[2] += smoke * dcol[2] * 0.92;
-                a = a.max((smoke * 200.0).min(255.0));
+                premul_add(&mut tail_px, dcol, (smoke * 0.85).clamp(0.0, 1.0));
 
                 let dust_half = half * (0.70 + 0.12 * dust_fan);
                 let ac_d = across - center * 1.10 - 0.015 * along;
@@ -1005,12 +1028,12 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let dust_fade =
                     (1.0 - t).powf(1.05) * smoke_d * alpha * 0.75 * dust_w * cfg.dust_opacity;
                 let dust = dust_lobe * dust_fade * grain * (0.95 - 0.35 * t);
-                rgb[0] += dust * DUST_AMBER[0];
-                rgb[1] += dust * DUST_AMBER[1] * 0.95;
-                rgb[2] += dust * DUST_AMBER[2] * 0.75;
-                a = a.max((dust * 150.0).min(255.0));
+                premul_add(
+                    &mut tail_px,
+                    DUST_AMBER,
+                    (dust * 0.70).clamp(0.0, 1.0),
+                );
 
-                // Second lobe asymétrique (sauf morphologies très « ion-only »).
                 if dust_w > 0.55 {
                     let ac2 = across + center * 0.28 + 0.03 * along;
                     let u2 = ac2 / (half * 1.05).max(0.8);
@@ -1021,42 +1044,148 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                         0.0
                     };
                     let d2 = lobe2 * fade * (0.70 + 0.30 * wisps);
-                    rgb[0] += d2 * 0.85;
-                    rgb[1] += d2 * 0.75;
-                    rgb[2] += d2 * 0.55;
-                    a = a.max((d2 * 110.0).min(255.0));
+                    premul_add(&mut tail_px, [0.85, 0.75, 0.55], (d2 * 0.55).clamp(0.0, 1.0));
                 }
             }
 
-            // --- Antitail : spike fin soleil (−X) ---
             if anti_len > 1.0 && along < 0.0 && along > -anti_len {
                 let t = (-along / anti_len).clamp(0.0, 1.0);
                 let half = h * (0.018 + 0.012 * t) * (0.7 + 0.3 * act);
                 let profile = (-(across / half.max(0.4)).powi(2)).exp();
                 let fade = (1.0 - t).powf(0.9) * alpha * cfg.antitail_opacity * 0.55;
                 let spike = profile * fade * (0.85 - 0.35 * t);
-                rgb[0] += spike * 0.95;
-                rgb[1] += spike * 0.90;
-                rgb[2] += spike * 0.78;
-                a = a.max((spike * 160.0).min(200.0));
+                premul_add(&mut base_px, [0.95, 0.90, 0.78], spike.clamp(0.0, 1.0));
             }
 
-            if a < 1.5 {
+            base[idx..idx + 4].copy_from_slice(&base_px);
+            layer_tail[idx..idx + 4].copy_from_slice(&tail_px);
+
+            // --- 3 couches de tête (séparées ; flou puis composition après la boucle) ---
+            if rn < gas_r * 2.6 {
+                // 1) Voile poussière.
+                let dust_veil = (-(rn / dust_r.max(1.0)).powi(2)).exp();
+                let a_dust = (dust_veil
+                    * 0.38
+                    * alpha
+                    * (0.25 + 0.75 * tail)
+                    * dust_w.min(1.35)
+                    * cfg.coma_opacity)
+                    .clamp(0.0, 0.55);
+                if a_dust > 1e-4 {
+                    let near_dust = lerp3(DUST_CREAM, DUST_AMBER, 0.40);
+                    layer_dust[idx] = near_dust[0] * a_dust;
+                    layer_dust[idx + 1] = near_dust[1] * a_dust;
+                    layer_dust[idx + 2] = near_dust[2] * a_dust * 0.88;
+                    layer_dust[idx + 3] = a_dust;
+                }
+
+                // 2) Glow intérieur de coma (doux) — pas le noyau (celui-ci est peint à l'écran).
+                let core = (-(rn / core_r.max(0.35)).powi(2)).exp();
+                let a_core = (core * 0.45 * alpha * cfg.coma_opacity).clamp(0.0, 0.55);
+                if a_core > 1e-4 {
+                    layer_core[idx] = 1.0 * a_core;
+                    layer_core[idx + 1] = 0.98 * a_core;
+                    layer_core[idx + 2] = 0.92 * a_core;
+                    layer_core[idx + 3] = a_core;
+                }
+
+                // 3) Halo C₂/CN émeraude-cyan — falloff lisse (pas d'anneau / plateau).
+                let t = (rn / gas_r.max(1.0)).clamp(0.0, 3.0);
+                let gas_fall = (-(t * t * 1.15)).exp() * (1.0 - (t / 2.4).clamp(0.0, 1.0)).powf(1.35);
+                let a_gas = (gas_fall
+                    * (0.42 + 0.70 * gas_i)
+                    * alpha
+                    * act.sqrt()
+                    * cfg.coma_opacity)
+                    .clamp(0.0, 0.72);
+                if a_gas > 1e-4 {
+                    let gas_col = lerp3(COMA_CYAN, COMA_EMERALD, 0.40 + 0.50 * gas_i);
+                    layer_gas[idx] = gas_col[0] * a_gas;
+                    layer_gas[idx + 1] = gas_col[1] * a_gas;
+                    layer_gas[idx + 2] = gas_col[2] * a_gas;
+                    layer_gas[idx + 3] = a_gas;
+                }
+            }
+        }
+    }
+
+    // Adoucissement léger anti-Soleil seulement — garde les filaments / streamers.
+    let nucleus_x = ((w - 1.0) * NUCLEUS_U).round() as usize;
+    let soften_r = (w * (0.022 + 0.028 * tail)).clamp(4.0, w * 0.07);
+    soften_tail_streaks_x(&mut layer_tail, width, height, soften_r, nucleus_x);
+
+    // Flou gaussien **par couche** de tête, puis composition.
+    let blur_dust = (h * 0.055).clamp(1.4, 6.0);
+    let blur_core = (h * 0.028).clamp(0.9, 3.2);
+    let blur_gas = (h * 0.070).clamp(1.8, 7.5);
+    gaussian_blur_premul(&mut layer_dust, width, height, blur_dust);
+    gaussian_blur_premul(&mut layer_core, width, height, blur_core);
+    gaussian_blur_premul(&mut layer_gas, width, height, blur_gas);
+
+    for i in 0..width * height {
+        let o = i * 4;
+        let mut dst = [base[o], base[o + 1], base[o + 2], base[o + 3]];
+        let tail_px = [
+            layer_tail[o],
+            layer_tail[o + 1],
+            layer_tail[o + 2],
+            layer_tail[o + 3],
+        ];
+        let dust = [
+            layer_dust[o],
+            layer_dust[o + 1],
+            layer_dust[o + 2],
+            layer_dust[o + 3],
+        ];
+        let core = [
+            layer_core[o],
+            layer_core[o + 1],
+            layer_core[o + 2],
+            layer_core[o + 3],
+        ];
+        let gas = [
+            layer_gas[o],
+            layer_gas[o + 1],
+            layer_gas[o + 2],
+            layer_gas[o + 3],
+        ];
+        // Queue sous la tête : le halo C₂/CN reste au-dessus du raccord.
+        if tail_px[3] > 1e-5 {
+            premul_over(&mut dst, tail_px);
+        }
+        if dust[3] > 1e-5 {
+            premul_over(&mut dst, dust);
+        }
+        if core[3] > 1e-5 {
+            premul_over(&mut dst, core);
+        }
+        if gas[3] > 1e-5 {
+            premul_over(&mut dst, gas);
+        }
+        write_premul_pixel(&mut image, i, dst);
+    }
+
+    // Noyau hyper-blanc **net** (non flouté), après toutes les couches.
+    // Calé pour ≈ 10 px de diamètre à l'écran quand head_diam = HEAD_DIAM_CAP_PX.
+    let nuc_diam_tex = (NUCLEUS_DIAM_AT_MAX_ZOOM_PX / HEAD_DIAM_CAP_PX) * HEAD_TEX_FRAC * h;
+    let nuc_r = (nuc_diam_tex * 0.5).max(0.75);
+    let ncx = cx.round() as i32;
+    let ncy = cy.round() as i32;
+    let r_i = nuc_r.ceil() as i32 + 1;
+    for dy in -r_i..=r_i {
+        for dx in -r_i..=r_i {
+            let px = ncx + dx;
+            let py = ncy + dy;
+            if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
                 continue;
             }
-            let peak = rgb[0].max(rgb[1]).max(rgb[2]).max(1.0e-4);
-            let scale = if peak > 1.0 {
-                (1.0 + 0.22 * (peak - 1.0)).recip()
-            } else {
-                1.0
-            };
-            let tone = |v: f32| (v * scale).clamp(0.0, 1.0);
-            image.pixels[y * width + x] = egui::Color32::from_rgba_unmultiplied(
-                (tone(rgb[0]) * 255.0).round() as u8,
-                (tone(rgb[1]) * 255.0).round() as u8,
-                (tone(rgb[2]) * 255.0).round() as u8,
-                a.round().clamp(0.0, 255.0) as u8,
-            );
+            let d = ((dx as f32).powi(2) + (dy as f32).powi(2)).sqrt();
+            if d > nuc_r {
+                continue;
+            }
+            // Disque plein opaque — pas de soft edge (le flou de coma reste autour).
+            let i = py as usize * width + px as usize;
+            image.pixels[i] = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 255);
         }
     }
     image
@@ -1274,6 +1403,49 @@ mod tests {
         let (_, iw) = score(&ion_img);
         assert!(ib > db * 1.05, "ion blue={ib} dust blue={db}");
         assert!(dw > iw * 1.05, "dust warm={dw} ion warm={iw}");
+    }
+
+    #[test]
+    fn head_outer_ring_favors_cyan_emerald_over_white() {
+        let mut traits = traits_from_seed(3);
+        traits.coma_gas_intensity = 1.0;
+        traits.dust_to_ion_ratio = 0.8;
+        traits.antitail = false;
+        let img = billboard_image(192, 72, params_with(traits, 0.9, 1.3));
+        let w = img.width();
+        let h = img.height();
+        let cx = ((w as f32 - 1.0) * NUCLEUS_U) as isize;
+        let cy = (h as isize) / 2;
+        let mut cyanish = 0i64;
+        let mut whitish = 0i64;
+        for y in 0..h {
+            for x in 0..w {
+                let p = img.pixels[y * w + x];
+                if p.a() < 30 {
+                    continue;
+                }
+                let dx = x as isize - cx;
+                let dy = y as isize - cy;
+                let r2 = dx * dx + dy * dy;
+                // Anneau externe de la tête (pas le cœur, pas la queue lointaine).
+                if !(90..520).contains(&r2) {
+                    continue;
+                }
+                let r = p.r() as i32;
+                let g = p.g() as i32;
+                let b = p.b() as i32;
+                if g + b > r * 2 + 20 {
+                    cyanish += 1;
+                }
+                if r > 200 && g > 200 && b > 180 && (r - b).abs() < 40 {
+                    whitish += 1;
+                }
+            }
+        }
+        assert!(
+            cyanish > whitish,
+            "halo C₂/CN doit dominer l'anneau : cyan={cyanish} white={whitish}"
+        );
     }
 
     #[test]
