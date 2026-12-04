@@ -20,11 +20,17 @@ const PILL_ON: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const PILL_ON_TEXT: egui::Color32 = egui::Color32::from_rgb(8, 16, 28);
 const DAY_HEADERS: [&str; 7] = ["lu", "ma", "me", "je", "ve", "sa", "di"];
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct CalendarUi {
     open: bool,
     year: i32,
     month: u32,
+    /// Brouillon du champ `AAAA-MM-JJ`.
+    draft: String,
+    /// Demande le focus clavier sur le champ à l'ouverture.
+    focus_draft: bool,
+    /// Dernière validation du brouillon a échoué.
+    draft_invalid: bool,
 }
 
 impl CalendarUi {
@@ -33,8 +39,48 @@ impl CalendarUi {
             open: false,
             year: when.year(),
             month: when.month(),
+            draft: format_iso_date(when),
+            focus_draft: false,
+            draft_invalid: false,
         }
     }
+
+    fn open_at(&mut self, when: DateTime<Local>) {
+        self.open = true;
+        self.year = when.year();
+        self.month = when.month();
+        self.draft = format_iso_date(when);
+        self.focus_draft = true;
+        self.draft_invalid = false;
+    }
+}
+
+fn format_iso_date(when: DateTime<Local>) -> String {
+    format!("{:04}-{:02}-{:02}", when.year(), when.month(), when.day())
+}
+
+/// Accepte `AAAA-MM-JJ` (zéros optionnels pour mois/jour). Bornes d'année du projet.
+fn parse_iso_date(text: &str) -> Option<(i32, u32, u32)> {
+    let text = text.trim();
+    let mut parts = text.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&year) {
+        return None;
+    }
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    let max_day = state::days_in_month(year, month);
+    if !(1..=max_day).contains(&day) {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year, month, day)?;
+    Some((year, month, day))
 }
 
 /// Avance la date si le pas est dû, puis redemande une image.
@@ -284,9 +330,7 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
         if cal.open {
             cal.open = false;
         } else {
-            cal.open = true;
-            cal.year = observation.when.year();
-            cal.month = observation.when.month();
+            cal.open_at(observation.when);
         }
     }
 
@@ -305,9 +349,11 @@ fn calendar_popup(
     cal: &mut CalendarUi,
 ) {
     let popup_id = ui.make_persistent_id("animation-calendar-popup");
+    let draft_id = ui.make_persistent_id("animation-calendar-draft");
     let mut close = false;
     let mut picked: Option<u32> = None;
     let mut nav = 0i32;
+    let mut apply_draft = false;
 
     let area = egui::Area::new(popup_id)
         .order(egui::Order::Foreground)
@@ -321,10 +367,64 @@ fn calendar_popup(
                 .corner_radius(8.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {
-                    // Taille fixe : 6 semaines toujours, sinon ▶ bouge et on
-                    // clique à côté en naviguant rapidement.
-                    ui.set_min_size(egui::vec2(240.0, 210.0));
-                    ui.set_max_size(egui::vec2(240.0, 210.0));
+                    // Taille fixe : grille 6 semaines + saisie ISO, sinon ▶
+                    // bouge et on clique à côté en naviguant rapidement.
+                    ui.set_min_size(egui::vec2(240.0, 244.0));
+                    ui.set_max_size(egui::vec2(240.0, 244.0));
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let edit = egui::TextEdit::singleline(&mut cal.draft)
+                            .id(draft_id)
+                            .desired_width(168.0)
+                            .hint_text("AAAA-MM-JJ")
+                            .font(egui::TextStyle::Monospace)
+                            .text_color(if cal.draft_invalid {
+                                egui::Color32::from_rgb(255, 120, 100)
+                            } else {
+                                LABEL
+                            });
+                        let response = ui.add(edit);
+                        if cal.focus_draft {
+                            response.request_focus();
+                            cal.focus_draft = false;
+                        }
+                        if response.changed() {
+                            cal.draft_invalid = false;
+                        }
+                        if response.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            apply_draft = true;
+                        }
+                        if ui
+                            .add_sized(
+                                egui::vec2(52.0, 22.0),
+                                egui::Button::new(
+                                    egui::RichText::new("OK").size(13.0).color(LABEL),
+                                )
+                                .fill(PILL),
+                            )
+                            .clicked()
+                        {
+                            apply_draft = true;
+                        }
+                    });
+                    if cal.draft_invalid {
+                        ui.label(
+                            egui::RichText::new("Date invalide (1000–2500)")
+                                .size(11.0)
+                                .color(egui::Color32::from_rgb(255, 120, 100)),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Saisie directe · Entrée pour valider")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+
+                    ui.add_space(4.0);
                     let title = format!(
                         "{} {}",
                         state::MONTHS[(cal.month as usize).saturating_sub(1)],
@@ -403,7 +503,28 @@ fn calendar_popup(
                 });
         });
 
-    if nav != 0 {
+    if apply_draft {
+        match parse_iso_date(&cal.draft) {
+            Some((year, month, day)) => {
+                observation.when = state::with_civil(
+                    observation.when,
+                    year,
+                    month,
+                    day,
+                    observation.when.hour(),
+                    observation.when.minute(),
+                );
+                cal.year = year;
+                cal.month = month;
+                cal.draft = format_iso_date(observation.when);
+                cal.draft_invalid = false;
+                close = true;
+            }
+            None => {
+                cal.draft_invalid = true;
+            }
+        }
+    } else if nav != 0 {
         if let Some((year, month)) = shift_months(cal.year, cal.month, nav) {
             if (state::YEAR_MIN..=state::YEAR_MAX).contains(&year) {
                 cal.year = year;
@@ -526,5 +647,21 @@ mod tests {
         assert!(observation.next_step.is_none());
         assert_eq!(observation.when.year(), 2500);
         assert_eq!(observation.when.day(), 31);
+    }
+
+    #[test]
+    fn iso_date_accepts_padded_and_unpadded() {
+        assert_eq!(parse_iso_date("2020-07-10"), Some((2020, 7, 10)));
+        assert_eq!(parse_iso_date("2120-1-5"), Some((2120, 1, 5)));
+        assert_eq!(parse_iso_date("  1000-12-31  "), Some((1000, 12, 31)));
+    }
+
+    #[test]
+    fn iso_date_rejects_out_of_range_and_impossible_days() {
+        assert_eq!(parse_iso_date("0999-01-01"), None);
+        assert_eq!(parse_iso_date("2501-01-01"), None);
+        assert_eq!(parse_iso_date("2020-02-30"), None);
+        assert_eq!(parse_iso_date("2020/07/10"), None);
+        assert_eq!(parse_iso_date("2020-7"), None);
     }
 }
