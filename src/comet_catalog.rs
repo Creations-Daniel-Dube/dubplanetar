@@ -124,7 +124,88 @@ fn orbit_overrides() -> Vec<CometElements> {
     let great_1882_tp = 2_408_706.224_1;
     let great_1882_h = 1.0_f64;
     let great_1882_n = 4.0_f64;
+    // Ikeya-Seki : AllCometEls met T≈nov. 1965 ; SAO/JPL = 1965-10-21.184.
+    let ikeya_h = 1.0_f64;
+    let ikeya_n = 4.0_f64;
     vec![
+        // C/-43 K1 (César) — éléments AllCometEls (lacunaires) + H diurne.
+        CometElements {
+            designation: "C/56K010".into(),
+            name: "C/-43 K1 (Caesar)".into(),
+            q_au: 0.22,
+            e: 1.00,
+            peri_deg: 17.0,
+            node_deg: 170.0,
+            incl_deg: 110.0,
+            tp_jd: jd_from_calendar(-43, 5, 24.0).expect("Caesar T"),
+            h_mag: 1.0,
+            slope: 4.0,
+        },
+        // C/1743 X1 (de Chéseaux) — T AllCometEls OK ; H pour jour.
+        CometElements {
+            designation: "CH43X010".into(),
+            name: "C/1743 X1 (de Cheseaux)".into(),
+            q_au: 0.222_209,
+            e: 1.000_000,
+            peri_deg: 151.485_5,
+            node_deg: 49.296_6,
+            incl_deg: 47.141_7,
+            tp_jd: jd_from_calendar(1744, 3, 1.839_7).expect("Cheseaux T"),
+            h_mag: 0.5,
+            slope: 4.0,
+        },
+        // C/1843 D1 (Grande comète de mars) — T AllCometEls OK.
+        CometElements {
+            designation: "CI43D010".into(),
+            name: "C/1843 D1 (Great March comet)".into(),
+            q_au: 0.005_527,
+            e: 0.999_914,
+            peri_deg: 82.639_0,
+            node_deg: 3.527_2,
+            incl_deg: 144.354_8,
+            tp_jd: jd_from_calendar(1843, 2, 27.910_9).expect("1843 T"),
+            h_mag: 0.5,
+            slope: 4.0,
+        },
+        // C/1910 A1 — JPL#4 ; AllCometEls a T≈1909-10-18 (faux).
+        CometElements {
+            designation: "CJ10A010".into(),
+            name: "C/1910 A1 (Great January comet)".into(),
+            q_au: 0.128_958_48,
+            e: 0.999_780_10,
+            peri_deg: 320.891_76,
+            node_deg: 90.029_43,
+            incl_deg: 138.778_02,
+            tp_jd: 2_418_689.087_39, // 1910-01-17.587
+            h_mag: 1.0,
+            slope: 4.0,
+        },
+        // C/1965 S1-A (Ikeya-Seki) — SAO_2008 / JPL.
+        CometElements {
+            designation: "CJ65S01a".into(),
+            name: "C/1965 S1-A (Ikeya-Seki)".into(),
+            q_au: 0.007_786,
+            e: 0.999_915,
+            peri_deg: 69.048_6,
+            node_deg: 346.994_7,
+            incl_deg: 141.864_2,
+            tp_jd: 2_439_054.683_7, // 1965-10-21.184
+            h_mag: ikeya_h,
+            slope: ikeya_n,
+        },
+        // C/1965 S1-B (Ikeya-Seki) — SAO_2008.
+        CometElements {
+            designation: "CJ65S01b".into(),
+            name: "C/1965 S1-B (Ikeya-Seki)".into(),
+            q_au: 0.007_778,
+            e: 0.999_925,
+            peri_deg: 69.034_3,
+            node_deg: 346.981_1,
+            incl_deg: 141.861_0,
+            tp_jd: 2_439_054.682_9,
+            h_mag: ikeya_h,
+            slope: ikeya_n,
+        },
         // C/1975 V1 (West) — JPL SBDB solution 2 ; M1=4.4, K1=8.25 → n=K1/2.5.
         CometElements {
             designation: "CJ75V01a".into(),
@@ -212,6 +293,27 @@ fn matches_override(c: &CometElements, ovr: &CometElements) -> bool {
     let key = ovr.name.to_ascii_uppercase();
     // « C/1975 V1-A (West) » ↔ « C/1975 V1 (West) »
     if name.contains("C/1975 V1") && key.contains("C/1975 V1") {
+        return true;
+    }
+    if name.contains("C/1910 A1") && key.contains("C/1910 A1") {
+        return true;
+    }
+    if name.contains("C/1965 S1") && key.contains("C/1965 S1") {
+        // A/B : matcher le même fragment via la désignation déjà testée ;
+        // ici seulement si les libellés coïncident sans lettre de fragment.
+        let name_frag = name.contains("-A") || name.contains("-B");
+        let key_frag = key.contains("-A") || key.contains("-B");
+        if !name_frag && !key_frag {
+            return true;
+        }
+    }
+    if (name.contains("C/-43") || name.contains("C/- 43")) && key.contains("C/-43") {
+        return true;
+    }
+    if name.contains("C/1743 X1") && key.contains("C/1743 X1") {
+        return true;
+    }
+    if name.contains("C/1843 D1") && key.contains("C/1843 D1") {
         return true;
     }
     name == key
@@ -377,8 +479,8 @@ fn parse_line(line: &str) -> Option<CometElements> {
         return None;
     }
 
-    // AllCometEls : époque et/ou H,n souvent absents. On exige au moins l'un des deux
-    // pour écarter les orbites antiques trop lacunaires (ex. C/-146 P1).
+    // AllCometEls : époque et/ou H,n souvent absents sur les orbites historiques.
+    // On accepte dès qu'il reste un libellé (sinon H=10, n=4 par défaut).
     let rest = &parts[9..];
     let has_epoch = rest.first().is_some_and(|t| looks_like_epoch_token(t));
     let (h_mag, slope, name_tokens) = if has_epoch {
@@ -394,8 +496,11 @@ fn parse_line(line: &str) -> Option<CometElements> {
         match rest {
             [h, n, name @ ..] => match (h.parse::<f64>(), n.parse::<f64>()) {
                 (Ok(h), Ok(n)) => (h, n, name), // époque absente, H/n présents
-                _ => return None,               // trop lacunaire
+                // Grandes comètes historiques : éléments OK, H/n souvent absents.
+                _ if !rest.is_empty() => (10.0, 4.0, rest),
+                _ => return None,
             },
+            name if !name.is_empty() => (10.0, 4.0, name),
             _ => return None,
         }
     };
@@ -567,18 +672,75 @@ mod tests {
     }
 
     #[test]
-    fn parse_allcometels_skips_ancient_sparse_orbits() {
+    fn parse_allcometels_keeps_ancient_named_orbits() {
         let ancient = "C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257";
-        assert!(parse_line(ancient).is_none());
+        let c = parse_line(ancient).expect("orbite antique nommée");
+        assert!(c.name.contains("C/-146"));
+        assert!((c.h_mag - 10.0).abs() < 1e-6);
         let sample = "\
  CK20F030 2020 07 5.1107 0.293448 0.999285 37.3150 61.0673 129.1048 20251121 7.5 5.2 C/2020 F3 (NEOWISE) MPC194166
 C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257
 0417P 2027 05 20.2465 1.566150 0.537325 142.1307 95.2746 11.3572 20251121 16.5 4.0 417P/NEOWISE MPC191632
 ";
         let parsed = parse_cometels(sample).expect("parse");
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 3);
         assert!(parsed.iter().any(|c| c.designation == "CK20F030"));
         assert!(parsed.iter().any(|c| c.designation == "0417P"));
+        assert!(parsed.iter().any(|c| c.designation == "C.53P010"));
+    }
+
+    #[test]
+    fn great_historical_comets_are_in_catalog_and_visible_at_peak() {
+        // Lignes AllCometEls (H/n souvent absents ; T parfois faux → overrides).
+        let sample = "\
+    C/56K010   -43 05 24       0.22      1.00       17       170       110                            C/- 43 K1
+    CH43X010  1744 03  1.8397  0.222209  1.000000  151.4855   49.2966   47.1417                       C/1743 X1                                                 34,   85
+    CI43D010  1843 02 27.9109  0.005527  0.999914   82.6390    3.5272  144.3548                       C/1843 D1 (Great March comet)                            1 (1)  29
+    CI82R01a  1883 01 13.8889  0.010192  0.999859   17.7557   94.1172  144.9314  20220809             C/1882 R1-A (Great September comet)                        6,   41
+    CJ10A010  1909 10 18.4370  0.099368  0.999924  319.1862   89.1205  138.4022  20230225             C/1910 A1 (Great January comet)                          192,  379
+    CJ65S01a  1965 11 23.8117  0.010155  0.999883    7.5258   85.8201  147.4343  20230225             C/1965 S1-A (Ikeya-Seki)                                  72, 1170
+    CJ65S01b  1965 11 20.4995  0.009002  0.999908    7.2465   85.4801  144.9353  20220809             C/1965 S1-B (Ikeya-Seki)                                  72, 1170
+";
+        let parsed = parse_cometels(sample).expect("parse");
+        assert_eq!(parsed.len(), 7, "toutes les lignes historiques doivent parser");
+        let cat = apply_orbit_overrides(parsed);
+
+        let cases: [(&str, i32, u32, f64, &str); 6] = [
+            ("Caesar", -43, 5, 24.0, "C/-43"),
+            ("Cheseaux", 1744, 3, 1.8, "C/1743 X1"),
+            ("Great March 1843", 1843, 2, 27.9, "C/1843 D1"),
+            ("Great September 1882", 1882, 9, 17.7, "C/1882 R1"),
+            ("Great January 1910", 1910, 1, 17.5, "C/1910 A1"),
+            ("Ikeya-Seki", 1965, 10, 21.2, "C/1965 S1"),
+        ];
+        for (label, y, m, d, needle) in cases {
+            let jd = jd_from_calendar(y, m, d).unwrap_or_else(|| panic!("{label}: JD"));
+            let hits: Vec<_> = cat
+                .iter()
+                .filter(|c| {
+                    c.name
+                        .to_ascii_uppercase()
+                        .contains(&needle.to_ascii_uppercase())
+                })
+                .collect();
+            assert!(
+                !hits.is_empty(),
+                "{label} absente du catalogue (needle={needle})"
+            );
+            let vis = crate::comet_ephemeris::filter_visible(
+                &hits.iter().map(|c| (*c).clone()).collect::<Vec<_>>(),
+                jd,
+            );
+            assert!(
+                !vis.is_empty(),
+                "{label} doit être visible à son pic (jd={jd}, T={:?})",
+                hits.iter().map(|c| c.tp_jd).collect::<Vec<_>>()
+            );
+            assert!(
+                vis.iter().any(|c| in_perihelion_window(c, jd)),
+                "{label}: périhélie hors fenêtre après override"
+            );
+        }
     }
 
     #[test]

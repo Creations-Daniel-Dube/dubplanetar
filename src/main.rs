@@ -10,6 +10,7 @@ mod bodies;
 mod comet_catalog;
 mod comet_ephemeris;
 mod comet_render;
+mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
 mod ephemeris;

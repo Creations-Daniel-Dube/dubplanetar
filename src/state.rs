@@ -88,7 +88,8 @@ pub const MONTHS: [&str; 12] = [
     "décembre",
 ];
 
-pub const YEAR_MIN: i32 = 1000;
+/// Bornes du calendrier / animation (comètes historiques jusqu'à César ≈ −43).
+pub const YEAR_MIN: i32 = -100;
 pub const YEAR_MAX: i32 = 2500;
 
 /// Sens de la lecture. `Stopped` laisse la date immobile.
