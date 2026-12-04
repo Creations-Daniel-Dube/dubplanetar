@@ -1,4 +1,4 @@
-# dubPlanetar — Visualisateur objets du Système Solaire
+# dubPlanetar — Mini simulateurs Système Solaire
 
 **Version 1.0.500**
 
