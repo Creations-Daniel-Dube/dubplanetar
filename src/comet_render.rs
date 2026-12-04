@@ -36,11 +36,17 @@ pub const N_VARIANTS: usize = 8;
 
 /// Intensité de queue cuite dans chaque palier d'atlas (faible → spectacle).
 const TIER_TAIL: [f32; N_TIERS] = [0.28, 0.48, 0.70, 0.95];
+/// Coma identique sur tous les paliers d'atlas (évite un saut de taille quand la mag change).
+const ATLAS_COMA: f32 = 0.72;
 
 // --- Couleurs de référence (brief procédural) ---------------------------------
 
 const COMA_EMERALD: [f32; 3] = [0x2e as f32 / 255.0, 0xe8 as f32 / 255.0, 0x9e as f32 / 255.0];
 const COMA_CYAN: [f32; 3] = [0x4f as f32 / 255.0, 0xd8 as f32 / 255.0, 0xeb as f32 / 255.0];
+/// Couche coma « ellipse Affinity » : #7EA59A @ 50 %, flou 0.9 px.
+const COMA_DISK: [f32; 3] = [0x7e as f32 / 255.0, 0xa5 as f32 / 255.0, 0x9a as f32 / 255.0];
+const COMA_DISK_ALPHA: f32 = 0.50;
+const COMA_DISK_BLUR_PX: f32 = 0.9;
 const ION_BLUE: [f32; 3] = [0x2a as f32 / 255.0, 0x7f as f32 / 255.0, 0xff as f32 / 255.0];
 const ION_CYAN: [f32; 3] = [0x66 as f32 / 255.0, 0xc2 as f32 / 255.0, 0xff as f32 / 255.0];
 const DUST_CREAM: [f32; 3] = [1.0, 0xf7 as f32 / 255.0, 0xe6 as f32 / 255.0];
@@ -100,7 +106,8 @@ pub struct CometRenderConfig {
     pub dust_opacity: f32,
     pub coma_opacity: f32,
     pub nucleus_opacity: f32,
-    pub antitail_opacity: f32,
+    #[allow(dead_code)]
+    pub antitail_opacity: f32, // réservé (anti-queue désactivée à l'affichage)
     pub max_ion_reach: f32,
     pub max_dust_reach: f32,
 }
@@ -206,7 +213,8 @@ pub fn traits_from_seed(seed: u32) -> CometTraits {
         dust_to_ion_ratio: rng.range_f32(0.2, 2.5),
         coma_gas_intensity: rng.range_f32(0.0, 1.0),
         activity_scale: rng.range_f32(0.5, 2.0),
-        antitail: rng.next_f32() < 0.18,
+        // Pas d'anti-queue procédurale : un spike soleilward est lu comme un artefact.
+        antitail: false,
         dust_curve: rng.range_f32(0.08, 0.34),
         dust_fan: rng.range_f32(0.78, 1.18),
         ion_slim: rng.range_f32(0.70, 1.05),
@@ -265,7 +273,7 @@ pub fn preset_traits(name: &str) -> Option<CometTraits> {
             t.dust_to_ion_ratio = 0.95;
             t.coma_gas_intensity = 0.72;
             t.activity_scale = 1.35;
-            t.antitail = true;
+            t.antitail = false;
             t.dust_curve = 0.22;
             t.dust_fan = 1.00;
             t.ion_slim = 0.78;
@@ -348,8 +356,9 @@ fn traits_variant_index(traits: &CometTraits) -> usize {
     (h as usize) % N_VARIANTS
 }
 
-fn atlas_cell_seed(tier: usize, variant: usize) -> u32 {
-    0xA71A_55ED_u32 ^ ((tier as u32).wrapping_mul(1009) + variant as u32)
+fn atlas_cell_seed(variant: usize) -> u32 {
+    // Indépendant du palier : même morphologie / coma pour une variante à toute magnitude.
+    0xA71A_55ED_u32 ^ (variant as u32).wrapping_mul(1009)
 }
 
 /// Index de variante d'atlas pour une désignation.
@@ -368,16 +377,16 @@ impl CometSpriteAtlas {
             std::array::from_fn(|_| std::array::from_fn(|_| None));
         for tier in 0..N_TIERS {
             for variant in 0..N_VARIANTS {
-                let traits = traits_from_seed(atlas_cell_seed(tier, variant));
-                let activity = traits.activity_scale.clamp(0.35, 2.0);
+                let traits = traits_from_seed(atlas_cell_seed(variant));
                 let image = billboard_image(
                     ATLAS_W,
                     ATLAS_H,
                     BillboardParams {
                         tail: TIER_TAIL[tier],
+                        coma: ATLAS_COMA,
                         alpha: 1.0,
                         traits,
-                        activity,
+                        activity: 1.0, // r réel géré à l'écran via glow / head_diam
                         config: CometRenderConfig::default(),
                     },
                 );
@@ -432,7 +441,8 @@ pub fn style_from_magnitude(mag: Option<f64>, size_scale: f64) -> MagStyle {
         (tw.powf(1.15) * w.powf(0.35)) as f32
     };
     let tail = tail.clamp(0.0, 1.0);
-    let head_diam = head_diameter_px(size_px, tail);
+    // Coma suit la luminosité (glow), pas le palier de queue — monotone si mag ↑.
+    let head_diam = head_diameter_px(size_px, glow);
     MagStyle {
         size_px,
         alpha,
@@ -447,9 +457,10 @@ pub fn style_from_magnitude(mag: Option<f64>, size_scale: f64) -> MagStyle {
     }
 }
 
-/// Diamètre de tête (coma+halo) à l'écran — proportionnel au zoom via `size_px`.
-fn head_diameter_px(size_px: f32, tail: f32) -> f32 {
-    let diam = size_px * (0.42 + 0.28 * tail);
+/// Diamètre de tête (coma+halo) à l'écran — suit zoom + glow (monotone avec mag).
+fn head_diameter_px(size_px: f32, glow: f32) -> f32 {
+    let g = glow.clamp(0.08, 1.0);
+    let diam = size_px * (0.46 + 0.24 * g);
     diam.clamp(MIN_MARKER_PX * 0.85, HEAD_DIAM_CAP_PX)
 }
 
@@ -483,10 +494,13 @@ pub fn anti_sun_cam(pos_ecl: Vec3, cam_right: Vec3, cam_up: Vec3) -> Option<(f32
 /// Paramètres d'un billboard procédural.
 #[derive(Clone, Copy, Debug)]
 pub struct BillboardParams {
+    /// Intensité / longueur des queues (paliers atlas OK).
     pub tail: f32,
+    /// Intensité de la coma (continue, indépendante du palier de queue).
+    pub coma: f32,
     pub alpha: f32,
     pub traits: CometTraits,
-    /// `activity_scale * activity_from_r(r)` (ou bake atlas).
+    /// `activity_scale * activity_from_r(r)` — influence surtout les queues.
     pub activity: f32,
     pub config: CometRenderConfig,
 }
@@ -510,12 +524,13 @@ pub fn paint_comet(
     let tx = sx;
     let ty = -sy;
 
-    let head_diam = head_diameter_px(style.size_px, style.tail);
+    let head_diam = head_diameter_px(style.size_px, style.glow);
     let height = head_diam / HEAD_TEX_FRAC;
     let length_k = 0.78 + 0.55 * style.tail;
     let width = height * ATLAS_ASPECT * length_k;
     let glow = style.glow;
-    let tint_a = (65.0 + 160.0 * glow + 45.0 * style.tail).clamp(65.0, 255.0) as u8;
+    // Teinte portée par glow (continue) — pas de saut quand le palier de queue change.
+    let tint_a = (70.0 + 185.0 * glow).clamp(70.0, 255.0) as u8;
     let tint = egui::Color32::from_rgba_unmultiplied(255, 255, 255, tint_a);
     paint_billboard(painter, tex.id(), nucleus, tx, ty, width, height, tint);
 }
@@ -764,8 +779,8 @@ fn soften_tail_streaks_x(
             tmp[o..o + 4].copy_from_slice(&acc);
         }
     }
-    // Pas de fantôme côté Soleil.
-    let cut = nucleus_x.saturating_sub(1);
+    // Coupe stricte : rien à gauche du noyau (côté Soleil dans l'atlas).
+    let cut = nucleus_x;
     for y in 0..height {
         for x in 0..cut {
             let o = (y * width + x) * 4;
@@ -793,6 +808,46 @@ fn soften_tail_streaks_x(
         for x in 0..cut {
             let o = (y * width + x) * 4;
             buf[o..o + 4].fill(0.0);
+        }
+    }
+}
+
+/// Fondu terminal : alpha → 0 et largeur → pointe avant le bord droit de l'atlas.
+fn fade_tail_tip_pointed(buf: &mut [f32], width: usize, height: usize, nucleus_x: usize) {
+    if width < 8 || height < 2 || nucleus_x >= width {
+        return;
+    }
+    let span = (width - nucleus_x) as f32;
+    if span < 4.0 {
+        return;
+    }
+    // Derniers ~28 % de la queue : taper fort pour éviter un bout rectangulaire.
+    let tip_start = nucleus_x as f32 + span * 0.72;
+    let cy = (height as f32 - 1.0) * 0.5;
+    for y in 0..height {
+        let across = y as f32 - cy;
+        for x in 0..width {
+            if (x as f32) < tip_start {
+                continue;
+            }
+            let o = (y * width + x) * 4;
+            if buf[o + 3] < 1e-6 {
+                continue;
+            }
+            let u = ((x as f32 - tip_start) / (width as f32 - 1.0 - tip_start).max(1.0)).clamp(0.0, 1.0);
+            // Alpha : extinction douce ; largeur max autorisée → 0 au bord.
+            let alpha_fade = (1.0 - u).powf(1.85);
+            let half_max = (height as f32) * 0.22 * (1.0 - u).powf(1.15);
+            let width_gate = if half_max < 0.35 {
+                0.0
+            } else {
+                (-(across / half_max).powi(2)).exp()
+            };
+            let k = (alpha_fade * width_gate).clamp(0.0, 1.0);
+            buf[o] *= k;
+            buf[o + 1] *= k;
+            buf[o + 2] *= k;
+            buf[o + 3] *= k;
         }
     }
 }
@@ -877,14 +932,18 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let mut layer_dust = vec![0.0_f32; width * height * 4];
     let mut layer_core = vec![0.0_f32; width * height * 4];
     let mut layer_gas = vec![0.0_f32; width * height * 4];
+    let mut layer_coma_disk = vec![0.0_f32; width * height * 4];
 
     let tail = params.tail.clamp(0.0, 1.0);
+    let coma = params.coma.clamp(0.05, 1.0);
     let alpha = params.alpha.clamp(0.05, 1.0);
     let traits = params.traits;
     let cfg = params.config;
     let seed = traits.morph_seed;
     let activity = params.activity.clamp(0.0, 2.5);
+    // `act` : queues seulement. `coma_k` : tête / coma (indépendant du palier atlas).
     let act = (0.18 + 0.55 * tail + 0.45 * activity.min(1.4)).clamp(0.12, 1.55);
+    let coma_k = (0.35 + 0.65 * coma).clamp(0.35, 1.0);
     let dust_w = (traits.dust_to_ion_ratio / 1.15).clamp(0.22, 2.4);
     let ion_w = (1.15 / traits.dust_to_ion_ratio).clamp(0.22, 2.4);
     let gas_i = traits.coma_gas_intensity.clamp(0.0, 1.0);
@@ -901,12 +960,12 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let smoke_w = 0.38 + 0.40 * tail * act.sqrt();
     let smoke_d = 0.22 + 0.95 * tail * (0.45 + 0.55 * activity.min(1.2));
 
-    // Rayons tête : halo gaz = coma ; cœur texture très compact (le noyau blanc
-    // net est dessiné à l'écran dans `paint_comet`, pas ici).
-    let core_r = h * (0.008 + 0.006 * act);
-    let gas_r = h * (0.110 + 0.055 * act * (0.45 + 0.55 * gas_i));
-    let dust_r = h * (0.085 + 0.030 * act);
-    let nuc_scale = h * (0.028 + 0.012 * act);
+    // Rayons tête : pilotés par `coma` (fixe dans l'atlas) — pas par le palier de queue.
+    let core_r = h * (0.008 + 0.006 * coma_k);
+    let gas_r = h * (0.110 + 0.055 * coma_k * (0.45 + 0.55 * gas_i));
+    let dust_r = h * (0.085 + 0.030 * coma_k);
+    let coma_disk_r = h * (0.058 + 0.022 * coma_k);
+    let nuc_scale = h * (0.028 + 0.012 * coma_k);
 
     let reach = (1.0 - NUCLEUS_U) * w;
     let tail_gate = if activity < 0.12 && tail < 0.55 {
@@ -914,21 +973,21 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     } else {
         1.0
     };
+    // Ne jamais coller au bord droit de l'atlas → évite un bout « rectangulaire ».
+    let reach_cap = reach * 0.90;
     let ion_len = if tail < 0.04 || tail_gate < 0.08 {
         0.0
     } else {
-        reach * (0.55 + 0.40 * tail) * ion_len_k * act.sqrt() * tail_gate
+        (reach * (0.52 + 0.36 * tail) * ion_len_k * act.sqrt() * tail_gate).min(reach_cap)
     };
     let dust_len = if tail < 0.04 || tail_gate < 0.08 {
         0.0
     } else {
-        reach * (0.52 + 0.42 * tail) * dust_len_k * act.sqrt() * tail_gate
+        (reach * (0.50 + 0.38 * tail) * dust_len_k * act.sqrt() * tail_gate).min(reach_cap)
     };
-    let anti_len = if traits.antitail && (tail > 0.15 || activity > 0.35) {
-        reach * 0.22 * (0.55 + 0.45 * activity.min(1.0))
-    } else {
-        0.0
-    };
+    // Anti-queue désactivée : un spike vers le Soleil est indésirable (atlas / jours).
+    let anti_len = 0.0_f32;
+    let _ = traits.antitail;
 
     for y in 0..height {
         for x in 0..width {
@@ -958,11 +1017,15 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 premul_over(&mut base_px, px);
             }
 
-            // Queues anti-Soleil seulement (along ≥ 0) — pas de matière côté Soleil.
-            if ion_len > 1.0 && along >= -core_r * 0.15 && along < ion_len {
-                let t = (along.max(0.0) / ion_len).clamp(0.0, 1.0);
+            // Queues anti-Soleil seulement (along ≥ 0) — zéro matière côté Soleil.
+            // Largeur : s'évase puis **s'affine en pointe** (tip → 0), jamais un bout plat.
+            if ion_len > 1.0 && along >= 0.0 && along < ion_len {
+                let t = (along / ion_len).clamp(0.0, 1.0);
+                let tip = (1.0 - t).clamp(0.0, 1.0);
+                let taper = tip.powf(0.55);
                 let half = h
-                    * (0.034 + 0.080 * t)
+                    * (0.032 + 0.070 * (4.0 * t * tip).sqrt())
+                    * taper
                     * ion_slim
                     * (0.50 + 0.55 * act)
                     * smoke_w.sqrt();
@@ -971,24 +1034,27 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let kink = (value_noise(along * 0.04 + seed * 0.5, 9.0) - 0.5) * half * 0.65;
                 let wobble = (n1 - 0.5) * half * 0.65 + kink;
                 let ac = across - wobble;
-                let profile = (-(ac / half.max(0.55)).powi(2)).exp();
+                let profile = (-(ac / half.max(0.35)).powi(2)).exp();
                 let filament = 0.40 + 0.60 * (0.5 + 0.5 * (n2 * 6.283).sin()).powf(2.2);
-                let fade = (1.0 - t).powf(0.48) * smoke_d * alpha * ion_w * cfg.ion_opacity;
-                let ion = profile * fade * filament * (1.25 - 0.40 * t);
+                let fade = tip.powf(1.05) * smoke_d * alpha * ion_w * cfg.ion_opacity;
+                let ion = profile * fade * filament * (1.15 - 0.25 * t);
                 let icol = lerp3(ION_BLUE, ION_CYAN, t * 0.65);
                 premul_add(&mut tail_px, icol, (ion * 0.95).clamp(0.0, 1.0));
             }
 
-            if dust_len > 1.0 && along >= -core_r * 0.1 && along < dust_len {
-                let t = (along.max(0.0) / dust_len).clamp(0.0, 1.0);
-                let curve = dust_curve * t * t;
-                let center = curve * h * 0.50 + dust_bias * along * 0.7;
+            if dust_len > 1.0 && along >= 0.0 && along < dust_len {
+                let t = (along / dust_len).clamp(0.0, 1.0);
+                let tip = (1.0 - t).clamp(0.0, 1.0);
+                let taper = tip.powf(0.60);
+                let curve = dust_curve * t * t * tip;
+                let center = curve * h * 0.50 + dust_bias * along * 0.7 * tip;
                 let ac = across - center;
                 let half = h
-                    * (0.055 + 0.18 * t.sqrt() * dust_fan)
+                    * (0.050 + 0.14 * (4.0 * t * tip).sqrt() * dust_fan)
+                    * taper
                     * smoke_w
                     * (0.72 + 0.32 * act);
-                let u = ac / half.max(0.8);
+                let u = ac / half.max(0.35);
                 let envelope = if u.abs() < 1.25 {
                     let ww = (1.0 - (u / 1.25).abs()).max(0.0);
                     ww * ww * (-(u * u * 2.4)).exp()
@@ -1008,16 +1074,15 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let density = (0.55 + 0.55 * smoke_n)
                     * (0.50 + 0.50 * wisps)
                     * stream
-                    * (1.05 - 0.55 * t);
-                let fade =
-                    (1.0 - t).powf(0.72) * smoke_d * alpha * dust_w * cfg.dust_opacity;
+                    * (0.55 + 0.50 * tip);
+                let fade = tip.powf(1.25) * smoke_d * alpha * dust_w * cfg.dust_opacity;
                 let smoke = envelope * fade * density;
                 let dcol = lerp3(DUST_CREAM, DUST_AMBER, t.powf(0.85));
                 premul_add(&mut tail_px, dcol, (smoke * 0.85).clamp(0.0, 1.0));
 
                 let dust_half = half * (0.70 + 0.12 * dust_fan);
                 let ac_d = across - center * 1.10 - 0.015 * along;
-                let u_d = ac_d / dust_half.max(0.8);
+                let u_d = ac_d / dust_half.max(0.35);
                 let dust_lobe = if u_d.abs() < 1.05 {
                     let ww = (1.0 - (u_d / 1.05).powi(2)).max(0.0);
                     ww * ww
@@ -1025,9 +1090,8 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     0.0
                 };
                 let grain = 0.55 + 0.45 * fbm2(along * 0.09 + seed * 1.3, across * 0.22, 3);
-                let dust_fade =
-                    (1.0 - t).powf(1.05) * smoke_d * alpha * 0.75 * dust_w * cfg.dust_opacity;
-                let dust = dust_lobe * dust_fade * grain * (0.95 - 0.35 * t);
+                let dust_fade = tip.powf(1.35) * smoke_d * alpha * 0.75 * dust_w * cfg.dust_opacity;
+                let dust = dust_lobe * dust_fade * grain * (0.70 + 0.30 * tip);
                 premul_add(
                     &mut tail_px,
                     DUST_AMBER,
@@ -1036,7 +1100,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
 
                 if dust_w > 0.55 {
                     let ac2 = across + center * 0.28 + 0.03 * along;
-                    let u2 = ac2 / (half * 1.05).max(0.8);
+                    let u2 = ac2 / (half * 1.05).max(0.35);
                     let lobe2 = if u2.abs() < 1.0 {
                         let ww = (1.0 - u2.abs()).max(0.0);
                         ww * ww * 0.18
@@ -1048,14 +1112,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 }
             }
 
-            if anti_len > 1.0 && along < 0.0 && along > -anti_len {
-                let t = (-along / anti_len).clamp(0.0, 1.0);
-                let half = h * (0.018 + 0.012 * t) * (0.7 + 0.3 * act);
-                let profile = (-(across / half.max(0.4)).powi(2)).exp();
-                let fade = (1.0 - t).powf(0.9) * alpha * cfg.antitail_opacity * 0.55;
-                let spike = profile * fade * (0.85 - 0.35 * t);
-                premul_add(&mut base_px, [0.95, 0.90, 0.78], spike.clamp(0.0, 1.0));
-            }
+            let _ = anti_len;
 
             base[idx..idx + 4].copy_from_slice(&base_px);
             layer_tail[idx..idx + 4].copy_from_slice(&tail_px);
@@ -1067,7 +1124,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let a_dust = (dust_veil
                     * 0.38
                     * alpha
-                    * (0.25 + 0.75 * tail)
+                    * (0.35 + 0.65 * coma_k)
                     * dust_w.min(1.35)
                     * cfg.coma_opacity)
                     .clamp(0.0, 0.55);
@@ -1095,7 +1152,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let a_gas = (gas_fall
                     * (0.42 + 0.70 * gas_i)
                     * alpha
-                    * act.sqrt()
+                    * coma_k
                     * cfg.coma_opacity)
                     .clamp(0.0, 0.72);
                 if a_gas > 1e-4 {
@@ -1106,6 +1163,16 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     layer_gas[idx + 3] = a_gas;
                 }
             }
+
+            // Couche ellipse coma (#7EA59A @ 50 %) — disque plein, flouté après.
+            let rd = (dx * dx + dy * dy).sqrt();
+            if rd <= coma_disk_r {
+                let a = COMA_DISK_ALPHA * alpha * cfg.coma_opacity;
+                layer_coma_disk[idx] = COMA_DISK[0] * a;
+                layer_coma_disk[idx + 1] = COMA_DISK[1] * a;
+                layer_coma_disk[idx + 2] = COMA_DISK[2] * a;
+                layer_coma_disk[idx + 3] = a;
+            }
         }
     }
 
@@ -1113,6 +1180,8 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let nucleus_x = ((w - 1.0) * NUCLEUS_U).round() as usize;
     let soften_r = (w * (0.022 + 0.028 * tail)).clamp(4.0, w * 0.07);
     soften_tail_streaks_x(&mut layer_tail, width, height, soften_r, nucleus_x);
+    // Filet de sécurité : fondu + rétrécissement au bout (tous paliers de luminosité).
+    fade_tail_tip_pointed(&mut layer_tail, width, height, nucleus_x);
 
     // Flou gaussien **par couche** de tête, puis composition.
     let blur_dust = (h * 0.055).clamp(1.4, 6.0);
@@ -1121,6 +1190,8 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     gaussian_blur_premul(&mut layer_dust, width, height, blur_dust);
     gaussian_blur_premul(&mut layer_core, width, height, blur_core);
     gaussian_blur_premul(&mut layer_gas, width, height, blur_gas);
+    // Ellipse Affinity : σ = 0.9 px.
+    gaussian_blur_premul(&mut layer_coma_disk, width, height, COMA_DISK_BLUR_PX);
 
     for i in 0..width * height {
         let o = i * 4;
@@ -1149,7 +1220,13 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
             layer_gas[o + 2],
             layer_gas[o + 3],
         ];
-        // Queue sous la tête : le halo C₂/CN reste au-dessus du raccord.
+        let coma_disk = [
+            layer_coma_disk[o],
+            layer_coma_disk[o + 1],
+            layer_coma_disk[o + 2],
+            layer_coma_disk[o + 3],
+        ];
+        // Queue sous la tête ; ellipse coma juste sous le noyau blanc.
         if tail_px[3] > 1e-5 {
             premul_over(&mut dst, tail_px);
         }
@@ -1162,10 +1239,13 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
         if gas[3] > 1e-5 {
             premul_over(&mut dst, gas);
         }
+        if coma_disk[3] > 1e-5 {
+            premul_over(&mut dst, coma_disk);
+        }
         write_premul_pixel(&mut image, i, dst);
     }
 
-    // Noyau hyper-blanc **net** (non flouté), après toutes les couches.
+    // Noyau hyper-blanc **net** (non flouté), **par-dessus** l'ellipse coma.
     // Calé pour ≈ 10 px de diamètre à l'écran quand head_diam = HEAD_DIAM_CAP_PX.
     let nuc_diam_tex = (NUCLEUS_DIAM_AT_MAX_ZOOM_PX / HEAD_DIAM_CAP_PX) * HEAD_TEX_FRAC * h;
     let nuc_r = (nuc_diam_tex * 0.5).max(0.75);
@@ -1209,6 +1289,7 @@ pub fn sprite_image(
         height.max(48),
         BillboardParams {
             tail: style.tail.max(0.18),
+            coma: style.glow,
             alpha: style.alpha,
             traits,
             activity,
@@ -1224,10 +1305,34 @@ mod tests {
     fn params_with(traits: CometTraits, tail: f32, activity: f32) -> BillboardParams {
         BillboardParams {
             tail,
+            coma: 0.72,
             alpha: 1.0,
             traits,
             activity,
             config: CometRenderConfig::default(),
+        }
+    }
+
+    #[test]
+    fn coma_size_and_glow_shrink_as_magnitude_fades() {
+        let scale = 4.0;
+        let mut prev_glow = f32::MAX;
+        let mut prev_head = f32::MAX;
+        // Autour de mag ~3 (zone du bug signalé) et au-delà.
+        for mag in [-2.0, 0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 9.0] {
+            let s = style_from_magnitude(Some(mag), scale);
+            let head = head_diameter_px(s.size_px, s.glow);
+            assert!(
+                s.glow <= prev_glow + 1e-4,
+                "glow doit décroître si mag ↑ : mag={mag} glow={} prev={prev_glow}",
+                s.glow
+            );
+            assert!(
+                head <= prev_head + 1e-3,
+                "coma (head_diam) doit décroître si mag ↑ : mag={mag} head={head} prev={prev_head}"
+            );
+            prev_glow = s.glow;
+            prev_head = head;
         }
     }
 
@@ -1449,33 +1554,58 @@ mod tests {
     }
 
     #[test]
-    fn antitail_lights_sunward_side() {
-        let mut with = traits_from_seed(5);
-        with.antitail = true;
-        let mut without = with;
-        without.antitail = false;
+    fn tail_tip_is_pointed_not_rectangular() {
+        for (tail, activity) in [(0.28, 0.8), (0.70, 1.1), (0.95, 1.4)] {
+            let img = billboard_image(256, 64, params_with(traits_from_seed(3), tail, activity));
+            let w = img.width();
+            let h = img.height();
+            let cx = ((w as f32 - 1.0) * NUCLEUS_U) as usize;
+            let lit_col = |x: usize| {
+                (0..h)
+                    .filter(|&y| img.pixels[y * w + x].a() > 20)
+                    .count()
+            };
+            // Colonne la plus remplie à droite du noyau (= corps de queue).
+            let (mid_x, lm) = (cx + 2..w)
+                .map(|x| (x, lit_col(x)))
+                .max_by_key(|&(_, n)| n)
+                .unwrap_or((cx, 0));
+            let tip_zone = ((mid_x + w) / 2).max(w.saturating_sub(10))..w;
+            let lt = tip_zone.clone().map(lit_col).max().unwrap_or(0);
+            assert!(lm > 0, "queue vide (tail={tail})");
+            assert!(
+                lt * 2 < lm || lt <= 3,
+                "bout trop large/rectangulaire : mid={lm}@{mid_x} tip={lt} tail={tail}"
+            );
+            assert!(
+                lit_col(w - 1) <= 1,
+                "queue collée au bord droit : lit={}",
+                lit_col(w - 1)
+            );
+        }
+    }
 
-        let a = billboard_image(192, 64, params_with(with, 0.85, 1.1));
-        let b = billboard_image(192, 64, params_with(without, 0.85, 1.1));
-        let w = a.width();
-        let h = a.height();
+    #[test]
+    fn no_sunward_tail_spike() {
+        let mut traits = traits_from_seed(5);
+        traits.antitail = true; // même forcé : ne doit plus peindre d'anti-queue
+        let img = billboard_image(192, 64, params_with(traits, 0.85, 1.1));
+        let w = img.width();
+        let h = img.height();
         let cx = ((w as f32 - 1.0) * NUCLEUS_U) as usize;
-        let sunward = |img: &egui::ColorImage| {
-            let mut n = 0usize;
-            for y in 0..h {
-                for x in 0..cx.saturating_sub(2) {
-                    if img.pixels[y * w + x].a() > 18 {
-                        n += 1;
-                    }
+        let cy = h / 2;
+        // Spike = pixels loin à gauche du noyau, dans une bande Y étroite (pas le halo rond).
+        let mut spike = 0usize;
+        for y in cy.saturating_sub(2)..=(cy + 2).min(h - 1) {
+            for x in 0..cx.saturating_sub(10) {
+                if img.pixels[y * w + x].a() > 30 {
+                    spike += 1;
                 }
             }
-            n
-        };
-        let sa = sunward(&a);
-        let sb = sunward(&b);
+        }
         assert!(
-            sa > sb + 8,
-            "antitail doit allumer le côté soleil : with={sa} without={sb}"
+            spike < 8,
+            "pas de spike anti-Soleil allongé attendu : lit={spike}"
         );
     }
 }
