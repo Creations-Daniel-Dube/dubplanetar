@@ -5,9 +5,7 @@
 //! bleu ion) via taxonomie embarquée ou fallback seedé. L'activité suit aussi la distance
 //! héliocentrique `r`. Pas de géométrie 3D — couches 2D dans l'atlas / la fenêtre détail.
 
-use crate::comet_taxonomy::{
-    designation_looks_periodic, resolve_composition, CompositionClass,
-};
+use crate::comet_taxonomy::{CompositionClass, designation_looks_periodic, resolve_composition};
 use crate::ephemeris::Vec3;
 
 /// Référence « spectacle » : magnitude ≈ −4 (coma + longues queues).
@@ -46,18 +44,50 @@ const ATLAS_COMA: f32 = 0.72;
 
 // --- Couleurs de référence (brief procédural) ---------------------------------
 
-const COMA_EMERALD: [f32; 3] = [0x2e as f32 / 255.0, 0xe8 as f32 / 255.0, 0x9e as f32 / 255.0];
-const COMA_CYAN: [f32; 3] = [0x4f as f32 / 255.0, 0xd8 as f32 / 255.0, 0xeb as f32 / 255.0];
+const COMA_EMERALD: [f32; 3] = [
+    0x2e as f32 / 255.0,
+    0xe8 as f32 / 255.0,
+    0x9e as f32 / 255.0,
+];
+const COMA_CYAN: [f32; 3] = [
+    0x4f as f32 / 255.0,
+    0xd8 as f32 / 255.0,
+    0xeb as f32 / 255.0,
+];
 /// Couche coma « ellipse Affinity » : #7EA59A @ 50 %, flou 0.9 px.
-const COMA_DISK: [f32; 3] = [0x7e as f32 / 255.0, 0xa5 as f32 / 255.0, 0x9a as f32 / 255.0];
+const COMA_DISK: [f32; 3] = [
+    0x7e as f32 / 255.0,
+    0xa5 as f32 / 255.0,
+    0x9a as f32 / 255.0,
+];
 const COMA_DISK_ALPHA: f32 = 0.50;
 const COMA_DISK_BLUR_PX: f32 = 0.9;
-const ION_BLUE: [f32; 3] = [0x2a as f32 / 255.0, 0x7f as f32 / 255.0, 0xff as f32 / 255.0];
-const ION_CYAN: [f32; 3] = [0x66 as f32 / 255.0, 0xc2 as f32 / 255.0, 0xff as f32 / 255.0];
+const ION_BLUE: [f32; 3] = [
+    0x2a as f32 / 255.0,
+    0x7f as f32 / 255.0,
+    0xff as f32 / 255.0,
+];
+const ION_CYAN: [f32; 3] = [
+    0x66 as f32 / 255.0,
+    0xc2 as f32 / 255.0,
+    0xff as f32 / 255.0,
+];
 const DUST_CREAM: [f32; 3] = [1.0, 0xf7 as f32 / 255.0, 0xe6 as f32 / 255.0];
-const DUST_AMBER: [f32; 3] = [0xf5 as f32 / 255.0, 0xd0 as f32 / 255.0, 0x8a as f32 / 255.0];
-const NUCLEUS_DARK: [f32; 3] = [0x1a as f32 / 255.0, 0x1a as f32 / 255.0, 0x1d as f32 / 255.0];
-const NUCLEUS_LIT: [f32; 3] = [0x2e as f32 / 255.0, 0x2c as f32 / 255.0, 0x2a as f32 / 255.0];
+const DUST_AMBER: [f32; 3] = [
+    0xf5 as f32 / 255.0,
+    0xd0 as f32 / 255.0,
+    0x8a as f32 / 255.0,
+];
+const NUCLEUS_DARK: [f32; 3] = [
+    0x1a as f32 / 255.0,
+    0x1a as f32 / 255.0,
+    0x1d as f32 / 255.0,
+];
+const NUCLEUS_LIT: [f32; 3] = [
+    0x2e as f32 / 255.0,
+    0x2c as f32 / 255.0,
+    0x2a as f32 / 255.0,
+];
 
 /// Style dérivé de la magnitude estimée (carte Système Solaire).
 #[derive(Clone, Copy, Debug)]
@@ -515,11 +545,8 @@ impl CometSpriteAtlas {
                     },
                 );
                 let name = format!("comet-billboard-t{tier}-v{variant}");
-                textures[tier][variant] = Some(ctx.load_texture(
-                    name,
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
+                textures[tier][variant] =
+                    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
             }
         }
         Self {
@@ -697,12 +724,8 @@ fn paint_billboard(
     let top = -0.5 * height;
     let bottom = 0.5 * height;
 
-    let corner = |lx: f32, ly: f32| {
-        egui::pos2(
-            nucleus.x + tx * lx + px * ly,
-            nucleus.y + ty * lx + py * ly,
-        )
-    };
+    let corner =
+        |lx: f32, ly: f32| egui::pos2(nucleus.x + tx * lx + px * ly, nucleus.y + ty * lx + py * ly);
     let corners = [
         corner(left, top),
         corner(right, top),
@@ -763,11 +786,7 @@ fn fbm2(x: f32, y: f32, octaves: u32) -> f32 {
         amp *= 0.5;
         freq *= 2.05;
     }
-    if norm > 1.0e-4 {
-        sum / norm
-    } else {
-        0.0
-    }
+    if norm > 1.0e-4 { sum / norm } else { 0.0 }
 }
 
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -846,7 +865,8 @@ fn gaussian_blur_premul(buf: &mut [f32], width: usize, height: usize, sigma: f32
         for x in 0..width {
             let mut acc = [0.0_f32; 4];
             for (ki, &kw) in kernel.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - radius as i32).clamp(0, height as i32 - 1) as usize;
+                let sy =
+                    (y as i32 + ki as i32 - radius as i32).clamp(0, height as i32 - 1) as usize;
                 let i = (sy * width + x) * 4;
                 acc[0] += tmp[i] * kw;
                 acc[1] += tmp[i + 1] * kw;
@@ -958,7 +978,8 @@ fn fade_tail_tip_pointed(buf: &mut [f32], width: usize, height: usize, nucleus_x
             if buf[o + 3] < 1e-6 {
                 continue;
             }
-            let u = ((x as f32 - tip_start) / (width as f32 - 1.0 - tip_start).max(1.0)).clamp(0.0, 1.0);
+            let u = ((x as f32 - tip_start) / (width as f32 - 1.0 - tip_start).max(1.0))
+                .clamp(0.0, 1.0);
             // Alpha : extinction douce ; largeur max autorisée → 0 au bord.
             let alpha_fade = (1.0 - u).powf(1.85);
             let half_max = (height as f32) * 0.22 * (1.0 - u).powf(1.15);
@@ -1077,19 +1098,31 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
     let ion_b = traits.ion_blue.clamp(0.0, 1.0);
     // Palette dérivée : ions (cyan ↔ bleu CO⁺), poussière (crème ↔ ambre/roux).
     let ion_lo = lerp3(ION_CYAN, ION_BLUE, ion_b);
-    let ion_hi = lerp3(
-        [0.55, 0.85, 1.0],
-        [0.18, 0.45, 0.95],
-        ion_b,
-    );
+    let ion_hi = lerp3([0.55, 0.85, 1.0], [0.18, 0.45, 0.95], ion_b);
     let dust_lo = lerp3(DUST_CREAM, [1.0, 0.92, 0.78], dust_warm * 0.45);
     let dust_hi = lerp3(DUST_AMBER, [0.95, 0.55, 0.32], dust_warm);
     let coma_disk_col = lerp3(
-        lerp3([0x9a as f32 / 255.0, 0x90 as f32 / 255.0, 0x82 as f32 / 255.0], dust_lo, 0.55),
+        lerp3(
+            [
+                0x9a as f32 / 255.0,
+                0x90 as f32 / 255.0,
+                0x82 as f32 / 255.0,
+            ],
+            dust_lo,
+            0.55,
+        ),
         COMA_DISK,
         c2,
     );
-    let gas_cyan = lerp3(COMA_CYAN, [0x6a as f32 / 255.0, 0x5c as f32 / 255.0, 0xe8 as f32 / 255.0], cn_v);
+    let gas_cyan = lerp3(
+        COMA_CYAN,
+        [
+            0x6a as f32 / 255.0,
+            0x5c as f32 / 255.0,
+            0xe8 as f32 / 255.0,
+        ],
+        cn_v,
+    );
     let gas_emerald = lerp3(gas_cyan, COMA_EMERALD, 0.55 + 0.45 * c2);
 
     let dust_curve = traits.dust_curve;
@@ -1215,10 +1248,8 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                     let s = value_noise(along * 0.055 + seed, across * 0.28);
                     0.40 + 0.60 * (0.5 + 0.5 * ((s * 5.2 + along * 0.01) * 6.283).sin()).powf(1.6)
                 };
-                let density = (0.55 + 0.55 * smoke_n)
-                    * (0.50 + 0.50 * wisps)
-                    * stream
-                    * (0.55 + 0.50 * tip);
+                let density =
+                    (0.55 + 0.55 * smoke_n) * (0.50 + 0.50 * wisps) * stream * (0.55 + 0.50 * tip);
                 let fade = tip.powf(1.25) * smoke_d * alpha * dust_w * cfg.dust_opacity;
                 let smoke = envelope * fade * density;
                 let dcol = lerp3(dust_lo, dust_hi, t.powf(0.85) * (0.45 + 0.55 * dust_warm));
@@ -1236,11 +1267,7 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
                 let grain = 0.55 + 0.45 * fbm2(along * 0.09 + seed * 1.3, across * 0.22, 3);
                 let dust_fade = tip.powf(1.35) * smoke_d * alpha * 0.75 * dust_w * cfg.dust_opacity;
                 let dust = dust_lobe * dust_fade * grain * (0.70 + 0.30 * tip);
-                premul_add(
-                    &mut tail_px,
-                    dust_hi,
-                    (dust * 0.70).clamp(0.0, 1.0),
-                );
+                premul_add(&mut tail_px, dust_hi, (dust * 0.70).clamp(0.0, 1.0));
 
                 if dust_w > 0.55 {
                     let ac2 = across + center * 0.28 + 0.03 * along;
@@ -1293,14 +1320,11 @@ pub fn billboard_image(width: usize, height: usize, params: BillboardParams) -> 
 
                 // 3) Halo C₂/CN — alpha × c2_green (0 ⇒ pas de vert).
                 let t = (rn / gas_r.max(1.0)).clamp(0.0, 3.0);
-                let gas_fall = (-(t * t * 1.15)).exp() * (1.0 - (t / 2.4).clamp(0.0, 1.0)).powf(1.35);
-                let a_gas = (gas_fall
-                    * (0.42 + 0.70 * gas_i)
-                    * c2
-                    * alpha
-                    * coma_k
-                    * cfg.coma_opacity)
-                    .clamp(0.0, 0.72);
+                let gas_fall =
+                    (-(t * t * 1.15)).exp() * (1.0 - (t / 2.4).clamp(0.0, 1.0)).powf(1.35);
+                let a_gas =
+                    (gas_fall * (0.42 + 0.70 * gas_i) * c2 * alpha * coma_k * cfg.coma_opacity)
+                        .clamp(0.0, 0.72);
                 if a_gas > 1e-4 {
                     let gas_col = lerp3(gas_cyan, gas_emerald, 0.35 + 0.65 * c2);
                     layer_gas[idx] = gas_col[0] * a_gas;
@@ -1553,7 +1577,11 @@ mod tests {
         assert!(ztf.c2_green > 0.85, "ZTF gas-rich c2={}", ztf.c2_green);
         assert!(gz.c2_green < 0.25, "21P depleted c2={}", gz.c2_green);
         let neo = resolve_traits("C/2020 F3 (NEOWISE)");
-        assert!(neo.dust_warmth > 0.70, "NEOWISE dusty warmth={}", neo.dust_warmth);
+        assert!(
+            neo.dust_warmth > 0.70,
+            "NEOWISE dusty warmth={}",
+            neo.dust_warmth
+        );
         assert_eq!(palette_slot(&ztf) % 4, 0);
         assert_eq!(palette_slot(&gz) % 4, 1);
     }
@@ -1723,11 +1751,7 @@ mod tests {
             let w = img.width();
             let h = img.height();
             let cx = ((w as f32 - 1.0) * NUCLEUS_U) as usize;
-            let lit_col = |x: usize| {
-                (0..h)
-                    .filter(|&y| img.pixels[y * w + x].a() > 20)
-                    .count()
-            };
+            let lit_col = |x: usize| (0..h).filter(|&y| img.pixels[y * w + x].a() > 20).count();
             // Colonne la plus remplie à droite du noyau (= corps de queue).
             let (mid_x, lm) = (cx + 2..w)
                 .map(|x| (x, lit_col(x)))

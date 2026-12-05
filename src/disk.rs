@@ -68,8 +68,7 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
             }
         });
 
-    let mut img = RgbaImage::from_raw(size_u, size_u, raw)
-        .expect("buffer sized for RgbaImage");
+    let mut img = RgbaImage::from_raw(size_u, size_u, raw).expect("buffer sized for RgbaImage");
 
     if input.draw_axis {
         draw_axis(
@@ -202,7 +201,11 @@ fn over(front: [u8; 3], cover: f64, back: [u8; 3]) -> [u8; 3] {
         return front;
     }
     let mix = |a: u8, b: u8| (f64::from(a) * c + f64::from(b) * (1.0 - c)).round() as u8;
-    [mix(front[0], back[0]), mix(front[1], back[1]), mix(front[2], back[2])]
+    [
+        mix(front[0], back[0]),
+        mix(front[1], back[1]),
+        mix(front[2], back[2]),
+    ]
 }
 
 /// Première intersection (côté observateur) d'un rayon orthographique avec le sphéroïde.
@@ -622,7 +625,10 @@ mod tests {
         assert!(j > 4, "l'anneau de Jupiter doit rester devinable, luma {j}");
         assert!(j < 40, "l'anneau de Jupiter est trop clair, luma {j}");
         assert!(s > 120, "l'anneau B de Saturne, luma {s}");
-        assert!(j * 4 < s, "Jupiter {j} devrait être bien plus sombre que Saturne {s}");
+        assert!(
+            j * 4 < s,
+            "Jupiter {j} devrait être bien plus sombre que Saturne {s}"
+        );
     }
 
     #[test]

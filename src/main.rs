@@ -14,6 +14,7 @@ mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
 mod ephemeris;
+mod jgrs;
 mod moon_panel;
 mod panel;
 mod planet_view_window;
@@ -88,6 +89,11 @@ impl DubPlanetar {
 
 impl eframe::App for DubPlanetar {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let jd = ephemeris::julian_day_utc(self.observation.when.with_timezone(&chrono::Utc));
+        if jgrs::prime(jd) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let entries: Vec<(&'static str, &'static str)> = self
             .panels
             .iter()
@@ -109,8 +115,7 @@ impl eframe::App for DubPlanetar {
         let id = self.panels[self.current].id();
         let sky = if id == "solar-system"
             || lock_view
-            || (self.observation.real_vision
-                && matches!(id, "planets-scale" | "moon" | "soleil"))
+            || (self.observation.real_vision && matches!(id, "planets-scale" | "moon" | "soleil"))
         {
             Color32::BLACK
         } else {

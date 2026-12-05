@@ -105,9 +105,7 @@ pub fn start_background_load(store: CometStore) {
 fn load_catalog() -> CatalogStatus {
     match ensure_text() {
         Ok(text) => match parse_cometels(&text) {
-            Ok(comets) if !comets.is_empty() => {
-                CatalogStatus::Ready(apply_orbit_overrides(comets))
-            }
+            Ok(comets) if !comets.is_empty() => CatalogStatus::Ready(apply_orbit_overrides(comets)),
             Ok(_) => CatalogStatus::Failed("catalogue comètes vide".into()),
             Err(err) => CatalogStatus::Failed(err),
         },
@@ -395,7 +393,10 @@ fn download_url(url: &str) -> Result<String, String> {
     // En-têtes HTTP = ASCII strict (ureq refuse autrement).
     let response = ureq::get(url)
         .timeout(DOWNLOAD_TIMEOUT)
-        .set("User-Agent", "dubPlanetar/1.0 (comet catalog; MPC AllCometEls)")
+        .set(
+            "User-Agent",
+            "dubPlanetar/1.0 (comet catalog; MPC AllCometEls)",
+        )
         .call()
         .map_err(|err| simplify_ureq_err(err))?;
     let mut bytes = Vec::new();
@@ -702,7 +703,11 @@ C.53P010 -146 06 28 0.43 1.00 261 330 71 C/-146 P1 31, 257
     CJ65S01b  1965 11 20.4995  0.009002  0.999908    7.2465   85.4801  144.9353  20220809             C/1965 S1-B (Ikeya-Seki)                                  72, 1170
 ";
         let parsed = parse_cometels(sample).expect("parse");
-        assert_eq!(parsed.len(), 7, "toutes les lignes historiques doivent parser");
+        assert_eq!(
+            parsed.len(),
+            7,
+            "toutes les lignes historiques doivent parser"
+        );
         let cat = apply_orbit_overrides(parsed);
 
         let cases: [(&str, i32, u32, f64, &str); 6] = [

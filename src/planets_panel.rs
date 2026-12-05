@@ -73,6 +73,8 @@ struct RasterKey {
     viewpoint: Viewpoint,
     /// Trait bleu de l'axe du pôle.
     axis: bool,
+    /// Longitude JGRS reçue. 0 hors Jupiter.
+    grs_gen: u64,
 }
 
 impl Panel for PlanetsPanel {
@@ -249,6 +251,11 @@ impl PlanetsPanel {
                 stamp,
                 viewpoint,
                 axis: show_axis,
+                grs_gen: if *body == Body::Jupiter {
+                    crate::jgrs::generation()
+                } else {
+                    0
+                },
             };
             let grade = if real {
                 Some(vision::gain_for(*body, app, jd))
@@ -266,8 +273,7 @@ impl PlanetsPanel {
                         || cached.grade_q != grade_q
                         || cached.glare_q != glare_q
                     {
-                        let color =
-                            finish_planet(&cached.north_up, north_down, grade, *body, mag);
+                        let color = finish_planet(&cached.north_up, north_down, grade, *body, mag);
                         cached.texture.set(color, egui::TextureOptions::LINEAR);
                         cached.north_down = north_down;
                         cached.grade_q = grade_q;
@@ -421,12 +427,7 @@ fn finish_planet(
     if grade.is_some() {
         vision::eyepiece(&mut color);
         if let Some(mag) = magnitude {
-            vision::apply_disk_glare(
-                &mut color,
-                vision::body_glare_scale(mag),
-                None,
-                None,
-            );
+            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
         }
     }
     color

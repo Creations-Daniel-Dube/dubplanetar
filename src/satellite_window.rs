@@ -55,6 +55,8 @@ struct DiskKey {
     radius_px: i32,
     stamp: Option<(u64, u64)>,
     axis: bool,
+    /// Longitude JGRS reçue. 0 hors Jupiter.
+    grs_gen: u64,
 }
 
 struct Cached {
@@ -303,15 +305,7 @@ impl SatelliteWindow {
                 if let Some(key) = self.pending.clone() {
                     if key.axis == show_axis {
                         self.install(
-                            ctx,
-                            key,
-                            gain_q,
-                            gain,
-                            real,
-                            north_down,
-                            planet,
-                            magnitude,
-                            done.image,
+                            ctx, key, gain_q, gain, real, north_down, planet, magnitude, done.image,
                         );
                     }
                 }
@@ -324,19 +318,18 @@ impl SatelliteWindow {
             radius_px,
             stamp,
             axis: show_axis,
+            grs_gen: if planet == Body::Jupiter {
+                crate::jgrs::generation()
+            } else {
+                0
+            },
         };
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
                 if cached.north_down != north_down || cached.gain_q != gain_q || cached.real != real
                 {
-                    let color = grade_disk(
-                        &cached.north_up,
-                        gain,
-                        real,
-                        north_down,
-                        planet,
-                        magnitude,
-                    );
+                    let color =
+                        grade_disk(&cached.north_up, gain, real, north_down, planet, magnitude);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                     cached.gain_q = gain_q;
@@ -649,7 +642,13 @@ impl SatelliteWindow {
             96,
         );
         let color = if real {
-            vision::present_disk(&image, false, Some(gain), vision::Cast::Neutral, vision::Glare::None)
+            vision::present_disk(
+                &image,
+                false,
+                Some(gain),
+                vision::Cast::Neutral,
+                vision::Glare::None,
+            )
         } else {
             let tinted = tint_disk(&image, gain);
             egui::ColorImage::from_rgba_unmultiplied(

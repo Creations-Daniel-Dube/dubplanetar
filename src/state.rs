@@ -103,6 +103,7 @@ pub enum Playback {
 /// Unité du saut d'animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepUnit {
+    Hours,
     Days,
     Months,
     Years,
@@ -111,6 +112,7 @@ pub enum StepUnit {
 impl StepUnit {
     pub fn label(self) -> &'static str {
         match self {
+            StepUnit::Hours => "Heures",
             StepUnit::Days => "Jours",
             StepUnit::Months => "Mois",
             StepUnit::Years => "Années",
@@ -119,6 +121,7 @@ impl StepUnit {
 
     pub fn max_amount(self) -> i32 {
         match self {
+            StepUnit::Hours => 24,
             StepUnit::Days => 365,
             StepUnit::Months => 12,
             StepUnit::Years => 10,
