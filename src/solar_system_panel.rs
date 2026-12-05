@@ -32,8 +32,7 @@ const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
 /// Plus sombre / transparent que `ORBIT` : le faisceau de comètes ne doit pas masquer les planètes.
-const COMET_ORBIT: egui::Color32 =
-        egui::Color32::from_rgba_unmultiplied_const(48, 72, 95, 70);
+const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(48, 72, 95, 70);
 const COMET_LABEL: egui::Color32 = egui::Color32::from_rgb(110, 155, 175);
 const COMET_BANNER: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 const COMET_BANNER_TEXT: egui::Color32 = egui::Color32::from_rgb(20, 20, 10);
@@ -59,7 +58,7 @@ const SUN_STAR_CORE: usize = 14;
 /// Distance de référence à luminosité = 1 (échelle Terre).
 const SUN_STAR_DIST_AU: f64 = 1.0;
 /// Défaut du curseur « Luminosité Soleil » — à ajuster selon vos préférences.
-const SUN_BRIGHTNESS_DEFAULT: f32 = 1.0;
+const SUN_BRIGHTNESS_DEFAULT: f32 = 5.0;
 const SUN_BRIGHTNESS_MIN: f32 = 0.2;
 const SUN_BRIGHTNESS_MAX: f32 = 8.0;
 
@@ -139,6 +138,10 @@ struct CachedDisc {
     look_q: [i16; 3],
     light_q: [i16; 3],
     day: i64,
+    /// Minute affichée. Seul Jupiter s'en sert : sa tache tourne dans la journée.
+    minute: i64,
+    /// Génération JGRS. Change quand la longitude du jour arrive.
+    grs_gen: u64,
     stamp: Option<(u64, u64)>,
     /// Côté raster quantifié (réduit les rebuilds pendant le zoom continu).
     side_q: u16,
@@ -393,14 +396,12 @@ impl Panel for SolarSystemPanel {
         let px_per_au = (side / FIELD_AU) * self.zoom;
 
         // Rotation : bouton droit.
-        if response.hovered()
-            && ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
+        if response.hovered() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
         {
             let delta = ui.input(|i| i.pointer.delta());
             self.yaw += f64::from(delta.x) * 0.008;
             // Souris vers le haut (delta.y < 0) : on bascule du pôle nord vers la tranche.
-            self.pitch =
-                (self.pitch - f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
+            self.pitch = (self.pitch - f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.dragged_by(egui::PointerButton::Primary) && px_per_au > 0.0 {
             let delta = response.drag_delta();
@@ -549,7 +550,11 @@ impl Panel for SolarSystemPanel {
             });
         }
         // depth = p·look : plus grand = plus loin le long de la vue → peindre loin d'abord.
-        markers.sort_by(|a, b| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal));
+        markers.sort_by(|a, b| {
+            b.depth
+                .partial_cmp(&a.depth)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         for m in &markers {
             if let Some(body) = m.body {
@@ -772,11 +777,10 @@ impl SolarSystemPanel {
                 self.visible_comets = comet_ephemeris::filter_visible(all, jd);
                 self.comet_orbits.clear();
                 for c in &self.visible_comets {
-                    self.comet_orbits
-                        .insert(
-                            c.designation.clone(),
-                            comet_ephemeris::sample_orbit(c, COMET_ORBIT_SAMPLES),
-                        );
+                    self.comet_orbits.insert(
+                        c.designation.clone(),
+                        comet_ephemeris::sample_orbit(c, COMET_ORBIT_SAMPLES),
+                    );
                 }
                 self.visible_day = Some(day);
             }
@@ -787,7 +791,11 @@ impl SolarSystemPanel {
 
     fn ensure_sun(&mut self, ctx: &egui::Context) {
         let brightness_q = (self.sun_brightness * 100.0).round() as i32;
-        if self.sun.as_ref().is_some_and(|s| s.brightness_q == brightness_q) {
+        if self
+            .sun
+            .as_ref()
+            .is_some_and(|s| s.brightness_q == brightness_q)
+        {
             return;
         }
         // Plus la luminosité est haute, plus la distance effective est faible → glare ↑.
@@ -799,11 +807,7 @@ impl SolarSystemPanel {
             sun.texture.set(image, egui::TextureOptions::LINEAR);
             sun.brightness_q = brightness_q;
         } else {
-            let texture = ctx.load_texture(
-                "solar-sun-star",
-                image,
-                egui::TextureOptions::LINEAR,
-            );
+            let texture = ctx.load_texture("solar-sun-star", image, egui::TextureOptions::LINEAR);
             self.sun = Some(CachedSun {
                 brightness_q,
                 texture,
@@ -842,12 +846,19 @@ impl SolarSystemPanel {
         let stamp = self.maps.get(&body).and_then(|m| m.stamp);
         let extent = bodies::outer_radius(body.ring_zones()).max(1.0);
         let side_q = quantize_disc_side(display_diam_px, extent);
+        let (minute, grs_gen) = if body == Body::Jupiter {
+            ((jd * 1440.0).round() as i64, crate::jgrs::generation())
+        } else {
+            (0, 0)
+        };
         let need = match self.discs.get(&body) {
             None => true,
             Some(c) => {
                 c.light_q != light_q
                     || c.look_q != look_q
                     || c.day != day
+                    || c.minute != minute
+                    || c.grs_gen != grs_gen
                     || c.stamp != stamp
                     || c.side_q != side_q
             }
@@ -867,6 +878,8 @@ impl SolarSystemPanel {
                 cached.light_q = light_q;
                 cached.look_q = look_q;
                 cached.day = day;
+                cached.minute = minute;
+                cached.grs_gen = grs_gen;
                 cached.stamp = stamp;
                 cached.side_q = side_q;
             } else {
@@ -877,6 +890,8 @@ impl SolarSystemPanel {
                         look_q,
                         light_q,
                         day,
+                        minute,
+                        grs_gen,
                         stamp,
                         side_q,
                         texture,
@@ -954,10 +969,11 @@ fn render_map_disc(
     let pnz = pole_ecl.dot(toward_cam) as f32;
     let pole_len = (pnx * pnx + pny * pny + pnz * pnz).sqrt().max(1e-6);
     let (pnx, pny, pnz) = (pnx / pole_len, pny / pole_len, pnz / pole_len);
-    // Éclairage des anneaux : face tournée vers la caméra × Soleil.
-    let ring_illum = (pnz.signum() * (pnx * lx + pny * ly + pnz * lz))
+    // Éclairage de face (incidence Soleil / plan). Abs : les deux faces restent
+    // lisibles ; l'ombre portée crée le vrai contraste jour / nuit.
+    let ring_face = (pnz.signum() * (pnx * lx + pny * ly + pnz * lz))
         .abs()
-        .clamp(0.08, 1.0);
+        .clamp(0.0, 1.0);
 
     for y in 0..full {
         for x in 0..full {
@@ -983,7 +999,8 @@ fn render_map_disc(
                     let t = (edge / 0.18).clamp(0.0, 1.0);
                     t * t * (3.0 - 2.0 * t)
                 };
-                let n_ecl = cam.right * f64::from(sx) + cam.up * f64::from(-sy)
+                let n_ecl = cam.right * f64::from(sx)
+                    + cam.up * f64::from(-sy)
                     + toward_cam * f64::from(sz);
                 let [ar, ag, ab] = match map {
                     Some(tex) => sample_map_texture(tex, orientation, n_ecl, lon_off),
@@ -1004,18 +1021,21 @@ fn render_map_disc(
                 continue;
             }
             // Intersection rayon orthographique ↔ plan des anneaux.
-            let (rho, ring_a) = if pnz.abs() < 1e-3 {
+            let (rho, ring_z, ring_a) = if pnz.abs() < 1e-3 {
                 // Presque par la tranche : fine ligne dans le plan projeté.
                 let dist = (pnx * sx + pny * sy).abs();
                 if dist > 0.08 {
                     continue;
                 }
                 let rho = (sx * sx + sy * sy).sqrt();
-                (rho, 0.85)
+                // Point 3D ≈ projection sur le plan (pour l'ombre portée).
+                let n_dot = pnx * sx + pny * sy;
+                let rz = -n_dot * pnz;
+                (rho, rz, 0.85)
             } else {
                 let z = -(pnx * sx + pny * sy) / pnz;
                 let rho = (sx * sx + sy * sy + z * z).sqrt();
-                (rho, 0.92)
+                (rho, z, 0.92)
             };
             let Some(zone) = zones
                 .iter()
@@ -1024,9 +1044,13 @@ fn render_map_disc(
                 continue;
             };
             let b = zone.brightness as f32;
-            // Pas de plancher à 0,05 : il relevait Jupiter, Uranus et Neptune
-            // au même éclat qu'un anneau déjà bien visible.
-            let lit = (ring_illum * b).clamp(0.0, 1.0);
+            // Ombre de la planète sur les anneaux → secteur nuit, comme le globe.
+            let lit = if ring_point_in_shadow(sx, sy, ring_z, lx, ly, lz) {
+                0.08 * b
+            } else {
+                (0.08 + 0.92 * ring_face) * b
+            }
+            .clamp(0.0, 1.0);
             rgb[o] = RING_RGB[0] * lit;
             rgb[o + 1] = RING_RGB[1] * lit;
             rgb[o + 2] = RING_RGB[2] * lit;
@@ -1047,6 +1071,23 @@ fn render_map_disc(
         rgba.push(a);
     }
     egui::ColorImage::from_rgba_unmultiplied([full, full], &rgba)
+}
+
+/// Ombre cylindrique du globe (rayon 1) sur un point d'anneau, espace caméra/lumière.
+fn ring_point_in_shadow(px: f32, py: f32, pz: f32, lx: f32, ly: f32, lz: f32) -> bool {
+    // Rayon point → Soleil : P + t L. Intersection avec la sphère unité.
+    let a = lx * lx + ly * ly + lz * lz;
+    if a < 1e-12 {
+        return false;
+    }
+    let b = 2.0 * (px * lx + py * ly + pz * lz);
+    let c = px * px + py * py + pz * pz - 1.0;
+    let disc = b * b - 4.0 * a * c;
+    if disc <= 0.0 {
+        return false;
+    }
+    let t_far = (-b + disc.sqrt()) / (2.0 * a);
+    t_far > 1e-3
 }
 
 fn sample_map_texture(
@@ -1194,28 +1235,33 @@ fn box_blur_mono(buf: &mut [f32], w: usize, h: usize, radius: i32) {
 }
 
 fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
+    // Telluriques : vrai ratio entre elles (réf. Terre), réduites vs Jupiter
+    // pour le cadrage d'ouverture. Géantes : bases figées (carte non linéaire).
+    const EARTH_BASE_PX: f32 = 5.0;
     let base = match body {
-        Body::Mercury => 7.0,
-        Body::Venus => 9.0,
-        Body::Earth => 9.5,
-        Body::Mars => 8.0,
+        Body::Mercury | Body::Venus | Body::Earth | Body::Mars => {
+            let earth_eq = Body::Earth.radii_km().0;
+            let eq = body.radii_km().0;
+            EARTH_BASE_PX * (eq / earth_eq) as f32
+        }
         Body::Jupiter => 18.0,
         Body::Saturn => 16.0,
         Body::Uranus => 12.0,
         Body::Neptune => 11.5,
         Body::Moon => 6.0,
     };
-    let globe = (base * size_scale as f32).clamp(5.0, 400.0);
+    // Plancher bas : un clamp à 5 px écrasait Mercure/Mars au zoom initial.
+    let globe = (base * size_scale as f32).clamp(1.5, 400.0);
     // Inclure les anneaux dans le rayon d'affichage (globe inchangé dans la texture).
     let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
     // Diamètre max ≈ DISC_RASTER_MAX pour rester net (pas d'upscale flou).
-    (globe * extent).clamp(5.0, (DISC_RASTER_MAX as f32) * 0.5)
+    (globe * extent).clamp(1.5, (DISC_RASTER_MAX as f32) * 0.5)
 }
 
 fn hit_sun(pointer: egui::Pos2, markers: &[Marker]) -> bool {
-    markers.iter().any(|m| {
-        m.body.is_none() && pointer.distance(m.screen) <= m.radius.max(14.0) + 6.0
-    })
+    markers
+        .iter()
+        .any(|m| m.body.is_none() && pointer.distance(m.screen) <= m.radius.max(14.0) + 6.0)
 }
 
 fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
@@ -1242,9 +1288,7 @@ fn hit_comet(pointer: egui::Pos2, markers: &[CometMarker]) -> Option<String> {
         let d = pointer.distance(m.screen);
         let hit_r = m.radius.max(12.0) + 6.0;
         if d <= hit_r {
-            let closer = best
-                .as_ref()
-                .is_none_or(|(_, _, depth)| m.depth <= *depth);
+            let closer = best.as_ref().is_none_or(|(_, _, depth)| m.depth <= *depth);
             if closer {
                 best = Some((m.designation.clone(), d, m.depth));
             }
@@ -1460,14 +1504,8 @@ fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_au: f64) {
     let x1 = x0 + len;
     let stroke = egui::Stroke::new(1.5, DIM);
     painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], stroke);
-    painter.line_segment(
-        [egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 4.0)],
-        stroke,
-    );
+    painter.line_segment([egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)], stroke);
+    painter.line_segment([egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 4.0)], stroke);
     let label = if best >= 1.0 {
         format!("{best:.0} UA")
     } else {
@@ -1547,6 +1585,43 @@ mod tests {
         assert!(
             toward > away + 40,
             "vertical: Soleil {toward} vs nuit {away}"
+        );
+    }
+
+    #[test]
+    fn saturn_rings_cast_planet_shadow() {
+        // Soleil à droite : anneau B éclairé à droite, ombre portée à gauche.
+        let cam = Camera::from_angles(0.0, -FRAC_PI_2);
+        let pos = Vec3::new(-1.0, 0.0, 0.0);
+        // Quasi face-on + légère inclinaison (N·L > 0) sans faire sortir ρ de B.
+        let z = Vec3::new(0.22, 0.0, 0.975_5).normalized();
+        let x = Vec3::new(0.0, 1.0, 0.0);
+        let y = z.cross(x).normalized();
+        let orientation = Orientation {
+            x_axis: x,
+            y_axis: y,
+            z_axis: z,
+            to_observer: Vec3::new(0.0, 0.0, 1.0),
+            to_sun: (-pos).normalized(),
+        };
+        let img = render_map_disc(
+            Body::Saturn,
+            light_dir_cam(pos, &cam),
+            &cam,
+            &orientation,
+            None,
+            256,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let extent = bodies::outer_radius(Body::Saturn.ring_zones());
+        let globe_r = (256.0_f32 * 0.5 - 0.5) / extent as f32;
+        let d = (1.70 * globe_r).round() as usize;
+        let day = luma_at(&img, cx + d, cy);
+        let night = luma_at(&img, cx - d, cy);
+        assert!(
+            day > night + 25,
+            "anneaux: jour {day} vs ombre {night} (d={d})"
         );
     }
 }

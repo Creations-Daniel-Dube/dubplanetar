@@ -31,7 +31,12 @@ const TAXONOMY: &[TaxonomyEntry] = &[
         class: CompositionClass::CarbonChainDepleted,
     },
     TaxonomyEntry {
-        needles: &["31p/", "31p ", "schwassmann-wachmann 2", "schwassmann–wachmann 2"],
+        needles: &[
+            "31p/",
+            "31p ",
+            "schwassmann-wachmann 2",
+            "schwassmann–wachmann 2",
+        ],
         class: CompositionClass::CarbonChainDepleted,
     },
     TaxonomyEntry {
@@ -43,7 +48,12 @@ const TAXONOMY: &[TaxonomyEntry] = &[
         class: CompositionClass::CarbonChainDepleted,
     },
     TaxonomyEntry {
-        needles: &["73p/", "73p ", "schwassmann-wachmann 3", "schwassmann–wachmann 3"],
+        needles: &[
+            "73p/",
+            "73p ",
+            "schwassmann-wachmann 3",
+            "schwassmann–wachmann 3",
+        ],
         class: CompositionClass::CarbonChainDepleted,
     },
     TaxonomyEntry {
@@ -170,9 +180,7 @@ fn haystack_matches(hay: &str, needle: &str) -> bool {
         .or_else(|| needle.strip_suffix(' '))
         .filter(|t| {
             t.ends_with('p')
-                && t[..t.len() - 1]
-                    .chars()
-                    .all(|c| c.is_ascii_digit())
+                && t[..t.len() - 1].chars().all(|c| c.is_ascii_digit())
                 && !t[..t.len() - 1].is_empty()
         });
     if let Some(token) = numbered {
@@ -187,8 +195,8 @@ fn numbered_p_token(hay: &str, token: &str) -> bool {
         let i = start + rel;
         let left_ok = i == 0 || !hay.as_bytes()[i - 1].is_ascii_digit();
         let end = i + token.len();
-        let right_ok = end >= hay.len()
-            || matches!(hay.as_bytes()[end], b'/' | b' ' | b')' | b'-' | b'|');
+        let right_ok =
+            end >= hay.len() || matches!(hay.as_bytes()[end], b'/' | b' ' | b')' | b'-' | b'|');
         if left_ok && right_ok {
             return true;
         }

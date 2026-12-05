@@ -36,6 +36,8 @@ struct RasterKey {
     radius_px: i32,
     stamp: Option<(u64, u64)>,
     axis: bool,
+    /// Longitude JGRS reçue. 0 hors Jupiter.
+    grs_gen: u64,
 }
 
 struct Cached {
@@ -218,6 +220,11 @@ impl PlanetViewWindow {
             radius_px,
             stamp,
             axis: show_axis,
+            grs_gen: if body == Body::Jupiter {
+                crate::jgrs::generation()
+            } else {
+                0
+            },
         };
         let grade = if real {
             Some(vision::gain_for(body, app, jd))
@@ -344,12 +351,7 @@ fn finish_planet(
     if grade.is_some() {
         vision::eyepiece(&mut color);
         if let Some(mag) = magnitude {
-            vision::apply_disk_glare(
-                &mut color,
-                vision::body_glare_scale(mag),
-                None,
-                None,
-            );
+            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
         }
     }
     color

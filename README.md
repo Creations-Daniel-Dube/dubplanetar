@@ -228,7 +228,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 - Un seul instant à la fois (pas de comparaison entre plusieurs dates).
 - Les comètes viennent du catalogue MPC courant (éléments képlériens deux-corps, sans forces non-gravitationnelles). Pas d'astéroïdes. Les satellites montrés sont les plus lumineux de chaque planète ; Neptune n'affiche que Triton.
 - Leur place est celle d'un atlas amateur (environ une minute d'arc), pas une éphéméride de sonde.
-- Les photos des planètes et de la Lune sont des cartes fixes : pas de météo, pas de taches en évolution sur Jupiter, etc.
+- Les photos des planètes et de la Lune sont des cartes fixes, sans météo. Sur Jupiter, la Grande Tache rouge suit sa longitude Système II (service JGRS de l'IMCCE) ; le reste de la photo ne change pas. Sans réseau, la dernière longitude enregistrée sert, sinon une dérive de secours.
 - L'image du Soleil est le dernier cliché du filtre choisi disponible au moment du téléchargement (souvent différé de quelques minutes), pas une reconstitution pour une date passée. Depuis une autre planète, cette photo ne tourne pas pour montrer l'hémisphère solaire qui lui fait face.
 - L'éclairage du relief lunaire accentue les pentes ; il ne calcule pas les ombres profondes dans les cratères.
 - Le grossissement de la Lune et du Soleil ne descend pas sous la taille d'ouverture. Très poussé, il adoucit l'image : il n'ajoute pas de détails absents de la carte lunaire ou de la photo SDO.
@@ -460,7 +460,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 - One instant at a time (no multi-date comparison).
 - Comets use the current MPC catalog (two-body Kepler elements; no non-gravitational forces). No asteroids. The moons shown are the brightest of each planet; Neptune shows only Triton.
 - Their places are amateur-atlas accuracy (about one arcminute), not a spacecraft ephemeris.
-- Planet and Moon textures are static; no weather or evolving surface features.
+- Planet and Moon textures are static, with no weather. On Jupiter the Great Red Spot follows its System II longitude (IMCCE JGRS service); the rest of the photo does not change. Offline, the last saved longitude is used, or a fallback drift.
 - The Sun picture is the latest frame for the chosen filter at download time (often a few minutes behind), not a reconstruction for a past date. From another planet, that photo does not rotate to the solar hemisphere facing that planet.
 - Lunar bump shading exaggerates slopes; it does not model deep crater shadowing.
 - Moon and Sun magnification cannot go below the opening size. Pushed far, it softens the picture: it does not add detail that is not in the lunar map or the SDO photo.

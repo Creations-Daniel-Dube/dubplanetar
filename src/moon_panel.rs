@@ -165,7 +165,11 @@ impl Panel for MoonPanel {
             self.wheel_at = None;
         }
         // Tant que la molette tourne, le raster reste sur l'image affichée.
-        let raster_zoom = if gesturing { self.shown_zoom } else { self.zoom };
+        let raster_zoom = if gesturing {
+            self.shown_zoom
+        } else {
+            self.zoom
+        };
 
         let real = observation.real_vision;
 
@@ -677,7 +681,12 @@ fn reset_zoom_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
     )
 }
 
-fn place_reset_button(ui: &mut egui::Ui, rect: egui::Rect, zoom: &mut f64, pan: &mut egui::Vec2) -> bool {
+fn place_reset_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    zoom: &mut f64,
+    pan: &mut egui::Vec2,
+) -> bool {
     let mut clicked = false;
     let enabled = (*zoom - 1.0).abs() > 1.0e-3 || pan.length_sq() > 1.0e-6;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -820,7 +829,8 @@ mod tests {
         assert!(disk_fits(capped));
         assert!(!disk_fits(capped + 1));
         assert!(
-            (f64::from(capped) * Body::Moon.canvas_extent() * 2.0 + 2.0) <= f64::from(MAX_SIDE) + 1.0,
+            (f64::from(capped) * Body::Moon.canvas_extent() * 2.0 + 2.0)
+                <= f64::from(MAX_SIDE) + 1.0,
             "plafond {capped} vs MAX_SIDE {MAX_SIDE}"
         );
     }
@@ -850,9 +860,7 @@ mod tests {
         let base = moon_radius_px(room, diam);
         let field = 900.0_f32;
         let glare = 0.4_f32;
-        let at = |zoom: f64| {
-            preview_limb_pts(true, base, zoom, room, diam, field, 1.0, 1.0, glare)
-        };
+        let at = |zoom: f64| preview_limb_pts(true, base, zoom, room, diam, field, 1.0, 1.0, glare);
         let normal = disk_radius_pts(base, 1.0, 1.0);
         let real = at(1.0);
         assert!(real > 8.0, "{real}");

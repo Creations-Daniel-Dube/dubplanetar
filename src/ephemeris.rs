@@ -3,6 +3,7 @@
 //! VSOP87A donne des coordonnées écliptiques J2000. Une itération de temps de lumière
 //! place la planète au moment où la lumière que l'on reçoit en est partie.
 //! L'axe et le méridien suivent le rapport IAU WGCCRE 2015 (termes principaux).
+//! Jupiter aligne la carte des nuages sur le Système II et la Grande Tache rouge.
 //! L'origine est la Terre, sauf si un autre `Viewpoint` est demandé. La Lune reste
 //! toujours vue de la Terre.
 
@@ -214,6 +215,21 @@ fn ra_dec_to_vec(ra: f64, dec: f64) -> Vec3 {
     Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin())
 }
 
+/// Centre de l'ovale sur `jupiter.jpg` : x = 1328 / 2048.
+const JUPITER_GRS_MAP_U: f64 = 1_328.0 / 2_048.0;
+/// Longitude est de cette colonne quand le décalage de carte est nul.
+const JUPITER_GRS_MAP_EAST_DEG: f64 = JUPITER_GRS_MAP_U * 360.0;
+/// Méridien Système II. Calé pour que la longitude ouest sous la Terre égale `SEP long`.
+const JUPITER_W_II_AT_J2000: f64 = 2_924.107_738;
+const JUPITER_W_II_RATE: f64 = 870.269_953_3;
+
+/// `W` de la carte : la colonne de la tache porte la longitude ouest `grs_west_deg`.
+fn jupiter_map_w(jd: f64, grs_west_deg: f64) -> f64 {
+    let d = jd - J2000_JD;
+    let w_ii = JUPITER_W_II_AT_J2000 + JUPITER_W_II_RATE * d;
+    w_ii - grs_west_deg - JUPITER_GRS_MAP_EAST_DEG
+}
+
 /// `(α0, δ0, W)` en degrés. `d` et `T` comptés depuis J2000.
 fn rotational_elements(body: Body, jd: f64) -> (f64, f64, f64) {
     let d = jd - J2000_JD;
@@ -235,11 +251,14 @@ fn rotational_elements(body: Body, jd: f64) -> (f64, f64, f64) {
                 176.049_863 + 350.891_982_443_297 * d + 0.584_542 * deg_sin(c),
             )
         }
-        Body::Jupiter => (
-            268.056_595 - 0.006_499 * t,
-            64.495_303 + 0.002_413 * t,
-            284.95 + 870.536 * d,
-        ),
+        Body::Jupiter => {
+            let grs = crate::jgrs::longitude_deg(jd);
+            (
+                268.056_595 - 0.006_499 * t,
+                64.495_303 + 0.002_413 * t,
+                jupiter_map_w(jd, grs),
+            )
+        }
         Body::Saturn => (
             40.589 - 0.036 * t,
             83.537 - 0.004 * t,
@@ -840,6 +859,85 @@ mod tests {
         assert!((0.0..=1.0).contains(&app.illuminated));
         assert!((app.orientation.to_observer.length() - 1.0).abs() < 1e-9);
         assert!((app.orientation.to_sun.length() - 1.0).abs() < 1e-9);
+    }
+
+    fn sub_observer_west_deg(app: &Appearance) -> f64 {
+        let o = &app.orientation;
+        let east = o
+            .to_observer
+            .dot(o.y_axis)
+            .atan2(o.to_observer.dot(o.x_axis))
+            .to_degrees();
+        (-east).rem_euclid(360.0)
+    }
+
+    fn center_map_u(app: &Appearance) -> f64 {
+        let o = &app.orientation;
+        let east = o
+            .to_observer
+            .dot(o.y_axis)
+            .atan2(o.to_observer.dot(o.x_axis));
+        (east / std::f64::consts::TAU).rem_euclid(1.0)
+    }
+
+    fn angle_error_deg(got: f64, expected: f64) -> f64 {
+        let d = (got - expected).rem_euclid(360.0);
+        if d > 180.0 { d - 360.0 } else { d }
+    }
+
+    #[test]
+    fn jupiter_system_ii_matches_jgrs_central_meridian() {
+        // Décalage de carte annulé : la longitude ouest sous la Terre est le Système II.
+        let samples = [
+            (2024, 6, 1, 4, 46, 2, 56.1554),
+            (2024, 6, 1, 12, 0, 0, 318.3578),
+            (2026, 12, 4, 4, 47, 42, 104.2492),
+            (2026, 12, 4, 12, 0, 0, 5.5260),
+        ];
+        for (y, mo, d, h, mi, s, sep) in samples {
+            let dt = Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap();
+            let west = crate::jgrs::with_longitude(-JUPITER_GRS_MAP_EAST_DEG, || {
+                sub_observer_west_deg(&appearance(Body::Jupiter, julian_day_utc(dt)))
+            });
+            let err = angle_error_deg(west, sep);
+            assert!(
+                err.abs() < 0.2,
+                "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02} ouest {west:.3}°, SEP {sep:.3}°, écart {err:.3}°"
+            );
+        }
+    }
+
+    #[test]
+    fn great_red_spot_column_is_centered_at_transit() {
+        let transits = [
+            (2024, 6, 1, 4, 46, 2, 56.1581),
+            (2026, 12, 4, 4, 47, 42, 104.2517),
+        ];
+        for (y, mo, d, h, mi, s, grs) in transits {
+            let dt = Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap();
+            let u = crate::jgrs::with_longitude(grs, || {
+                center_map_u(&appearance(Body::Jupiter, julian_day_utc(dt)))
+            });
+            let err_deg = angle_error_deg(u * 360.0, JUPITER_GRS_MAP_U * 360.0);
+            assert!(
+                err_deg.abs() < 0.5,
+                "{y:04}-{mo:02}-{d:02} colonne {u:.5}, attendue {:.5}, écart {err_deg:.3}°",
+                JUPITER_GRS_MAP_U
+            );
+        }
+    }
+
+    #[test]
+    fn great_red_spot_leaves_the_meridian_later_the_same_day() {
+        let dt = Utc.with_ymd_and_hms(2024, 6, 1, 12, 0, 0).unwrap();
+        let u = crate::jgrs::with_longitude(56.1637, || {
+            center_map_u(&appearance(Body::Jupiter, julian_day_utc(dt)))
+        });
+        let away = angle_error_deg(u * 360.0, JUPITER_GRS_MAP_U * 360.0).abs();
+        assert!(
+            away > 70.0,
+            "à 12 h la tache devrait avoir quitté le méridien, écart {away:.1}°"
+        );
     }
 
     #[test]

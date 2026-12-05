@@ -191,7 +191,9 @@ fn save_cache(filter: SunFilter, image: &RgbaImage) -> Result<(), String> {
 }
 
 fn load_cache(filter: SunFilter) -> Option<RgbaImage> {
-    image::open(cache_path(filter)).ok().map(|img| img.to_rgba8())
+    image::open(cache_path(filter))
+        .ok()
+        .map(|img| img.to_rgba8())
 }
 
 /// Carré du disque solaire. L'alpha vaut 0 en dehors du cercle.
@@ -263,11 +265,7 @@ fn disk_radius(source: &RgbaImage, center_x: f64, center_y: f64) -> Option<f64> 
         r += 1.0;
     }
     let radius = last?;
-    if radius < 16.0 {
-        None
-    } else {
-        Some(radius)
-    }
+    if radius < 16.0 { None } else { Some(radius) }
 }
 
 /// Canal le plus fort : l'hydrogène alpha est rouge, une luma verte le sous-estime.

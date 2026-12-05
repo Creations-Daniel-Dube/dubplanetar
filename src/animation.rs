@@ -135,7 +135,8 @@ pub fn apply_step(observation: &mut Observation) -> bool {
     }
 }
 
-/// Pas civil. L'heure et la minute restent. `None` si l'année sort de YEAR_MIN…YEAR_MAX.
+/// Pas civil. Pour jours/mois/années, l'heure et la minute restent.
+/// `None` si l'année sort de YEAR_MIN…YEAR_MAX.
 pub fn step_time(
     when: DateTime<Local>,
     amount: i32,
@@ -144,7 +145,15 @@ pub fn step_time(
 ) -> Option<DateTime<Local>> {
     let amount = amount.clamp(1, unit.max_amount());
     let delta = if backward { -amount } else { amount };
+    if unit == StepUnit::Hours {
+        let next = when.checked_add_signed(DateDuration::hours(i64::from(delta)))?;
+        if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&next.year()) {
+            return None;
+        }
+        return Some(state::truncate_minute(next));
+    }
     let (year, month, day) = match unit {
+        StepUnit::Hours => unreachable!(),
         StepUnit::Days => {
             let date = when
                 .date_naive()
@@ -203,7 +212,7 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
 
     let inner = rect.shrink2(egui::vec2(14.0, 6.0));
     const DATE_BLOCK_W: f32 = 560.0;
-    let split = (inner.right() - DATE_BLOCK_W).max(inner.left() + 520.0);
+    let split = (inner.right() - DATE_BLOCK_W).max(inner.left() + 620.0);
     let left_rect = egui::Rect::from_min_max(inner.min, egui::pos2(split - 12.0, inner.bottom()));
     let right_rect = egui::Rect::from_min_max(egui::pos2(split, inner.top()), inner.max);
 
@@ -217,14 +226,30 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     left.label(egui::RichText::new("Animation").size(16.0).color(TITLE));
     left.add_space(10.0);
 
-    if pill(&mut left, "Reculer", observation.playback == Playback::Backward).clicked() {
+    if pill(
+        &mut left,
+        "Reculer",
+        observation.playback == Playback::Backward,
+    )
+    .clicked()
+    {
         start(observation, Playback::Backward, left.ctx());
     }
-    if pill(&mut left, "Lecture", observation.playback == Playback::Forward).clicked() {
+    if pill(&mut left, "- 1 fois", false).clicked() {
+        once(observation, true);
+        left.ctx().request_repaint();
+    }
+    if pill(
+        &mut left,
+        "Lecture",
+        observation.playback == Playback::Forward,
+    )
+    .clicked()
+    {
         start(observation, Playback::Forward, left.ctx());
     }
-    if pill(&mut left, "1 fois", false).clicked() {
-        once(observation);
+    if pill(&mut left, "+ 1 fois", false).clicked() {
+        once(observation, false);
         left.ctx().request_repaint();
     }
     if pill(&mut left, "Arrêt", false).clicked() {
@@ -246,6 +271,7 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
         .selected_text(unit.label())
         .width(108.0)
         .show_ui(&mut left, |ui| {
+            ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
             ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
             ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
             ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
@@ -287,7 +313,11 @@ fn time_fields_rtl(ui: &mut egui::Ui, observation: &mut Observation) {
     let before = (hour, minute);
 
     // Ordre d'ajout RTL → affichage LTR : Heure | valeur | Minute | valeur.
-    ui.add(egui::DragValue::new(&mut minute).range(0u32..=59).speed(0.2));
+    ui.add(
+        egui::DragValue::new(&mut minute)
+            .range(0u32..=59)
+            .speed(0.2),
+    );
     ui.label(egui::RichText::new("Minute").color(LABEL));
     ui.add_space(8.0);
     ui.add(egui::DragValue::new(&mut hour).range(0u32..=23).speed(0.2));
@@ -313,7 +343,10 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
     });
 
     let local = state::format_local(observation.when);
-    let utc = format!("Heure locale  ·  UTC : {}", state::format_utc(observation.when));
+    let utc = format!(
+        "Heure locale  ·  UTC : {}",
+        state::format_utc(observation.when)
+    );
     let desired = egui::vec2(268.0, 48.0);
     let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
     response = response.on_hover_text("Double-cliquez pour changer la date");
@@ -346,8 +379,7 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
         calendar_popup(ui, &response, observation, &mut cal);
     }
 
-    ui.ctx()
-        .data_mut(|data| data.insert_persisted(cal_id, cal));
+    ui.ctx().data_mut(|data| data.insert_persisted(cal_id, cal));
 }
 
 fn calendar_popup(
@@ -365,7 +397,10 @@ fn calendar_popup(
 
     let area = egui::Area::new(popup_id)
         .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(anchor.rect.right() - 260.0, anchor.rect.top() - 8.0))
+        .fixed_pos(egui::pos2(
+            anchor.rect.right() - 260.0,
+            anchor.rect.top() - 8.0,
+        ))
         .pivot(egui::Align2::LEFT_BOTTOM)
         .constrain(true)
         .show(ui.ctx(), |ui| {
@@ -400,9 +435,7 @@ fn calendar_popup(
                         if response.changed() {
                             cal.draft_invalid = false;
                         }
-                        if response.lost_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
+                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             apply_draft = true;
                         }
                         if ui
@@ -425,8 +458,8 @@ fn calendar_popup(
                                 state::YEAR_MIN,
                                 state::YEAR_MAX
                             ))
-                                .size(11.0)
-                                .color(egui::Color32::from_rgb(255, 120, 100)),
+                            .size(11.0)
+                            .color(egui::Color32::from_rgb(255, 120, 100)),
                         );
                     } else {
                         ui.label(
@@ -573,15 +606,15 @@ fn calendar_popup(
     }
 }
 
-/// Un seul pas en avant, sans lancer la lecture.
-fn once(observation: &mut Observation) {
+/// Un seul pas (avant ou arrière), sans lancer la lecture.
+fn once(observation: &mut Observation, backward: bool) {
     observation.playback = Playback::Stopped;
     observation.next_step = None;
     if let Some(next) = step_time(
         observation.when,
         observation.step_amount,
         observation.step_unit,
-        false,
+        backward,
     ) {
         observation.when = next;
     }
@@ -606,7 +639,7 @@ fn pill(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Response {
         egui::Button::new(egui::RichText::new(text).color(color).size(14.0))
             .fill(fill)
             .corner_radius(8.0)
-            .min_size(egui::vec2(92.0, 32.0)),
+            .min_size(egui::vec2(98.0, 32.0)),
     )
 }
 
@@ -638,6 +671,22 @@ mod tests {
         assert_eq!(next.day(), 15);
         assert_eq!(next.hour(), 14);
         assert_eq!(next.minute(), 30);
+    }
+
+    #[test]
+    fn three_hours_forward_and_back() {
+        let next = step_time(at(2026, 3, 10), 3, StepUnit::Hours, false).unwrap();
+        assert_eq!((next.year(), next.month(), next.day()), (2026, 3, 10));
+        assert_eq!((next.hour(), next.minute()), (17, 30));
+        let back = step_time(next, 3, StepUnit::Hours, true).unwrap();
+        assert_eq!((back.hour(), back.minute()), (14, 30));
+    }
+
+    #[test]
+    fn hours_can_cross_midnight() {
+        let next = step_time(at(2026, 3, 10), 12, StepUnit::Hours, false).unwrap();
+        assert_eq!((next.year(), next.month(), next.day()), (2026, 3, 11));
+        assert_eq!((next.hour(), next.minute()), (2, 30));
     }
 
     #[test]

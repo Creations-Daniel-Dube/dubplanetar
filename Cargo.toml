@@ -1,12 +1,14 @@
 [package]
 name = "dubPlanetar"
-version = "1.1.400"
+version = "1.2.20261204"
 edition = "2024"
 
 [dependencies]
 chrono = "0.4.45"
 eframe = "0.37.0"
 egui = "0.37.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 rayon = "1.10"
 ureq = "2.12"

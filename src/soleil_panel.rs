@@ -388,11 +388,7 @@ impl SoleilPanel {
         if let Some(texture) = &mut self.texture {
             texture.set(color, egui::TextureOptions::LINEAR);
         } else {
-            self.texture = Some(ctx.load_texture(
-                "sun-disk",
-                color,
-                egui::TextureOptions::LINEAR,
-            ));
+            self.texture = Some(ctx.load_texture("sun-disk", color, egui::TextureOptions::LINEAR));
         }
         self.shown_north_down = north_down;
         self.shown_real = real;
@@ -409,11 +405,8 @@ impl SoleilPanel {
         if let Some(texture) = &mut self.horizon {
             texture.set(color, egui::TextureOptions::LINEAR);
         } else {
-            self.horizon = Some(ctx.load_texture(
-                "sun-horizon",
-                color,
-                egui::TextureOptions::LINEAR,
-            ));
+            self.horizon =
+                Some(ctx.load_texture("sun-horizon", color, egui::TextureOptions::LINEAR));
         }
         self.horizon_body = Some(body);
     }
@@ -431,11 +424,8 @@ impl SoleilPanel {
         if let Some(texture) = &mut self.atmosphere_haze {
             texture.set(color, egui::TextureOptions::LINEAR);
         } else {
-            self.atmosphere_haze = Some(ctx.load_texture(
-                "sun-atmosphere-haze",
-                color,
-                egui::TextureOptions::LINEAR,
-            ));
+            self.atmosphere_haze =
+                Some(ctx.load_texture("sun-atmosphere-haze", color, egui::TextureOptions::LINEAR));
         }
         self.atmosphere_body = Some(body);
     }
@@ -602,8 +592,7 @@ fn atmosphere_haze_image(rgb: [u8; 3]) -> egui::ColorImage {
             let r = ((rgb[0] as u16 + 255) / 2) as u8;
             let g = ((rgb[1] as u16 + 255) / 2) as u8;
             let b = ((rgb[2] as u16 + 255) / 2) as u8;
-            image.pixels[y * side + x] =
-                egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            image.pixels[y * side + x] = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         }
     }
     image
@@ -1116,7 +1105,10 @@ mod tests {
         let disk = 100.0;
         let core = sun_core_px(field, disk);
         let shown = field * core as f32 / SUN_FIELD_TEX as f32;
-        assert!((shown - disk).abs() < 20.0, "disque affiché {shown} vs {disk}");
+        assert!(
+            (shown - disk).abs() < 20.0,
+            "disque affiché {shown} vs {disk}"
+        );
         assert!(core < SUN_FIELD_TEX / 2);
     }
 
@@ -1200,7 +1192,11 @@ mod tests {
         let r = (u16::from(px.r()) * 255 / a) as u8;
         let g = (u16::from(px.g()) * 255 / a) as u8;
         let b = (u16::from(px.b()) * 255 / a) as u8;
-        assert!(r > 200 && g > 200 && b > 180, "encore sombre rgb=({r},{g},{b}) a={}", px.a());
+        assert!(
+            r > 200 && g > 200 && b > 180,
+            "encore sombre rgb=({r},{g},{b}) a={}",
+            px.a()
+        );
     }
 
     #[test]

@@ -397,9 +397,7 @@ pub fn apply_disk_glare(
     if w0 == 0 || h0 == 0 {
         return;
     }
-    let core_side = disk_side
-        .unwrap_or(w0.min(h0))
-        .clamp(1, w0.min(h0));
+    let core_side = disk_side.unwrap_or(w0.min(h0)).clamp(1, w0.min(h0));
     let pad = pad_override.unwrap_or_else(|| disk_glare_pad(core_side, glare));
     if pad > 0 {
         *image = pad_color_image(image, pad);
@@ -472,8 +470,7 @@ pub fn apply_disk_glare(
                     continue;
                 }
 
-                let bloom = w_near / (1.0 + u * u)
-                    + w_mid / (1.0 + (u * 0.72).powi(2)).powf(1.55);
+                let bloom = w_near / (1.0 + u * u) + w_mid / (1.0 + (u * 0.72).powi(2)).powf(1.55);
                 let ang = dy.atan2(dx);
                 let cross =
                     soft_cross(ang, r, cross_len, (core_r * 0.11).max(glow_r * 0.02)) * w_cross;
@@ -558,8 +555,8 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
     // Petit disque (géantes) → look « étoile aveuglante » ; gros disque → limbe lisible.
     let starness = (1.0 - fill).powf(1.35);
     // Fraction occupée → bloom moins agressif (Mercure remplit le cadre).
-    let bloom_glare = (glare * (1.0 - 0.55 * fill.powf(1.35)) + 0.18 * starness * glare)
-        .clamp(0.40, 1.35);
+    let bloom_glare =
+        (glare * (1.0 - 0.55 * fill.powf(1.35)) + 0.18 * starness * glare).clamp(0.40, 1.35);
     // Streaks : plus marqués quand le Soleil est un point (Saturne / Neptune).
     let streak_gain =
         (glare * (1.0 - 0.38 * fill.powf(1.2)) + 0.35 * starness * glare).clamp(0.45, 1.55);
@@ -572,7 +569,8 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
     let w_wing = (0.58 * bloom_glare + 0.28 * starness).clamp(0.28, 1.05);
     let w_streak = (0.26 * streak_gain + 0.22 * starness * glare).clamp(0.12, 0.55);
     let w_streak_fine = (0.12 * streak_gain + 0.10 * starness * glare).clamp(0.05, 0.28);
-    let w_cross = (0.036 * glare * (1.0 - 0.30 * fill) + 0.04 * starness * glare).clamp(0.018, 0.12);
+    let w_cross =
+        (0.036 * glare * (1.0 - 0.30 * fill) + 0.04 * starness * glare).clamp(0.018, 0.12);
     // Limbe un peu plus large : anti-alias avant le flou gaussien.
     let limb_in = 0.80 + 0.06 * fill;
     let limb_out = 1.22 - 0.06 * fill;
@@ -613,12 +611,8 @@ pub fn sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::
                     + w_wing * (-t / wing_len).exp();
 
                 let ang = dy.atan2(dx);
-                let cross = soft_cross(
-                    ang,
-                    r,
-                    cross_len,
-                    (core_r * 0.11).max(field_r * 0.022),
-                ) * w_cross;
+                let cross =
+                    soft_cross(ang, r, cross_len, (core_r * 0.11).max(field_r * 0.022)) * w_cross;
                 let streak = soft_streak(dx, dy, streak_len, streak_th) * w_streak
                     + soft_streak(dx, dy, streak_len * 0.90, streak_fine_th) * w_streak_fine;
 
@@ -805,9 +799,7 @@ fn write_screen_layers(
         // Face sombre opaque : pas de Screen glow (sinon gris plat).
         // Le halo Affinity reste dans la marge (α == 0 → ci-dessous).
         let glow_gain = if alpha >= 250 {
-            let base_peak = base_layer[o]
-                .max(base_layer[o + 1])
-                .max(base_layer[o + 2]);
+            let base_peak = base_layer[o].max(base_layer[o + 1]).max(base_layer[o + 2]);
             smoothstep_f(0.03, 0.18, base_peak)
         } else {
             1.0
@@ -1290,8 +1282,8 @@ fn smoothstep_f(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// Trame 8×8, 0…63, pour casser les paliers quand la texture est étirée.
 const BAYER: [u8; 64] = [
     0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60,
-    28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47,
-    7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+    28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15,
+    47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
 #[cfg(test)]
@@ -1299,7 +1291,9 @@ mod tests {
     use super::*;
 
     fn luma(color: egui::Color32) -> f64 {
-        0.2126 * f64::from(color.r()) + 0.7152 * f64::from(color.g()) + 0.0722 * f64::from(color.b())
+        0.2126 * f64::from(color.r())
+            + 0.7152 * f64::from(color.g())
+            + 0.0722 * f64::from(color.b())
     }
 
     fn luma_rgb(color: [u8; 3]) -> f64 {
@@ -1381,7 +1375,10 @@ mod tests {
         assert!(bright[0] > bright[1] + 25, "rose {bright:?}");
         assert!(bright[1] > bright[2], "rose {bright:?}");
         assert!(bright[0] > 220, "rose {bright:?}");
-        assert!(luma_rgb(bright) > luma_rgb(dark) + 30.0, "{bright:?} {dark:?}");
+        assert!(
+            luma_rgb(bright) > luma_rgb(dark) + 30.0,
+            "{bright:?} {dark:?}"
+        );
     }
 
     #[test]
@@ -1415,11 +1412,7 @@ mod tests {
                 let dx = f64::from(x) - center;
                 let dy = f64::from(y) - center;
                 if dx * dx + dy * dy <= radius * radius {
-                    let rgb = if dx > 1.0 {
-                        [230, 220, 200]
-                    } else {
-                        [0, 0, 0]
-                    };
+                    let rgb = if dx > 1.0 { [230, 220, 200] } else { [0, 0, 0] };
                     image.put_pixel(x, y, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
                 }
             }
@@ -1563,10 +1556,7 @@ mod tests {
     fn sun_magnitude_matches_earth_and_outer_planets() {
         assert!((sun_magnitude(1.0) - SUN_MAG_EARTH).abs() < 1e-9);
         let neptune = sun_magnitude(30.0);
-        assert!(
-            (-20.0..-18.5).contains(&neptune),
-            "Neptune {neptune}"
-        );
+        assert!((-20.0..-18.5).contains(&neptune), "Neptune {neptune}");
         assert!(sun_magnitude(0.387) < SUN_MAG_EARTH);
     }
 
@@ -1581,7 +1571,10 @@ mod tests {
         // Soleil depuis Saturne / Neptune : encore une étoile écrasante (≫ Sirius).
         assert!(saturn >= 0.50, "Saturne trop faible {saturn}");
         assert!(neptune >= 0.42, "Neptune trop faible {neptune}");
-        assert!(neptune < earth * 0.75, "Neptune trop proche de Terre {neptune}");
+        assert!(
+            neptune < earth * 0.75,
+            "Neptune trop proche de Terre {neptune}"
+        );
         assert!(saturn > neptune, "Saturne {saturn} vs Neptune {neptune}");
     }
 
@@ -1593,7 +1586,10 @@ mod tests {
         let uranus = body_glare_scale(5.7);
         let neptune = body_glare_scale(7.8);
         assert!(moon > venus && venus > jupiter, "{moon} {venus} {jupiter}");
-        assert!(jupiter > uranus && uranus >= neptune * 0.9, "{uranus} {neptune}");
+        assert!(
+            jupiter > uranus && uranus >= neptune * 0.9,
+            "{uranus} {neptune}"
+        );
         assert!(venus > 0.7, "Vénus trop faible {venus}");
         assert!(neptune < 0.3, "Neptune trop fort {neptune}");
         assert!(moon > 1.0, "Lune trop faible {moon}");
@@ -1676,7 +1672,11 @@ mod tests {
         let field = image.size[0];
         let mid = field / 2;
         let shell = image.pixels[mid * field + mid + disk_r as usize + 8];
-        assert!(shell.a() > 40, "coquille toujours transparente {}", shell.a());
+        assert!(
+            shell.a() > 40,
+            "coquille toujours transparente {}",
+            shell.a()
+        );
         assert!(shell.r() > 30, "coquille trop sombre {}", shell.r());
     }
 
@@ -1748,7 +1748,11 @@ mod tests {
         // Le flare reste visible plus près du centre.
         let reach = core / 2 + 40;
         let horiz = sun.pixels[mid * field + mid + reach];
-        assert!(horiz.a() > 8, "flare trop court après coupe circulaire {}", horiz.a());
+        assert!(
+            horiz.a() > 8,
+            "flare trop court après coupe circulaire {}",
+            horiz.a()
+        );
     }
 
     #[test]
@@ -1767,11 +1771,7 @@ mod tests {
         let merc_out = disk(&mercury, core / 2 + 2);
         let merc_in = disk(&mercury, core / 4);
         assert!(merc_in.a() == 255, "intérieur disque {}", merc_in.a());
-        assert!(
-            u32::from(merc_out.a()) < 200,
-            "limbe noyé {}",
-            merc_out.a()
-        );
+        assert!(u32::from(merc_out.a()) < 200, "limbe noyé {}", merc_out.a());
         assert!(merc_out.a() > 8, "halo encore present {}", merc_out.a());
         // Plus proche → halo un peu plus massif à même fraction (Jupiter petit).
         let glow = |img: &egui::ColorImage| -> u32 {
@@ -1802,10 +1802,7 @@ mod tests {
             biggest_drop = biggest_drop.max(drop);
             last = a;
         }
-        assert!(
-            biggest_drop < 90,
-            "limbe trop abrupt (drop {biggest_drop})"
-        );
+        assert!(biggest_drop < 90, "limbe trop abrupt (drop {biggest_drop})");
     }
 
     #[test]
