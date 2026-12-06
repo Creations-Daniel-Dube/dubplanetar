@@ -193,11 +193,9 @@ impl CometViewWindow {
 
 fn format_jd_date(jd: f64) -> String {
     let secs = (jd - 2_440_587.5) * 86_400.0;
-    let whole = secs.floor() as i64;
-    let frac_day = (secs - whole as f64) / 86_400.0;
-    match chrono::DateTime::from_timestamp(whole, 0) {
+    let frac_day = (secs - secs.floor()) / 86_400.0;
+    match ephemeris::datetime_utc_from_jd(jd) {
         Some(dt) => {
-            let dt = dt.with_timezone(&Utc);
             let day = dt.day() as f64 + frac_day;
             format!("{}-{:02}-{:05.2} (TT≈UTC)", dt.year(), dt.month(), day)
         }

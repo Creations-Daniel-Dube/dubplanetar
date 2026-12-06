@@ -122,6 +122,13 @@ pub fn julian_day_utc(dt: DateTime<Utc>) -> f64 {
     secs / 86_400.0 + 2_440_587.5
 }
 
+/// Inverse de [`julian_day_utc`] (secondes tronquées).
+pub fn datetime_utc_from_jd(jd: f64) -> Option<DateTime<Utc>> {
+    let secs = (jd - 2_440_587.5) * 86_400.0;
+    let whole = secs.floor() as i64;
+    DateTime::from_timestamp(whole, 0)
+}
+
 pub fn appearance(body: Body, jd: f64) -> Appearance {
     appearance_from(body, Viewpoint::Earth, jd)
 }
@@ -699,6 +706,13 @@ mod tests {
     fn jd(year: i32, month: u32, day: u32) -> f64 {
         let dt = Utc.with_ymd_and_hms(year, month, day, 0, 0, 0).unwrap();
         julian_day_utc(dt)
+    }
+
+    #[test]
+    fn datetime_utc_from_jd_roundtrips_midnight() {
+        let dt = Utc.with_ymd_and_hms(2020, 8, 7, 0, 0, 0).unwrap();
+        let back = datetime_utc_from_jd(julian_day_utc(dt)).expect("jd");
+        assert_eq!(back, dt);
     }
 
     #[test]

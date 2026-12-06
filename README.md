@@ -72,7 +72,9 @@ Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, 
 
 **Comètes**
 
-Au démarrage, un fil d'arrière-plan charge le catalogue MPC **CometEls.txt** (cache `%LOCALAPPDATA%/dubPlanetar/`, rafraîchi s'il a plus de 7 jours). Sur **Système Solaire**, seules les comètes avec périhélie dans la fenêtre **[−1 mois, +12 mois]** autour de la date affichée et `q < 2 UA` sont dessinées. Un bandeau jaune **Traitement des comètes en cours...** apparaît tant que le catalogue n'est pas prêt. **Clic** sur une comète : fenêtre de détail (éléments orbitaux, distance, rendu agrandi).
+Au démarrage, un fil d'arrière-plan charge le catalogue MPC **AllCometEls.txt** (cache `%LOCALAPPDATA%/dubPlanetar/`, rafraîchi s'il a plus de 7 jours). Sur **Système Solaire**, seules les comètes avec périhélie dans la fenêtre **[−3 mois, +12 mois]** autour de la date affichée (ou encore proches du Soleil), `q < 2 UA`, hors fragments **SOHO**, sont dessinées, filtrées aussi par le curseur de magnitude. Un bandeau jaune **Traitement des comètes en cours...** apparaît tant que le catalogue n'est pas prêt. **Clic** sur une comète : fenêtre de détail (éléments orbitaux, distance, rendu agrandi).
+
+En haut au centre : **recherche de comète** (catalogue complet hors SOHO). Tapez un nom ou une désignation, triez par **Nom** ou par **Périhélie** (récent → ancien), puis choisissez une entrée dans la liste : la date et l'heure du bandeau passent au jour du périhélie (l'animation s'arrête) et la vue se centre sur la comète (fenêtre de détail). Elle n'est dessinée sur la carte que si elle passe les filtres d'affichage habituels.
 
 **Commandes**
 
@@ -83,6 +85,7 @@ Au démarrage, un fil d'arrière-plan charge le catalogue MPC **CometEls.txt** (
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
 - Case **Afficher les orbites** (cochée par défaut).
 - Case **Afficher les comètes** (cochée par défaut).
+- Recherche **Comète** : filtre + tri Nom / Périhélie → périhélie + focus sur la comète.
 - Curseur **Luminosité Soleil** (réglage du halo).
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
 - Barre d'échelle en UA.

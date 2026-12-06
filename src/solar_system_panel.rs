@@ -14,14 +14,16 @@ use image::RgbaImage;
 
 use crate::animation;
 use crate::bodies::{self, Body};
-use crate::comet_catalog::{CatalogStatus, CometElements, CometStore};
+use chrono::{Datelike, Local, Timelike};
+
+use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
 use crate::comet_ephemeris;
 use crate::comet_render;
 use crate::comet_view_window::CometViewWindow;
 use crate::ephemeris::{self, Orientation, Vec3};
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
-use crate::state::{self, Observation};
+use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
 use crate::vision;
 
 const HEADER_H: f32 = 148.0;
@@ -31,6 +33,8 @@ const COMET_MAG_LIMIT_MIN: f32 = 0.0;
 /// Au-delà de 20 : H catalogue jusqu'à ~23 + pente n élevée (ex. n=16) à r ≤ 8 UA
 /// → m ≈ H + 5 log₁₀(Δ) + 2.5 n log₁₀(r) peut atteindre ~64.
 const COMET_MAG_LIMIT_MAX: f32 = 65.0;
+/// Lignes max dans le popup de recherche (le filtre réduit déjà le catalogue).
+const COMET_SEARCH_LIST_CAP: usize = 200;
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
@@ -93,6 +97,21 @@ enum OrbitFocus {
     Comet(String),
 }
 
+/// Tri de la liste de recherche de comètes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CometSearchSort {
+    #[default]
+    Perihelion,
+    Name,
+}
+
+struct CometSearchEntry {
+    designation: String,
+    label: String,
+    tp_jd: f64,
+    date_ymd: String,
+}
+
 pub struct SolarSystemPanel {
     zoom: f64,
     pan_x_au: f64,
@@ -126,6 +145,12 @@ pub struct SolarSystemPanel {
     comet_view: CometViewWindow,
     was_loading_comets: bool,
     comet_sprites: Option<comet_render::CometSpriteAtlas>,
+    /// Filtre texte (nom / désignation) pour aller au périhélie.
+    comet_search_query: String,
+    comet_search_sort: CometSearchSort,
+    comet_search_cache: Vec<CometSearchEntry>,
+    /// Clé du dernier rebuild : (query, sort, taille catalogue Ready).
+    comet_search_cache_key: Option<(String, CometSearchSort, usize)>,
 }
 
 struct CachedSun {
@@ -181,6 +206,10 @@ impl SolarSystemPanel {
             comet_view: CometViewWindow::new(),
             was_loading_comets: true,
             comet_sprites: None,
+            comet_search_query: String::new(),
+            comet_search_sort: CometSearchSort::Perihelion,
+            comet_search_cache: Vec::new(),
+            comet_search_cache_key: None,
         }
     }
 }
@@ -383,9 +412,11 @@ impl Panel for SolarSystemPanel {
         ui.allocate_rect(full, egui::Sense::hover());
 
         let content = animation::content_rect(full);
+        let painter = ui.painter().clone();
+        // Recherche avant le JD : un saut au périhélie doit cadrer la même frame.
+        self.comet_search_ui(ui, full, observation);
         let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&chrono::Utc));
         let day = jd.floor() as i64;
-        let painter = ui.painter().clone();
         paint_header(&painter, full, observation);
 
         let room = map_room(content);
@@ -705,6 +736,174 @@ struct CometMarker {
 }
 
 impl SolarSystemPanel {
+    fn catalog_ready_len(&self) -> Option<usize> {
+        let Ok(guard) = self.catalog.lock() else {
+            return None;
+        };
+        match &*guard {
+            CatalogStatus::Ready(all) => Some(all.len()),
+            _ => None,
+        }
+    }
+
+    fn refresh_comet_search_cache(&mut self) {
+        let Ok(guard) = self.catalog.lock() else {
+            self.comet_search_cache.clear();
+            self.comet_search_cache_key = None;
+            return;
+        };
+        let CatalogStatus::Ready(all) = &*guard else {
+            self.comet_search_cache.clear();
+            self.comet_search_cache_key = None;
+            return;
+        };
+        let key = (
+            self.comet_search_query.clone(),
+            self.comet_search_sort,
+            all.len(),
+        );
+        if self.comet_search_cache_key.as_ref() == Some(&key) {
+            return;
+        }
+
+        let q = self.comet_search_query.trim().to_ascii_lowercase();
+        let mut entries: Vec<CometSearchEntry> = all
+            .iter()
+            .filter(|c| !comet_catalog::is_soho_catalog_object(c))
+            .filter(|c| {
+                if q.is_empty() {
+                    return true;
+                }
+                c.label().to_ascii_lowercase().contains(&q)
+                    || c.designation.to_ascii_lowercase().contains(&q)
+            })
+            .map(|c| CometSearchEntry {
+                designation: c.designation.clone(),
+                label: c.label().to_owned(),
+                tp_jd: c.tp_jd,
+                date_ymd: format_jd_ymd(c.tp_jd),
+            })
+            .collect();
+
+        match self.comet_search_sort {
+            CometSearchSort::Name => {
+                entries.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.designation.cmp(&b.designation)));
+            }
+            CometSearchSort::Perihelion => {
+                entries.sort_by(|a, b| {
+                    b.tp_jd
+                        .partial_cmp(&a.tp_jd)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| a.label.cmp(&b.label))
+                });
+            }
+        }
+
+        self.comet_search_cache = entries;
+        self.comet_search_cache_key = Some(key);
+    }
+
+    /// Haut-centre : filtre + tri + liste pour placer l'horloge au périhélie.
+    fn comet_search_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        full: egui::Rect,
+        observation: &mut Observation,
+    ) {
+        let catalog_ready = self.catalog_ready_len().is_some();
+        let width = 520.0_f32.min(full.width() - 40.0).max(280.0);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(full.center().x - width * 0.5, full.top() + 36.0),
+            egui::vec2(width, 28.0),
+        );
+
+        let mut jump: Option<(f64, String)> = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.add_enabled_ui(catalog_ready, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Comète").color(LABEL).size(14.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.comet_search_query)
+                            .desired_width(160.0)
+                            .hint_text("Rechercher…")
+                            .id_salt("comet-search-query"),
+                    );
+                    ui.selectable_value(&mut self.comet_search_sort, CometSearchSort::Name, "Nom");
+                    ui.selectable_value(
+                        &mut self.comet_search_sort,
+                        CometSearchSort::Perihelion,
+                        "Périhélie",
+                    );
+
+                    self.refresh_comet_search_cache();
+                    let total = self.comet_search_cache.len();
+                    let rows: Vec<(String, String, f64)> = self
+                        .comet_search_cache
+                        .iter()
+                        .take(COMET_SEARCH_LIST_CAP)
+                        .map(|e| {
+                            (
+                                format!("{}   :   {}", e.label, e.date_ymd),
+                                e.designation.clone(),
+                                e.tp_jd,
+                            )
+                        })
+                        .collect();
+                    let selected_text = if total == 0 {
+                        "Aucune".to_owned()
+                    } else {
+                        format!("Choisir… ({total})")
+                    };
+                    egui::ComboBox::from_id_salt("comet-search-pick")
+                        .selected_text(selected_text)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    for (row, designation, tp_jd) in &rows {
+                                        if ui
+                                            .selectable_label(false, row)
+                                            .on_hover_text(designation)
+                                            .clicked()
+                                        {
+                                            jump = Some((*tp_jd, designation.clone()));
+                                        }
+                                    }
+                                    if total > COMET_SEARCH_LIST_CAP {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "… {} autres — affinez la recherche",
+                                                total - COMET_SEARCH_LIST_CAP
+                                            ))
+                                            .color(DIM)
+                                            .size(12.0),
+                                        );
+                                    }
+                                });
+                        });
+                });
+            });
+        });
+
+        if let Some((tp_jd, designation)) = jump {
+            jump_observation_to_perihelion(observation, tp_jd);
+            if let Some(comet) = self.find_catalog_comet(&designation) {
+                self.focus_on_comet(comet);
+            }
+        }
+    }
+
+    fn find_catalog_comet(&self, designation: &str) -> Option<CometElements> {
+        let Ok(guard) = self.catalog.lock() else {
+            return None;
+        };
+        match &*guard {
+            CatalogStatus::Ready(all) => all.iter().find(|c| c.designation == designation).cloned(),
+            _ => None,
+        }
+    }
+
     fn focus_ecliptic(&self, jd: f64) -> Vec3 {
         match &self.orbit_focus {
             OrbitFocus::Sun => Vec3::new(0.0, 0.0, 0.0),
@@ -1460,6 +1659,31 @@ fn map_room(full: egui::Rect) -> egui::Rect {
         egui::pos2(full.left() + 12.0, full.top() + HEADER_H),
         egui::pos2(full.right() - 12.0, full.bottom() - 8.0),
     )
+}
+
+fn format_jd_ymd(jd: f64) -> String {
+    match ephemeris::datetime_utc_from_jd(jd) {
+        Some(dt) => format!("{}-{:02}-{:02}", dt.year(), dt.month(), dt.day()),
+        None => format!("JD {jd:.1}"),
+    }
+}
+
+/// Place l'horloge au périhélie (minute locale) et arrête l'animation.
+fn jump_observation_to_perihelion(observation: &mut Observation, tp_jd: f64) {
+    let Some(utc) = ephemeris::datetime_utc_from_jd(tp_jd) else {
+        return;
+    };
+    let local = utc.with_timezone(&Local);
+    let year = local.year().clamp(YEAR_MIN, YEAR_MAX);
+    observation.when = state::truncate_minute(state::with_civil(
+        local,
+        year,
+        local.month(),
+        local.day(),
+        local.hour(),
+        local.minute(),
+    ));
+    observation.playback = Playback::Stopped;
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation) {
