@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Images SDO (filtres) : téléchargement, disque seul, cache local.
 //!
 //! Le JPEG quick-look place le Soleil au centre et une légende dans la marge

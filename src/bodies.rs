@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Constantes physiques et cartes optionnelles.
 //!
 //! Les photos, si elles existent, sont des cartes équirectangulaires :

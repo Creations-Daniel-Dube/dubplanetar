@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Catalogue MPC AllCometEls.txt : historique complet, cache local et filtrage.
 //!
 //! `CometEls.txt` ne garde que les comètes « courantes » (le MPC retire les

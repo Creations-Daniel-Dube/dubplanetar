@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Dessin des disques hors du fil de l'interface.
 //! Un seul disque à la fois : un pas plus récent chasse ceux qui attendent.
 

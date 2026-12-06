@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Taxonomie compositionnelle légère (A’Hearn / Lowell + comètes célèbres).
 //!
 //! Pas de fetch runtime : table embarquée pour piloter les couleurs de coma / queues.

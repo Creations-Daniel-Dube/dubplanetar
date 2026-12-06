@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Positions, tailles apparentes et orientation.
 //!
 //! VSOP87A donne des coordonnées écliptiques J2000. Une itération de temps de lumière

@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Propagation képlérienne des comètes (éléments MPC q, e, i, Ω, ω, T).
 
 use crate::bodies::Body;

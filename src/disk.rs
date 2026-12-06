@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Disque vu de la Terre : projection orthographique, phase de Lambert, anneaux.
 
 use image::{Rgba, RgbaImage};

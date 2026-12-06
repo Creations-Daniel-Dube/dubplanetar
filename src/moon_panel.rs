@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! La Lune seule, aussi grande que le cadre, à l'instant partagé.
 
 use std::sync::Arc;

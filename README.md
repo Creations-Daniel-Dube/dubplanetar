@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 1.1.400**
+**Version 1.2.20261205**
 
 Application de bureau pour visualiser les planètes, la Lune et le Soleil telles qu'elles apparaîtraient dans un télescope, avec les vraies tailles angulaires. Les planètes et la Lune montrent aussi leur phase, à l'instant choisi. Le Soleil suit l'heure de l'ordinateur.
 
@@ -223,7 +223,7 @@ Formats acceptés : **PNG** ou **JPEG**. Les planètes utilisent la longitude 0�
 
 Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans la vue** pour forcer un nouvel affichage.
 
-### Limites connues (version bêta)
+### Limites connues
 
 - Un seul instant à la fois (pas de comparaison entre plusieurs dates).
 - Les comètes viennent du catalogue MPC courant (éléments képlériens deux-corps, sans forces non-gravitationnelles). Pas d'astéroïdes. Les satellites montrés sont les plus lumineux de chaque planète ; Neptune n'affiche que Triton.
@@ -455,7 +455,7 @@ The app **does not ship** planetary photo maps. Place files in **`assets/texture
 
 After adding or changing a file, **change the time by one minute or click the view** to refresh.
 
-### Known limits (beta)
+### Known limits
 
 - One instant at a time (no multi-date comparison).
 - Comets use the current MPC catalog (two-body Kepler elements; no non-gravitational forces). No asteroids. The moons shown are the brightest of each planet; Neptune shows only Triton.

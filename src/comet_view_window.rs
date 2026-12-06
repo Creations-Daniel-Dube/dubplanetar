@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Fenêtre de détail d'une comète, ouverte depuis le Système Solaire.
 
 use chrono::{Datelike, Utc};

@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-11-27        *
+// * Dernières Modifications -->   2026-12-05        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Satellites vus de la Terre.
 //!
 //! Jupiter suit la série courte de Meeus (chapitre 44, théorie E2 allégée).

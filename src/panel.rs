@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Un panneau du menu. Un onglet de plus : un type, et une ligne dans le registre.
 
 use crate::state::Observation;

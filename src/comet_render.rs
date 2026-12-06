@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Rendu des comètes : marqueur pour les faibles ; billboard texturé (coma + queues) pour les brillantes.
 //!
 //! Générateur procédural **seedé** (Mulberry32) : morphologie, ratio poussière/ion, intensité

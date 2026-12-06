@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Le Soleil à l'heure de l'ordinateur, disque plein, taille selon la distance.
 
 use std::sync::mpsc::{self, Receiver, Sender};

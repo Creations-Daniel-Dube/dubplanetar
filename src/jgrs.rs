@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Longitude Système II de la Grande Tache rouge, service JGRS de l'IMCCE.
 //!
 //! Un appel par jour civil UTC. La rotation dans la journée reste locale.

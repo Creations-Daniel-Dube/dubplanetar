@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Fenêtre d'une planète vue depuis la Terre, ouverte depuis le Système Solaire.
 
 use std::sync::Arc;

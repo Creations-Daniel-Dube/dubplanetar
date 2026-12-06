@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Bandeau d'animation et de date/heure partagé par les vues Planètes et Lune.
 
 use std::time::{Duration, Instant};

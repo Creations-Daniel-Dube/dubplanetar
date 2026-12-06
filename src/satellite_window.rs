@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Fenêtre des satellites, ouverte par un double-clic depuis la Terre.
 
 use std::sync::Arc;

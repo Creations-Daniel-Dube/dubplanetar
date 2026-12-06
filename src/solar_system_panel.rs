@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Système solaire en vue 3D projetée (egui), à la date partagée.
 //! Soleil = étoile lumineuse ; planètes = disques texturés éclairés par le Soleil.
 //! Comètes MPC (noyau + queues) filtrées autour de la date d'observation.

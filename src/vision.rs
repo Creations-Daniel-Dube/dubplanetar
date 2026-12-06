@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-11-29        *
+// * Dernières Modifications -->   2026-12-05        *
 // ***************************************************
 //! Luminosité d'un télescope de 305 mm pour les disques à l'écran.
 //!

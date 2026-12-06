@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 //! Mercure à Neptune, à la même échelle angulaire, à un instant donné.
 
 use std::collections::HashMap;

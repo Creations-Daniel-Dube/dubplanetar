@@ -1,3 +1,7 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-05        *
+// ***************************************************
 fn main() {
     println!("cargo:rerun-if-changed=images/dubPlanetar.ico");
     println!("cargo:rerun-if-changed=build.rs");
