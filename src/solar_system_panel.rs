@@ -889,7 +889,25 @@ impl SolarSystemPanel {
         if let Some((tp_jd, designation)) = jump {
             jump_observation_to_perihelion(observation, tp_jd);
             if let Some(comet) = self.find_catalog_comet(&designation) {
+                self.ensure_comet_visible(&comet, tp_jd);
                 self.focus_on_comet(comet);
+            }
+        }
+    }
+
+    /// Cases + curseur magnitude : la comète choisie doit pouvoir être dessinée.
+    fn ensure_comet_visible(&mut self, comet: &CometElements, jd: f64) {
+        self.show_comets = true;
+        if comet.is_periodic() {
+            self.show_periodic_comets = true;
+        }
+        if let Some(m) = comet_ephemeris::predicted_magnitude(comet, jd) {
+            let needed = m.ceil().clamp(
+                f64::from(COMET_MAG_LIMIT_MIN),
+                f64::from(COMET_MAG_LIMIT_MAX),
+            ) as f32;
+            if self.comet_mag_limit < needed {
+                self.comet_mag_limit = needed;
             }
         }
     }
