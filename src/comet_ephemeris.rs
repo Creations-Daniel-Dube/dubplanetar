@@ -39,18 +39,15 @@ pub fn geocentric_distance(c: &CometElements, jd: f64) -> f64 {
     (comet - earth).length()
 }
 
-/// Sélection carte : `q < 2 UA` et (fenêtre de périhélie **ou** `r ≤ 8 UA` à `jd_ref`).
+/// Sélection carte : hors SOHO, et (fenêtre de périhélie **ou** `r ≤ 8 UA` à `jd_ref`).
 ///
 /// Le second critère évite qu'une comète disparaisse en animation juste après
-/// être sortie de la fenêtre [−1 mois, +12 mois] alors qu'elle est encore près du Soleil.
+/// être sortie de la fenêtre [−3 mois, +12 mois] alors qu'elle est encore près du Soleil.
 pub fn filter_visible(catalog: &[CometElements], jd_ref: f64) -> Vec<CometElements> {
     catalog
         .iter()
         .filter(|c| {
             if comet_catalog::is_soho_catalog_object(c) {
-                return false;
-            }
-            if c.q_au >= comet_catalog::MAX_Q_AU {
                 return false;
             }
             if comet_catalog::in_perihelion_window(c, jd_ref) {
@@ -378,7 +375,7 @@ mod tests {
 
     #[test]
     fn keep_near_sun_outside_perihelion_window() {
-        // q < 2, 120 j après T → hors fenêtre (−90 j), mais encore près du Soleil.
+        // 120 j après T → hors fenêtre (−90 j), mais encore près du Soleil.
         let mut c = sample_comet(0.5, 1.0);
         c.tp_jd = 2_460_000.0;
         let jd = c.tp_jd + 120.0;

@@ -33,8 +33,6 @@ const URLS: [&str; 2] = [
 /// (−3 mois : moins de coupures nettes juste après le périhélie en animation.)
 pub(crate) const DAYS_BEFORE: f64 = 90.0;
 pub(crate) const DAYS_AFTER: f64 = 365.0;
-/// Distance de périhélie max pour le sous-ensemble « potentiellement visibles ».
-pub(crate) const MAX_Q_AU: f64 = 2.0;
 
 #[derive(Clone, Debug)]
 pub struct CometElements {

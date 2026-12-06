@@ -770,6 +770,7 @@ impl SolarSystemPanel {
         let mut entries: Vec<CometSearchEntry> = all
             .iter()
             .filter(|c| !comet_catalog::is_soho_catalog_object(c))
+            .filter(|c| perihelion_in_app_range(c.tp_jd))
             .filter(|c| {
                 if q.is_empty() {
                     return true;
@@ -968,13 +969,42 @@ impl SolarSystemPanel {
     }
 
     /// Périodiques (si case cochée) + magnitude estimée ≤ limite du curseur.
+    /// La comète sélectionnée (recherche / clic) reste toujours dessinable.
     fn comet_drawn(&self, comet: &CometElements, jd: f64, mag_limit: f64) -> bool {
+        if self
+            .selected_comet
+            .as_ref()
+            .is_some_and(|s| s.designation == comet.designation)
+        {
+            return true;
+        }
         if !self.show_periodic_comets && comet.is_periodic() {
             return false;
         }
         match comet_ephemeris::predicted_magnitude(comet, jd) {
             Some(m) => m <= mag_limit,
             None => false,
+        }
+    }
+
+    /// Si la sélection est hors filtre carte (fenêtre / r), on la réinjecte
+    /// pour qu'elle reste peinte et focusable.
+    fn ensure_selected_comet_on_map(&mut self) {
+        let Some(sel) = self.selected_comet.clone() else {
+            return;
+        };
+        if !self
+            .visible_comets
+            .iter()
+            .any(|c| c.designation == sel.designation)
+        {
+            self.visible_comets.push(sel.clone());
+        }
+        if !self.comet_orbits.contains_key(&sel.designation) {
+            self.comet_orbits.insert(
+                sel.designation.clone(),
+                comet_ephemeris::sample_orbit(&sel, COMET_ORBIT_SAMPLES),
+            );
         }
     }
 
@@ -1005,6 +1035,7 @@ impl SolarSystemPanel {
                 }
                 self.visible_day = Some(day);
             }
+            self.ensure_selected_comet_on_map();
         }
 
         status
@@ -1686,13 +1717,24 @@ fn format_jd_ymd(jd: f64) -> String {
     }
 }
 
+/// Périhélie dans la plage du calendrier / animation (YEAR_MIN…YEAR_MAX).
+fn perihelion_in_app_range(tp_jd: f64) -> bool {
+    match ephemeris::datetime_utc_from_jd(tp_jd) {
+        Some(dt) => (YEAR_MIN..=YEAR_MAX).contains(&dt.year()),
+        None => false,
+    }
+}
+
 /// Place l'horloge au périhélie (minute locale) et arrête l'animation.
 fn jump_observation_to_perihelion(observation: &mut Observation, tp_jd: f64) {
     let Some(utc) = ephemeris::datetime_utc_from_jd(tp_jd) else {
         return;
     };
     let local = utc.with_timezone(&Local);
-    let year = local.year().clamp(YEAR_MIN, YEAR_MAX);
+    let year = local.year();
+    if !(YEAR_MIN..=YEAR_MAX).contains(&year) {
+        return;
+    }
     observation.when = state::truncate_minute(state::with_civil(
         local,
         year,

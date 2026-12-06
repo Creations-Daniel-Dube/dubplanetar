@@ -72,9 +72,9 @@ Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, 
 
 **Comètes**
 
-Au démarrage, un fil d'arrière-plan charge le catalogue MPC **AllCometEls.txt** (cache `%LOCALAPPDATA%/dubPlanetar/`, rafraîchi s'il a plus de 7 jours). Sur **Système Solaire**, seules les comètes avec périhélie dans la fenêtre **[−3 mois, +12 mois]** autour de la date affichée (ou encore proches du Soleil), `q < 2 UA`, hors fragments **SOHO**, sont dessinées, filtrées aussi par le curseur de magnitude. Un bandeau jaune **Traitement des comètes en cours...** apparaît tant que le catalogue n'est pas prêt. **Clic** sur une comète : fenêtre de détail (éléments orbitaux, distance, rendu agrandi).
+Au démarrage, un fil d'arrière-plan charge le catalogue MPC **AllCometEls.txt** (cache `%LOCALAPPDATA%/dubPlanetar/`, rafraîchi s'il a plus de 7 jours). Sur **Système Solaire**, seules les comètes avec périhélie dans la fenêtre **[−3 mois, +12 mois]** autour de la date affichée (ou encore proches du Soleil, `r ≤ 8 UA`), hors fragments **SOHO**, sont dessinées, filtrées aussi par le curseur de magnitude et la case des périodiques. Un bandeau jaune **Traitement des comètes en cours...** apparaît tant que le catalogue n'est pas prêt. **Clic** sur une comète : fenêtre de détail (éléments orbitaux, distance, rendu agrandi).
 
-En haut au centre : **recherche de comète** (catalogue complet hors SOHO). Tapez un nom ou une désignation, triez par **Nom** ou par **Périhélie** (récent → ancien), puis choisissez une entrée dans la liste : la date et l'heure du bandeau passent au jour du périhélie (l'animation s'arrête) et la vue se centre sur la comète (fenêtre de détail). Elle n'est dessinée sur la carte que si elle passe les filtres d'affichage habituels.
+En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie entre les années **−100** et **2500** — plage du calendrier). Tapez un nom ou une désignation, triez par **Nom** ou par **Périhélie** (récent → ancien), puis choisissez une entrée dans la liste : la date et l'heure du bandeau passent au jour du périhélie (l'animation s'arrête) et la vue se centre sur la comète (fenêtre de détail). La comète choisie reste dessinée même hors du filtre carte habituel ; les cases d'affichage et le curseur de magnitude sont ajustés pour qu'elle soit visible.
 
 **Commandes**
 
@@ -308,7 +308,7 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Planètes à 
 
 **Comets**
 
-At launch a background thread loads the MPC **CometEls.txt** catalog (cached under `%LOCALAPPDATA%/dubPlanetar/`, refreshed if older than 7 days). On **Système Solaire**, only comets with perihelion in **[−1 month, +12 months]** around the displayed date and `q < 2 AU` are drawn. A yellow banner **Traitement des comètes en cours...** shows while the catalog loads. **Click** a comet for its detail window.
+At launch a background thread loads the MPC **AllCometEls.txt** catalog (cached under `%LOCALAPPDATA%/dubPlanetar/`, refreshed if older than 7 days). On **Système Solaire**, only comets with perihelion in **[−3 months, +12 months]** around the displayed date (or still near the Sun, `r ≤ 8 AU`), excluding **SOHO** fragments, are drawn — also filtered by the magnitude slider and the periodic checkbox. A yellow banner **Traitement des comètes en cours...** shows while the catalog loads. **Click** a comet for its detail window.
 
 **Controls**
 
