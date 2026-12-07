@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-06        *
+// * Dernières Modifications -->   2026-12-07        *
 // ***************************************************
 //! Popup d'un événement d'éphémérides : rendu + animation Heures/Minutes.
 
@@ -17,7 +17,8 @@ use crate::comet_view_window::CometViewWindow;
 use crate::ephemerides_gen::{
     self, BrightCometEvent, JupiterShadowEvent, LunarEclipseEvent, SolarEclipseEvent,
 };
-use crate::ephemeris::{self, Vec3};
+use crate::ephemeris;
+use crate::geolocation::ObserverSite;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::state::{self, Observation, Playback, StepUnit, Viewpoint};
@@ -320,7 +321,12 @@ impl EphemeridesEventWindow {
         self.event = Some(event);
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context, observation: &mut Observation) {
+    pub fn ui(
+        &mut self,
+        ctx: &egui::Context,
+        observation: &mut Observation,
+        site: Option<&ObserverSite>,
+    ) {
         let Some(event) = self.event.clone() else {
             return;
         };
@@ -378,11 +384,11 @@ impl EphemeridesEventWindow {
                 }
                 view.show(ctx, |ui| {
                     ui.label(
-                        egui::RichText::new("Molette : zoom")
+                        egui::RichText::new("Molette : zoom · position topocentrique")
                             .color(DIM)
                             .size(12.0),
                     );
-                    self.paint_solar_eclipse(ui, observation);
+                    self.paint_solar_eclipse(ui, observation, site);
                 });
                 if !solar_open {
                     self.close_request = true;
@@ -530,7 +536,12 @@ impl EphemeridesEventWindow {
         );
     }
 
-    fn paint_solar_eclipse(&mut self, ui: &mut egui::Ui, observation: &Observation) {
+    fn paint_solar_eclipse(
+        &mut self,
+        ui: &mut egui::Ui,
+        observation: &Observation,
+        site: Option<&ObserverSite>,
+    ) {
         ui.label(
             egui::RichText::new("Disques à l'échelle angulaire réelle (nord en haut).")
                 .color(DIM)
@@ -548,37 +559,30 @@ impl EphemeridesEventWindow {
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
         let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&Utc));
-        let sun = ephemeris::sun_apparent_from(jd, Viewpoint::Earth);
-        let moon = ephemeris::appearance(Body::Moon, jd);
-        let earth = ephemeris::heliocentric(Body::Earth, jd);
-        let sun_vec = -earth;
-        let moon_vec = ephemeris::moon_geocentric_j2000(jd);
-
-        let los = sun_vec.normalized();
-        let mut north = Vec3::new(0.0, 0.0, 1.0);
-        north = north - los * north.dot(los);
-        if north.length() < 1e-8 {
-            north = Vec3::new(0.0, 1.0, 0.0);
-            north = north - los * north.dot(los);
-        }
-        let north = north.normalized();
-        let east = north.cross(los).normalized();
-        let scale = 206_264.806 / sun_vec.length().max(1e-12);
-        let moon_dir = moon_vec.normalized();
-        let sun_dir = sun_vec.normalized();
-        let d = moon_dir - sun_dir;
-        let east_as = d.dot(east) * scale;
-        let north_as = d.dot(north) * scale;
+        let Some(site) = site else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Coordonnées observateur indisponibles",
+                egui::FontId::proportional(14.0),
+                DIM,
+            );
+            return;
+        };
+        let Some(view) = ephemerides_gen::solar_disc_view(jd, site) else {
+            return;
+        };
 
         let px_per_as = f64::from(rect.height().min(rect.width()) * 0.42) * self.solar_zoom
-            / sun.eq_diameter_arcsec.max(1.0);
+            / view.sun_diameter_arcsec.max(1.0);
         let center = rect.center();
-        let sun_r = (sun.eq_diameter_arcsec * 0.5 * px_per_as) as f32;
-        let moon_r = (moon.eq_diameter_arcsec * 0.5 * px_per_as) as f32;
+        let sun_r = (view.sun_diameter_arcsec * 0.5 * px_per_as) as f32;
+        let moon_r = (view.moon_diameter_arcsec * 0.5 * px_per_as) as f32;
         let moon_c = egui::pos2(
-            center.x + (east_as * px_per_as) as f32,
-            center.y - (north_as * px_per_as) as f32,
+            center.x + (view.east_arcsec * px_per_as) as f32,
+            center.y - (view.north_arcsec * px_per_as) as f32,
         );
+        let sep = view.east_arcsec.hypot(view.north_arcsec);
 
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
@@ -586,9 +590,10 @@ impl EphemeridesEventWindow {
             egui::pos2(rect.left() + 12.0, rect.bottom() - 28.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
-                "⌀☉ {:.0}\" · ⌀☾ {:.0}\" · zoom {:.1}× · {}",
-                sun.eq_diameter_arcsec,
-                moon.eq_diameter_arcsec,
+                "⌀☉ {:.0}\" · ⌀☾ {:.0}\" · sép. {:.0}\" · zoom {:.1}× · {}",
+                view.sun_diameter_arcsec,
+                view.moon_diameter_arcsec,
+                sep,
                 self.solar_zoom,
                 state::format_local(observation.when)
             ),

@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-06        *
+// * Dernières Modifications -->   2026-12-07        *
 // ***************************************************
 //! Coordonnées de l'observateur via géolocalisation IP (cache local).
 
@@ -39,16 +39,51 @@ pub fn new_store() -> GeoStore {
 
 pub fn start_background_lookup(store: GeoStore) {
     std::thread::spawn(move || {
-        let result = lookup();
+        let result = lookup(true);
         if let Ok(mut guard) = store.lock() {
             *guard = result;
         }
     });
 }
 
-fn lookup() -> GeoStatus {
-    if let Some(site) = load_cache() {
-        return GeoStatus::Ready(site);
+/// Relance une géolocalisation IP (ignore le cache) et remet le store en `Loading`.
+pub fn refresh_ip_lookup(store: &GeoStore) {
+    if let Ok(mut guard) = store.lock() {
+        *guard = GeoStatus::Loading;
+    }
+    let store = Arc::clone(store);
+    std::thread::spawn(move || {
+        let result = lookup(false);
+        if let Ok(mut guard) = store.lock() {
+            *guard = result;
+        }
+    });
+}
+
+/// Position choisie à la main : met à jour le store et le cache disque.
+pub fn set_manual_site(store: &GeoStore, lat_deg: f64, lon_deg: f64) -> Result<(), String> {
+    if !(-90.0..=90.0).contains(&lat_deg) || !(-180.0..=180.0).contains(&lon_deg) {
+        return Err("coordonnées hors plage".into());
+    }
+    let site = ObserverSite {
+        lat_deg,
+        lon_deg,
+        city: "Position manuelle".into(),
+        country: String::new(),
+        source: "manuel".into(),
+    };
+    save_cache(&site)?;
+    if let Ok(mut guard) = store.lock() {
+        *guard = GeoStatus::Ready(site);
+    }
+    Ok(())
+}
+
+fn lookup(use_cache: bool) -> GeoStatus {
+    if use_cache {
+        if let Some(site) = load_cache() {
+            return GeoStatus::Ready(site);
+        }
     }
     match fetch_ip_api() {
         Ok(site) => {
@@ -138,7 +173,7 @@ fn load_cache() -> Option<ObserverSite> {
     })
 }
 
-fn save_cache(site: &ObserverSite) -> Result<(), String> {
+pub fn save_cache(site: &ObserverSite) -> Result<(), String> {
     let path = cache_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;

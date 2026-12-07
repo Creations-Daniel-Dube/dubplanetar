@@ -362,9 +362,12 @@ fn solar_eclipses(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<SolarEclipseEv
             break;
         }
         if new_moon >= jd0 {
-            if let Some(ev) = classify_solar(new_moon, site) {
+            // Maximum local ≠ nouvelle Lune géocentrique : la parallaxe
+            // décale le minimum de séparation topocentrique (souvent ~1–2 h).
+            let jd_max = refine_solar_maximum(new_moon, site);
+            if let Some(ev) = classify_solar(jd_max, site) {
                 if events.last().is_none_or(|prev: &SolarEclipseEvent| {
-                    (new_moon - local_to_jd(prev.max_local)).abs() > 10.0
+                    (jd_max - local_to_jd(prev.max_local)).abs() > 10.0
                 }) {
                     events.push(ev);
                 }
@@ -373,6 +376,41 @@ fn solar_eclipses(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<SolarEclipseEv
         cursor = new_moon + SYNODIC_DAYS - 2.0;
     }
     events
+}
+
+/// Instant du minimum de séparation angulaire Soleil–Lune topocentrique
+/// autour d'une nouvelle Lune géocentrique (±3 h).
+fn refine_solar_maximum(jd_new_moon: f64, site: &ObserverSite) -> f64 {
+    let sep = |jd: f64| -> f64 {
+        sun_moon_sep_arcsec(jd, site)
+            .map(|(s, _, _)| s)
+            .unwrap_or(f64::MAX)
+    };
+
+    let mut best_t = jd_new_moon;
+    let mut best = sep(jd_new_moon);
+
+    // ±3 h, pas de 5 min.
+    for i in -36..=36 {
+        let cand = jd_new_moon + f64::from(i) * 5.0 / 1440.0;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+
+    // ±10 min, pas de 30 s.
+    for i in -20..=20 {
+        let cand = best_t + f64::from(i) * 0.5 / 1440.0;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+
+    best_t
 }
 
 fn classify_solar(jd: f64, site: &ObserverSite) -> Option<SolarEclipseEvent> {
@@ -432,16 +470,59 @@ fn classify_solar(jd: f64, site: &ObserverSite) -> Option<SolarEclipseEvent> {
 }
 
 fn sun_moon_sep_arcsec(jd: f64, site: &ObserverSite) -> Option<(f64, f64, f64)> {
+    let view = solar_disc_view(jd, site)?;
+    let sep = (view.east_arcsec.hypot(view.north_arcsec)).abs();
+    Some((
+        sep,
+        view.sun_diameter_arcsec * 0.5,
+        view.moon_diameter_arcsec * 0.5,
+    ))
+}
+
+/// Géométrie Soleil / Lune topocentrique pour la vue synthétique (nord / est en ″).
+#[derive(Clone, Copy, Debug)]
+pub struct SolarDiscView {
+    pub east_arcsec: f64,
+    pub north_arcsec: f64,
+    pub sun_diameter_arcsec: f64,
+    pub moon_diameter_arcsec: f64,
+}
+
+pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
     let (sun_ra, sun_dec, sun_dist_au) = sun_equatorial(jd);
     let moon = ephemeris::moon_geocentric_j2000(jd);
     let (moon_ra, moon_dec) = ra_dec(moon);
-    // Correction topocentrique grossière (parallaxe Lune).
     let moon_dist_km = moon.length() * ephemeris::AU_KM;
     let (m_ra, m_dec) = topocentric_moon(moon_ra, moon_dec, moon_dist_km, jd, site);
-    let sep = angular_sep_rad(sun_ra, sun_dec, m_ra, m_dec).to_degrees() * 3600.0;
+
+    let sun_dir = ra_dec_unit(sun_ra, sun_dec);
+    let moon_dir = ra_dec_unit(m_ra, m_dec);
+    let los = sun_dir;
+    let mut north = Vec3::new(0.0, 0.0, 1.0);
+    north = north - los * north.dot(los);
+    if north.length() < 1e-8 {
+        north = Vec3::new(0.0, 1.0, 0.0);
+        north = north - los * north.dot(los);
+    }
+    let north = north.normalized();
+    let east = north.cross(los).normalized();
+    // Petite séparation : projection du vecteur (moon − sun) sur le plan tangent.
+    let d = moon_dir - sun_dir;
+    let east_as = d.dot(east) * 206_264.806;
+    let north_as = d.dot(north) * 206_264.806;
+
     let sun_r = ephemeris::SOLAR_RADIUS_KM / (sun_dist_au * ephemeris::AU_KM) * 206_264.806;
     let moon_r = MOON_RADIUS_KM / moon_dist_km * 206_264.806;
-    Some((sep, sun_r, moon_r))
+    Some(SolarDiscView {
+        east_arcsec: east_as,
+        north_arcsec: north_as,
+        sun_diameter_arcsec: sun_r * 2.0,
+        moon_diameter_arcsec: moon_r * 2.0,
+    })
+}
+
+fn ra_dec_unit(ra: f64, dec: f64) -> Vec3 {
+    Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin())
 }
 
 // ── Ombres galiléennes ─────────────────────────────────────────────────────
@@ -603,11 +684,6 @@ fn ra_dec(v: Vec3) -> (f64, f64) {
     let ra = v.y.atan2(v.x);
     let dec = v.z.atan2(v.x.hypot(v.y));
     (ra, dec)
-}
-
-fn angular_sep_rad(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
-    let cos = dec1.sin() * dec2.sin() + dec1.cos() * dec2.cos() * (ra1 - ra2).cos();
-    cos.clamp(-1.0, 1.0).acos()
 }
 
 fn moon_altitude_deg(jd: f64, site: &ObserverSite) -> f64 {
@@ -774,6 +850,62 @@ mod tests {
             aug.obscuration_pct > 5.0 && aug.obscuration_pct < 40.0,
             "obscuration {:.1}% hors plage attendue (~18%)",
             aug.obscuration_pct
+        );
+    }
+
+    #[test]
+    fn quebec_sees_total_solar_8_apr_2024() {
+        use chrono::{TimeZone, Timelike, Utc};
+
+        // Bande de totalité près de Cowansville / Sutton (QC), max local ~15:30 EDT.
+        let site = ObserverSite {
+            lat_deg: 45.2703,
+            lon_deg: -72.8306,
+            city: "Test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = ephemeris::julian_day_utc(
+            Utc.with_ymd_and_hms(2024, 4, 1, 0, 0, 0).single().unwrap(),
+        );
+        let events = solar_eclipses(jd0, jd0 + 20.0, &site);
+        let apr = events.iter().find(|e| {
+            e.max_local.year() == 2024 && e.max_local.month() == 4 && e.max_local.day() == 8
+        });
+        assert!(
+            apr.is_some(),
+            "attendu éclipse solaire 8 avril 2024, obtenu: {:?}",
+            events
+                .iter()
+                .map(|e| (e.max_local, e.kind, e.obscuration_pct))
+                .collect::<Vec<_>>()
+        );
+        let apr = apr.unwrap();
+        assert_eq!(apr.kind, "Totale", "kind={}, notes={}", apr.kind, apr.notes);
+        assert!(
+            apr.obscuration_pct >= 99.0,
+            "obscuration {:.1}% (attendu ~100%)",
+            apr.obscuration_pct
+        );
+        assert!(
+            apr.max_local.hour() >= 14 && apr.max_local.hour() <= 16,
+            "heure locale inattendue: {}",
+            apr.max_local
+        );
+
+        let jd = local_to_jd(apr.max_local);
+        let view = solar_disc_view(jd, &site).expect("vue disques");
+        let sep = view.east_arcsec.hypot(view.north_arcsec);
+        assert!(
+            sep < 60.0,
+            "séparation topocentrique vue synthétique trop grande: {sep:.1}\""
+        );
+        assert!(
+            sep + view.moon_diameter_arcsec * 0.5 <= view.sun_diameter_arcsec * 0.5 + 5.0
+                || view.moon_diameter_arcsec >= view.sun_diameter_arcsec,
+            "disques non couvrants: sép={sep:.1}\" R☉={:.1}\" R☾={:.1}\"",
+            view.sun_diameter_arcsec * 0.5,
+            view.moon_diameter_arcsec * 0.5
         );
     }
 

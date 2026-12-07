@@ -11,7 +11,7 @@ use chrono::{DateTime, Datelike, Local};
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
 use crate::ephemerides_gen::{self, GenStatus, GenStore};
-use crate::geolocation::{self, GeoStatus, GeoStore, ObserverSite};
+use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
 use crate::state::{self, Observation};
 
@@ -37,9 +37,7 @@ pub struct EphemeridesPanel {
 }
 
 impl EphemeridesPanel {
-    pub fn new(comet_store: CometStore) -> Self {
-        let geo = geolocation::new_store();
-        geolocation::start_background_lookup(Arc::clone(&geo));
+    pub fn new(comet_store: CometStore, geo: GeoStore) -> Self {
         Self {
             geo,
             tables_store: ephemerides_gen::new_store(),
@@ -392,7 +390,9 @@ impl Panel for EphemeridesPanel {
         if let Some(event) = open_event {
             self.event_window.open(observation, event);
         }
-        self.event_window.ui(ui.ctx(), observation);
+        let site = self.last_geo.clone();
+        self.event_window
+            .ui(ui.ctx(), observation, site.as_ref());
         // Après fermeture d'un événement : figer le jour d'horloge sans recalculer les tables.
         if event_was_open && !self.event_window.is_open() {
             self.clock_day = Some(civil_day(observation.when));
