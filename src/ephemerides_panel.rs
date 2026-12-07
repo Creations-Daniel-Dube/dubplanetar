@@ -1,10 +1,12 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-06        *
+// * Dernières Modifications -->   2026-12-07        *
 // ***************************************************
 //! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
 
 use std::sync::Arc;
+
+use chrono::{DateTime, Datelike, Local};
 
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
@@ -19,6 +21,8 @@ const DIM: egui::Color32 = egui::Color32::from_rgb(150, 160, 175);
 const WARN: egui::Color32 = egui::Color32::from_rgb(220, 180, 60);
 const LINK: egui::Color32 = egui::Color32::from_rgb(120, 200, 255);
 
+type CivilDay = (i32, u32, u32);
+
 pub struct EphemeridesPanel {
     geo: GeoStore,
     tables_store: GenStore,
@@ -26,6 +30,10 @@ pub struct EphemeridesPanel {
     started_gen: bool,
     event_window: EphemeridesEventWindow,
     last_geo: Option<ObserverSite>,
+    /// Jour civil de l'horloge auquel les tables (ou le gel post-événement) sont alignées.
+    clock_day: Option<CivilDay>,
+    /// Instant réellement utilisé comme début de la fenêtre de 365 jours.
+    tables_from: Option<DateTime<Local>>,
 }
 
 impl EphemeridesPanel {
@@ -39,28 +47,39 @@ impl EphemeridesPanel {
             started_gen: false,
             event_window: EphemeridesEventWindow::new(),
             last_geo: None,
+            clock_day: None,
+            tables_from: None,
         }
     }
 
-    fn sync_generation(&mut self, ctx: &egui::Context) {
+    fn sync_generation(&mut self, ctx: &egui::Context, when: DateTime<Local>) {
+        let day = civil_day(when);
         let geo = self.geo.lock().ok().map(|g| g.clone());
         match geo {
             Some(GeoStatus::Loading) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
             Some(GeoStatus::Ready(site)) => {
-                let changed = self.last_geo.as_ref().is_none_or(|prev| {
+                let geo_changed = self.last_geo.as_ref().is_none_or(|prev| {
                     (prev.lat_deg - site.lat_deg).abs() > 1e-4
                         || (prev.lon_deg - site.lon_deg).abs() > 1e-4
                 });
-                if changed || !self.started_gen {
+                let clock_moved = self.clock_day != Some(day);
+                // Pas de recalcul pendant la popup : elle déplace l'horloge vers l'événement.
+                let need_gen = geo_changed
+                    || !self.started_gen
+                    || (clock_moved && !self.event_window.is_open());
+                if need_gen {
                     self.last_geo = Some(site.clone());
                     self.started_gen = true;
+                    self.clock_day = Some(day);
+                    self.tables_from = Some(when);
                     self.tables_store = ephemerides_gen::new_store();
                     ephemerides_gen::start_generation(
                         Arc::clone(&self.tables_store),
                         site,
                         Arc::clone(&self.comet_store),
+                        when,
                     );
                 }
             }
@@ -75,6 +94,10 @@ impl EphemeridesPanel {
     }
 }
 
+fn civil_day(when: DateTime<Local>) -> CivilDay {
+    (when.year(), when.month(), when.day())
+}
+
 impl Panel for EphemeridesPanel {
     fn id(&self) -> &'static str {
         "ephemerides"
@@ -85,16 +108,18 @@ impl Panel for EphemeridesPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
-        self.sync_generation(ui.ctx());
+        self.sync_generation(ui.ctx(), observation.when);
 
         ui.heading(egui::RichText::new("Éphémérides").color(TITLE));
-        ui.label(
-            egui::RichText::new(
-                "365 prochains jours · visibles depuis vos coordonnées · clic sur une date pour animer",
-            )
-            .color(DIM)
-            .size(13.0),
-        );
+        let window_hint = match self.tables_from {
+            Some(from) => format!(
+                "365 jours depuis l'horloge ({}) · visibles depuis vos coordonnées · clic sur une date pour animer",
+                state::format_local(from)
+            ),
+            None => "365 jours depuis l'horloge commune · visibles depuis vos coordonnées · clic sur une date pour animer"
+                .to_string(),
+        };
+        ui.label(egui::RichText::new(window_hint).color(DIM).size(13.0));
         ui.add_space(8.0);
 
         show_geo(ui, &self.geo);
@@ -363,10 +388,15 @@ impl Panel for EphemeridesPanel {
             }
         }
 
+        let event_was_open = self.event_window.is_open();
         if let Some(event) = open_event {
             self.event_window.open(observation, event);
         }
         self.event_window.ui(ui.ctx(), observation);
+        // Après fermeture d'un événement : figer le jour d'horloge sans recalculer les tables.
+        if event_was_open && !self.event_window.is_open() {
+            self.clock_day = Some(civil_day(observation.when));
+        }
     }
 }
 

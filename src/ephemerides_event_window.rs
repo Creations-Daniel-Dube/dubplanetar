@@ -279,6 +279,10 @@ impl EphemeridesEventWindow {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.event.is_some()
+    }
+
     pub fn open(&mut self, observation: &mut Observation, event: SelectedEvent) {
         observation.playback = Playback::Stopped;
         observation.next_step = None;

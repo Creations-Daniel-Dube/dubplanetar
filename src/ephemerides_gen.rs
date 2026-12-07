@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-06        *
+// * Dernières Modifications -->   2026-12-07        *
 // ***************************************************
 //! Génération des tables d'éphémérides (365 jours) hors fil UI.
 
@@ -76,11 +76,16 @@ pub fn new_store() -> GenStore {
 }
 
 /// Lance le calcul complet une fois le site connu. Le catalogue comètes peut encore charger.
-pub fn start_generation(store: GenStore, site: ObserverSite, comet_store: CometStore) {
+/// `from` = instant d'horloge partagée : début de la fenêtre de 365 jours.
+pub fn start_generation(
+    store: GenStore,
+    site: ObserverSite,
+    comet_store: CometStore,
+    from: DateTime<Local>,
+) {
     std::thread::spawn(move || {
         set_status(&store, GenStatus::Loading("éclipses lunaires…"));
-        let now = Local::now();
-        let jd0 = ephemeris::julian_day_utc(now.with_timezone(&Utc));
+        let jd0 = ephemeris::julian_day_utc(from.with_timezone(&Utc));
         let jd1 = jd0 + 365.0;
 
         let lunar = lunar_eclipses(jd0, jd1, &site);
@@ -240,6 +245,7 @@ fn moon_sun_lon_sep_deg(jd: f64) -> f64 {
     (moon_lon - sun_lon).to_degrees().rem_euclid(360.0)
 }
 
+#[cfg(test)]
 fn elongation_deg(jd: f64) -> f64 {
     let earth = ephemeris::heliocentric(Body::Earth, jd);
     let sun = -earth;
