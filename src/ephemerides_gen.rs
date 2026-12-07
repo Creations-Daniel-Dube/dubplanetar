@@ -1,0 +1,804 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-06        *
+// ***************************************************
+//! Génération des tables d'éphémérides (365 jours) hors fil UI.
+
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Local, Utc};
+
+use crate::bodies::Body;
+use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
+use crate::comet_ephemeris;
+use crate::ephemeris::{self, Vec3};
+use crate::geolocation::ObserverSite;
+use crate::satellites;
+
+const EARTH_RADIUS_KM: f64 = 6_378.1;
+const MOON_RADIUS_KM: f64 = 1_737.4;
+const HORIZON_DEG: f64 = -0.5667;
+
+#[derive(Clone, Debug)]
+pub struct LunarEclipseEvent {
+    pub max_local: DateTime<Local>,
+    pub kind: &'static str,
+    pub magnitude: f64,
+    pub penumbral_mag: f64,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SolarEclipseEvent {
+    pub max_local: DateTime<Local>,
+    pub kind: &'static str,
+    pub obscuration_pct: f64,
+    pub sun_alt_deg: f64,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct JupiterShadowEvent {
+    pub moon_name: &'static str,
+    pub start_local: DateTime<Local>,
+    pub end_local: DateTime<Local>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BrightCometEvent {
+    pub comet: CometElements,
+    pub perihelion_local: DateTime<Local>,
+    pub max_mag: f64,
+    pub sky: &'static str,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EphemeridesTables {
+    pub lunar: Vec<LunarEclipseEvent>,
+    pub solar: Vec<SolarEclipseEvent>,
+    pub jupiter: Vec<JupiterShadowEvent>,
+    pub comets: Vec<BrightCometEvent>,
+}
+
+#[derive(Clone, Debug)]
+pub enum GenStatus {
+    WaitingCoords,
+    Loading(&'static str),
+    Ready(EphemeridesTables),
+    #[allow(dead_code)]
+    Failed(String),
+}
+
+pub type GenStore = Arc<Mutex<GenStatus>>;
+
+pub fn new_store() -> GenStore {
+    Arc::new(Mutex::new(GenStatus::WaitingCoords))
+}
+
+/// Lance le calcul complet une fois le site connu. Le catalogue comètes peut encore charger.
+pub fn start_generation(store: GenStore, site: ObserverSite, comet_store: CometStore) {
+    std::thread::spawn(move || {
+        set_status(&store, GenStatus::Loading("éclipses lunaires…"));
+        let now = Local::now();
+        let jd0 = ephemeris::julian_day_utc(now.with_timezone(&Utc));
+        let jd1 = jd0 + 365.0;
+
+        let lunar = lunar_eclipses(jd0, jd1, &site);
+
+        set_status(&store, GenStatus::Loading("éclipses solaires…"));
+        let solar = solar_eclipses(jd0, jd1, &site);
+
+        set_status(&store, GenStatus::Loading("ombres de Jupiter…"));
+        let jupiter = jupiter_shadows(jd0, jd1);
+
+        set_status(&store, GenStatus::Loading("comètes…"));
+        let comets = wait_bright_comets(&comet_store, jd0, jd1, &site);
+
+        set_status(
+            &store,
+            GenStatus::Ready(EphemeridesTables {
+                lunar,
+                solar,
+                jupiter,
+                comets,
+            }),
+        );
+    });
+}
+
+fn set_status(store: &GenStore, status: GenStatus) {
+    if let Ok(mut guard) = store.lock() {
+        *guard = status;
+    }
+}
+
+fn wait_bright_comets(
+    comet_store: &CometStore,
+    jd0: f64,
+    jd1: f64,
+    site: &ObserverSite,
+) -> Vec<BrightCometEvent> {
+    for _ in 0..600 {
+        let status = comet_store.lock().ok().map(|g| g.clone());
+        match status {
+            Some(CatalogStatus::Ready(catalog)) => {
+                return bright_comets(&catalog, jd0, jd1, site);
+            }
+            Some(CatalogStatus::Failed(_)) => return Vec::new(),
+            _ => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    }
+    Vec::new()
+}
+
+fn jd_to_local(jd: f64) -> Option<DateTime<Local>> {
+    let utc = ephemeris::datetime_utc_from_jd(jd)?;
+    Some(utc.with_timezone(&Local))
+}
+
+// ── Éclipses lunaires ──────────────────────────────────────────────────────
+
+const SYNODIC_DAYS: f64 = 29.530_589;
+
+fn lunar_eclipses(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<LunarEclipseEvent> {
+    let mut events = Vec::new();
+    let mut cursor = jd0;
+    while cursor < jd1 {
+        let Some(full) = next_syzygy(cursor, jd1 + 2.0, true) else {
+            break;
+        };
+        if full > jd1 {
+            break;
+        }
+        if full >= jd0 {
+            if let Some(ev) = classify_lunar(full, site) {
+                if events
+                    .last()
+                    .is_none_or(|prev: &LunarEclipseEvent| (full - local_to_jd(prev.max_local)).abs() > 10.0)
+                {
+                    events.push(ev);
+                }
+            }
+        }
+        cursor = full + SYNODIC_DAYS - 2.0;
+    }
+    events
+}
+
+fn local_to_jd(when: DateTime<Local>) -> f64 {
+    ephemeris::julian_day_utc(when.with_timezone(&Utc))
+}
+
+/// Prochaine pleine lune (`want_full`) ou nouvelle lune après `jd_start`.
+///
+/// On minimise l'écart de **longitudes écliptiques** (0° = nouvelle, 180° = pleine).
+/// L'élongation 3D ne suffit pas : avec une latitude lunaire de ~5°, elle plafonne
+/// vers ~175° et un seuil trop serré sur 180° rate toutes les syzygies.
+fn next_syzygy(jd_start: f64, jd_limit: f64, want_full: bool) -> Option<f64> {
+    let search_end = jd_limit.min(jd_start + SYNODIC_DAYS + 5.0);
+    let score = |jd: f64| -> f64 {
+        let sep = moon_sun_lon_sep_deg(jd);
+        if want_full {
+            (sep - 180.0).abs()
+        } else {
+            sep.min(360.0 - sep)
+        }
+    };
+
+    // 1) Pas journalier.
+    let mut best_t = jd_start;
+    let mut best = score(jd_start);
+    let mut t = jd_start;
+    while t <= search_end {
+        let s = score(t);
+        if s < best {
+            best = s;
+            best_t = t;
+        }
+        t += 1.0;
+    }
+
+    // 2) Raffiner ±36 h à l'heure.
+    let mut hour_t = best_t;
+    let mut hour_best = best;
+    for i in -36..=36 {
+        let cand = best_t + f64::from(i) / 24.0;
+        if cand < jd_start - 1.0 || cand > search_end + 1.0 {
+            continue;
+        }
+        let s = score(cand);
+        if s < hour_best {
+            hour_best = s;
+            hour_t = cand;
+        }
+    }
+
+    // 3) Raffiner ±90 min à la minute.
+    let mut final_t = hour_t;
+    let mut final_best = hour_best;
+    for i in -90..=90 {
+        let cand = hour_t + f64::from(i) / 1440.0;
+        let s = score(cand);
+        if s < final_best {
+            final_best = s;
+            final_t = cand;
+        }
+    }
+
+    // Tolérance large : la géométrie d'éclipse décide ensuite.
+    (final_best < 8.0).then_some(final_t)
+}
+
+/// Écart de longitudes écliptiques Lune − Soleil, en degrés dans [0, 360).
+fn moon_sun_lon_sep_deg(jd: f64) -> f64 {
+    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+    let sun = -earth;
+    let sun_lon = sun.y.atan2(sun.x);
+    let moon_eq = ephemeris::moon_geocentric_j2000(jd);
+    let moon_ecl = ephemeris::equatorial_to_ecliptic(moon_eq);
+    let moon_lon = moon_ecl.y.atan2(moon_ecl.x);
+    (moon_lon - sun_lon).to_degrees().rem_euclid(360.0)
+}
+
+fn elongation_deg(jd: f64) -> f64 {
+    let earth = ephemeris::heliocentric(Body::Earth, jd);
+    let sun = -earth;
+    let moon = ephemeris::moon_geocentric_j2000(jd);
+    let cos = sun.normalized().dot(moon.normalized()).clamp(-1.0, 1.0);
+    cos.acos().to_degrees()
+}
+
+/// Géométrie ombre / pénombre pour la vue synthétique d'éclipse lunaire.
+#[derive(Clone, Copy, Debug)]
+pub struct LunarShadowView {
+    pub moon_radius_km: f64,
+    pub umbra_radius_km: f64,
+    pub penumbra_radius_km: f64,
+    /// Décalage du centre d'ombre par rapport au centre lunaire, km (est / nord ciel).
+    pub shadow_east_km: f64,
+    pub shadow_north_km: f64,
+    pub umbral_mag: f64,
+    pub penumbral_mag: f64,
+}
+
+/// Ombre de la Terre à l'instant `jd` (vue géocentrique). `None` si hors cône utile.
+pub fn lunar_shadow_at(jd: f64) -> Option<LunarShadowView> {
+    let earth = ephemeris::heliocentric(Body::Earth, jd);
+    let to_sun = (-earth).normalized();
+    let anti = -to_sun;
+    let moon = ephemeris::moon_geocentric_j2000(jd) * ephemeris::AU_KM;
+    let along = moon.dot(anti);
+    if along < 50_000.0 {
+        return None;
+    }
+    let perp_vec = moon - anti * along;
+    let perp = perp_vec.length();
+    let sun_dist = earth.length() * ephemeris::AU_KM;
+    let umbra_len =
+        EARTH_RADIUS_KM * sun_dist / (ephemeris::SOLAR_RADIUS_KM - EARTH_RADIUS_KM).max(1.0);
+    let penumbra_len =
+        EARTH_RADIUS_KM * sun_dist / (ephemeris::SOLAR_RADIUS_KM + EARTH_RADIUS_KM).max(1.0);
+    if along >= umbra_len {
+        return None;
+    }
+    let umbra_r = EARTH_RADIUS_KM * (umbra_len - along) / umbra_len;
+    let penumbra_r = EARTH_RADIUS_KM * (along + penumbra_len) / penumbra_len;
+
+    // Plan du ciel : on regarde la Lune depuis la Terre.
+    let los = moon.normalized();
+    let mut north = Vec3::new(0.0, 0.0, 1.0);
+    north = north - los * north.dot(los);
+    if north.length() < 1e-8 {
+        north = Vec3::new(0.0, 1.0, 0.0);
+        north = north - los * north.dot(los);
+    }
+    let north = north.normalized();
+    let east = north.cross(los).normalized();
+    // Centre d'ombre par rapport au centre lunaire : vers l'axe (−perp).
+    let toward_axis = -perp_vec;
+
+    Some(LunarShadowView {
+        moon_radius_km: MOON_RADIUS_KM,
+        umbra_radius_km: umbra_r,
+        penumbra_radius_km: penumbra_r,
+        shadow_east_km: toward_axis.dot(east),
+        shadow_north_km: toward_axis.dot(north),
+        umbral_mag: (umbra_r - (perp - MOON_RADIUS_KM)) / (2.0 * MOON_RADIUS_KM),
+        penumbral_mag: (penumbra_r - (perp - MOON_RADIUS_KM)) / (2.0 * MOON_RADIUS_KM),
+    })
+}
+
+fn classify_lunar(jd: f64, site: &ObserverSite) -> Option<LunarEclipseEvent> {
+    let shadow = lunar_shadow_at(jd)?;
+    if shadow.penumbral_mag < 0.0 {
+        return None;
+    }
+
+    let (kind, magnitude) = if shadow.umbral_mag >= 1.0 {
+        ("Totale", shadow.umbral_mag)
+    } else if shadow.umbral_mag > 0.0 {
+        ("Partielle", shadow.umbral_mag)
+    } else {
+        ("Pénombre", shadow.penumbral_mag)
+    };
+
+    let alt = moon_altitude_deg(jd, site);
+    if alt < HORIZON_DEG {
+        return None;
+    }
+
+    let max_local = jd_to_local(jd)?;
+    let notes = format!(
+        "Altitude Lune {:.0}° · mag. ombre {:.2} · mag. pénombre {:.2}",
+        alt,
+        shadow.umbral_mag.max(0.0),
+        shadow.penumbral_mag
+    );
+    Some(LunarEclipseEvent {
+        max_local,
+        kind,
+        magnitude: magnitude.max(0.0),
+        penumbral_mag: shadow.penumbral_mag,
+        notes,
+    })
+}
+
+// ── Éclipses solaires ──────────────────────────────────────────────────────
+
+fn solar_eclipses(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<SolarEclipseEvent> {
+    let mut events = Vec::new();
+    let mut cursor = jd0;
+    while cursor < jd1 {
+        let Some(new_moon) = next_syzygy(cursor, jd1 + 2.0, false) else {
+            break;
+        };
+        if new_moon > jd1 {
+            break;
+        }
+        if new_moon >= jd0 {
+            if let Some(ev) = classify_solar(new_moon, site) {
+                if events.last().is_none_or(|prev: &SolarEclipseEvent| {
+                    (new_moon - local_to_jd(prev.max_local)).abs() > 10.0
+                }) {
+                    events.push(ev);
+                }
+            }
+        }
+        cursor = new_moon + SYNODIC_DAYS - 2.0;
+    }
+    events
+}
+
+fn classify_solar(jd: f64, site: &ObserverSite) -> Option<SolarEclipseEvent> {
+    let (sep_arcsec, sun_r, moon_r) = sun_moon_sep_arcsec(jd, site)?;
+    let sum = sun_r + moon_r;
+    let diff = (sun_r - moon_r).abs();
+    if sep_arcsec > sum {
+        return None;
+    }
+    let sun_alt = sun_altitude_deg(jd, site);
+    if sun_alt < HORIZON_DEG {
+        return None;
+    }
+
+    let kind = if sep_arcsec + moon_r <= sun_r {
+        if moon_r >= sun_r {
+            "Totale"
+        } else {
+            "Annulaire"
+        }
+    } else if sep_arcsec < diff {
+        if moon_r >= sun_r {
+            "Totale"
+        } else {
+            "Annulaire"
+        }
+    } else {
+        "Partielle"
+    };
+
+    // Fraction de diamètre solaire couvert (approximation linéaire).
+    let cover = ((sum - sep_arcsec) / (2.0 * sun_r)).clamp(0.0, 1.0);
+    let obscuration_pct = if kind == "Totale" {
+        100.0
+    } else {
+        // Aire approximative du croissant.
+        let obsc = cover * cover * (3.0 - 2.0 * cover) * 100.0;
+        obsc.clamp(0.0, 100.0)
+    };
+
+    if obscuration_pct < 0.5 {
+        return None;
+    }
+
+    let max_local = jd_to_local(jd)?;
+    let notes = format!(
+        "Altitude Soleil {:.0}° · séparation {:.0}″ · R☉ {:.0}″ · R☾ {:.0}″",
+        sun_alt, sep_arcsec, sun_r, moon_r
+    );
+    Some(SolarEclipseEvent {
+        max_local,
+        kind,
+        obscuration_pct,
+        sun_alt_deg: sun_alt,
+        notes,
+    })
+}
+
+fn sun_moon_sep_arcsec(jd: f64, site: &ObserverSite) -> Option<(f64, f64, f64)> {
+    let (sun_ra, sun_dec, sun_dist_au) = sun_equatorial(jd);
+    let moon = ephemeris::moon_geocentric_j2000(jd);
+    let (moon_ra, moon_dec) = ra_dec(moon);
+    // Correction topocentrique grossière (parallaxe Lune).
+    let moon_dist_km = moon.length() * ephemeris::AU_KM;
+    let (m_ra, m_dec) = topocentric_moon(moon_ra, moon_dec, moon_dist_km, jd, site);
+    let sep = angular_sep_rad(sun_ra, sun_dec, m_ra, m_dec).to_degrees() * 3600.0;
+    let sun_r = ephemeris::SOLAR_RADIUS_KM / (sun_dist_au * ephemeris::AU_KM) * 206_264.806;
+    let moon_r = MOON_RADIUS_KM / moon_dist_km * 206_264.806;
+    Some((sep, sun_r, moon_r))
+}
+
+// ── Ombres galiléennes ─────────────────────────────────────────────────────
+
+fn jupiter_shadows(jd0: f64, jd1: f64) -> Vec<JupiterShadowEvent> {
+    use rayon::prelude::*;
+
+    // Pas de 30 min, échantillonnage parallèle ; bords ≈ milieu de l'intervalle (±15 min).
+    let coarse = 30.0 / 1440.0;
+    let names = ["Io", "Europe", "Ganymède", "Callisto"];
+    let n = ((jd1 - jd0) / coarse).ceil() as usize;
+    let samples: Vec<(f64, [bool; 4])> = (0..=n)
+        .into_par_iter()
+        .map(|i| {
+            let jd = (jd0 + i as f64 * coarse).min(jd1);
+            (jd, shadow_flags(jd))
+        })
+        .collect();
+
+    let mut active: [Option<f64>; 4] = [None; 4];
+    if let Some(&(first_jd, first_flags)) = samples.first() {
+        for i in 0..4 {
+            if first_flags[i] {
+                active[i] = Some(first_jd);
+            }
+        }
+    }
+    let mut events = Vec::new();
+    for w in samples.windows(2) {
+        let (prev_jd, prev) = w[0];
+        let (jd, flags) = w[1];
+        let mid = 0.5 * (prev_jd + jd);
+        for i in 0..4 {
+            if !prev[i] && flags[i] {
+                active[i] = Some(mid);
+            } else if prev[i] && !flags[i] {
+                if let Some(start) = active[i].take() {
+                    if let (Some(s), Some(e)) = (jd_to_local(start), jd_to_local(mid)) {
+                        if e > s {
+                            events.push(JupiterShadowEvent {
+                                moon_name: names[i],
+                                start_local: s,
+                                end_local: e,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(&(last_jd, _)) = samples.last() {
+        for i in 0..4 {
+            if let Some(start) = active[i] {
+                if let (Some(s), Some(e)) = (jd_to_local(start), jd_to_local(last_jd)) {
+                    events.push(JupiterShadowEvent {
+                        moon_name: names[i],
+                        start_local: s,
+                        end_local: e,
+                    });
+                }
+            }
+        }
+    }
+    events
+}
+
+fn shadow_flags(jd: f64) -> [bool; 4] {
+    let mut out = [false; 4];
+    let Some(system) = satellites::system(Body::Jupiter, jd) else {
+        return out;
+    };
+    for moon in &system.moons {
+        let idx = match moon.name {
+            "Io" => 0,
+            "Europe" => 1,
+            "Ganymède" => 2,
+            "Callisto" => 3,
+            _ => continue,
+        };
+        out[idx] = moon.shadow.is_some();
+    }
+    out
+}
+
+// ── Comètes brillantes ─────────────────────────────────────────────────────
+
+fn bright_comets(
+    catalog: &[CometElements],
+    jd0: f64,
+    jd1: f64,
+    site: &ObserverSite,
+) -> Vec<BrightCometEvent> {
+    let mut events = Vec::new();
+    for c in catalog {
+        if comet_catalog::is_soho_catalog_object(c) {
+            continue;
+        }
+        if c.tp_jd < jd0 || c.tp_jd > jd1 {
+            continue;
+        }
+        // Magnitude max estimée près du périhélie (±14 j).
+        let mut best_mag = f64::INFINITY;
+        let mut best_jd = c.tp_jd;
+        for day in -14..=14 {
+            let jd = c.tp_jd + f64::from(day);
+            if let Some(m) = comet_ephemeris::predicted_magnitude(c, jd) {
+                if m < best_mag {
+                    best_mag = m;
+                    best_jd = jd;
+                }
+            }
+        }
+        if !best_mag.is_finite() || best_mag > 5.0 {
+            continue;
+        }
+        let sky = comet_sky_side(c, best_jd, site);
+        let Some(perihelion_local) = jd_to_local(c.tp_jd) else {
+            continue;
+        };
+        events.push(BrightCometEvent {
+            comet: c.clone(),
+            perihelion_local,
+            max_mag: best_mag,
+            sky,
+        });
+    }
+    events.sort_by(|a, b| {
+        a.perihelion_local
+            .partial_cmp(&b.perihelion_local)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    events
+}
+
+fn comet_sky_side(c: &CometElements, jd: f64, _site: &ObserverSite) -> &'static str {
+    let comet = comet_ephemeris::heliocentric_ecliptic(c, jd);
+    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+    let sun = -earth;
+    let geo = comet - earth;
+    // Produit mixte / elongation est-ouest via produit vectoriel Z.
+    let cross_z = sun.x * geo.y - sun.y * geo.x;
+    if cross_z >= 0.0 {
+        "Soir"
+    } else {
+        "Matin"
+    }
+}
+
+// ── Altitudes / coordonnées ────────────────────────────────────────────────
+
+fn sun_equatorial(jd: f64) -> (f64, f64, f64) {
+    let earth = ephemeris::heliocentric(Body::Earth, jd);
+    let sun = -earth;
+    let (ra, dec) = ra_dec(sun);
+    (ra, dec, earth.length())
+}
+
+fn ra_dec(v: Vec3) -> (f64, f64) {
+    let ra = v.y.atan2(v.x);
+    let dec = v.z.atan2(v.x.hypot(v.y));
+    (ra, dec)
+}
+
+fn angular_sep_rad(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
+    let cos = dec1.sin() * dec2.sin() + dec1.cos() * dec2.cos() * (ra1 - ra2).cos();
+    cos.clamp(-1.0, 1.0).acos()
+}
+
+fn moon_altitude_deg(jd: f64, site: &ObserverSite) -> f64 {
+    let moon = ephemeris::moon_geocentric_j2000(jd);
+    let (ra, dec) = ra_dec(moon);
+    altitude_deg(ra, dec, jd, site)
+}
+
+fn sun_altitude_deg(jd: f64, site: &ObserverSite) -> f64 {
+    let (ra, dec, _) = sun_equatorial(jd);
+    altitude_deg(ra, dec, jd, site)
+}
+
+fn altitude_deg(ra: f64, dec: f64, jd: f64, site: &ObserverSite) -> f64 {
+    let lst = local_sidereal_rad(jd, site.lon_deg);
+    let ha = lst - ra;
+    let lat = site.lat_deg.to_radians();
+    let sin_alt = lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos();
+    sin_alt.clamp(-1.0, 1.0).asin().to_degrees()
+}
+
+fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
+    let t = (jd - 2_451_545.0) / 36_525.0;
+    let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0)
+        + 0.000_387_933 * t * t
+        - t * t * t / 38_710_000.0;
+    (gmst + lon_deg).to_radians().rem_euclid(std::f64::consts::TAU)
+}
+
+fn topocentric_moon(
+    ra: f64,
+    dec: f64,
+    dist_km: f64,
+    jd: f64,
+    site: &ObserverSite,
+) -> (f64, f64) {
+    let lat = site.lat_deg.to_radians();
+    let lst = local_sidereal_rad(jd, site.lon_deg);
+    let ha = lst - ra;
+    let parallax = (EARTH_RADIUS_KM / dist_km).asin();
+    let cos_dec = dec.cos().max(1e-12);
+    let d_ra = -parallax * lat.cos() * ha.sin() / cos_dec;
+    let d_dec = -parallax * (lat.sin() * cos_dec - lat.cos() * dec.sin() * ha.cos());
+    (ra + d_ra, dec + d_dec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Datelike;
+    use std::time::Instant;
+
+    #[test]
+    fn full_moon_near_known_opposition() {
+        // 2022-05-16 ~04:14 UTC — pleine lune / éclipse totale.
+        let jd = ephemeris::julian_day_utc(
+            chrono::NaiveDate::from_ymd_opt(2022, 5, 15)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc(),
+        );
+        let full = next_syzygy(jd, jd + 5.0, true).expect("pleine lune");
+        let elong = elongation_deg(full);
+        assert!(
+            (elong - 180.0).abs() < 0.5,
+            "élongation {elong:.3}° à JD {full}"
+        );
+        let utc = ephemeris::datetime_utc_from_jd(full).unwrap();
+        assert_eq!(utc.date_naive().year(), 2022);
+        assert_eq!(utc.date_naive().month(), 5);
+        assert!(utc.date_naive().day() == 15 || utc.date_naive().day() == 16);
+    }
+
+    #[test]
+    fn lunar_year_scan_finishes_quickly() {
+        let site = ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = 2_460_500.5; // ~2024-06
+        let start = Instant::now();
+        let _ = lunar_eclipses(jd0, jd0 + 365.0, &site);
+        assert!(
+            start.elapsed().as_secs_f64() < 8.0,
+            "trop lent : {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn jupiter_shadows_year_finishes_quickly() {
+        let jd0 = 2_460_500.5;
+        let start = Instant::now();
+        let events = jupiter_shadows(jd0, jd0 + 365.0);
+        assert!(
+            start.elapsed().as_secs_f64() < 12.0,
+            "trop lent : {:?} ({} événements)",
+            start.elapsed(),
+            events.len()
+        );
+        assert!(!events.is_empty(), "attendu des ombres galiléennes");
+    }
+
+    #[test]
+    fn quebec_sees_penumbral_lunar_20_feb_2027() {
+        use chrono::{TimeZone, Utc};
+
+        let site = ObserverSite {
+            lat_deg: 48.1037,
+            lon_deg: -77.7830,
+            city: "Val-d'Or".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = ephemeris::julian_day_utc(
+            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).single().unwrap(),
+        );
+        let events = lunar_eclipses(jd0, jd0 + 365.0, &site);
+        assert!(
+            events
+                .iter()
+                .any(|e| e.max_local.year() == 2027 && e.max_local.month() == 2),
+            "attendu éclipse lunaire pénombrale fév 2027, obtenu: {:?}",
+            events
+                .iter()
+                .map(|e| (e.max_local, e.kind))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn montreal_sees_partial_solar_12_aug_2026() {
+        use chrono::{TimeZone, Utc};
+
+        // Tableau Montréal : 2026-08-12 partielle, obsc. 18,3 %, MAX ~13:45 heure locale.
+        let site = ObserverSite {
+            lat_deg: 45.5017,
+            lon_deg: -73.5673,
+            city: "Montréal".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = ephemeris::julian_day_utc(
+            Utc.with_ymd_and_hms(2026, 8, 1, 0, 0, 0).single().unwrap(),
+        );
+        let events = solar_eclipses(jd0, jd0 + 40.0, &site);
+        let aug = events.iter().find(|e| {
+            e.max_local.year() == 2026 && e.max_local.month() == 8 && e.max_local.day() == 12
+        });
+        assert!(
+            aug.is_some(),
+            "attendu éclipse solaire 12 août 2026 à Montréal, obtenu: {:?}",
+            events
+                .iter()
+                .map(|e| (e.max_local, e.kind, e.obscuration_pct))
+                .collect::<Vec<_>>()
+        );
+        let aug = aug.unwrap();
+        assert!(
+            aug.obscuration_pct > 5.0 && aug.obscuration_pct < 40.0,
+            "obscuration {:.1}% hors plage attendue (~18%)",
+            aug.obscuration_pct
+        );
+    }
+
+    #[test]
+    fn montreal_lunar_table_2027_visibility() {
+        use chrono::{TimeZone, Utc};
+
+        // Extrait du tableau « Éclipses lunaires à Montréal ».
+        let site = ObserverSite {
+            lat_deg: 45.5017,
+            lon_deg: -73.5673,
+            city: "Montréal".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        // Après le 28 août 2026 (déjà passé si on part de déc. 2026).
+        let jd0 = ephemeris::julian_day_utc(
+            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).single().unwrap(),
+        );
+        let events = lunar_eclipses(jd0, jd0 + 365.0, &site);
+        let has = |y: i32, m: u32, d: u32| {
+            events.iter().any(|e| {
+                e.max_local.year() == y && e.max_local.month() == m && e.max_local.day() == d
+            })
+        };
+        assert!(has(2027, 2, 20), "2027-02-20 Visible — events={events:?}");
+        assert!(has(2027, 8, 17), "2027-08-17 Visible — events={events:?}");
+        assert!(
+            !has(2027, 7, 18),
+            "2027-07-18 Non visible à Montréal — ne doit pas apparaître"
+        );
+    }
+}
+

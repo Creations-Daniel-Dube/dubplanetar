@@ -149,6 +149,13 @@ pub fn step_time(
 ) -> Option<DateTime<Local>> {
     let amount = amount.clamp(1, unit.max_amount());
     let delta = if backward { -amount } else { amount };
+    if unit == StepUnit::Minutes {
+        let next = when.checked_add_signed(DateDuration::minutes(i64::from(delta)))?;
+        if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&next.year()) {
+            return None;
+        }
+        return Some(state::truncate_minute(next));
+    }
     if unit == StepUnit::Hours {
         let next = when.checked_add_signed(DateDuration::hours(i64::from(delta)))?;
         if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&next.year()) {
@@ -157,7 +164,7 @@ pub fn step_time(
         return Some(state::truncate_minute(next));
     }
     let (year, month, day) = match unit {
-        StepUnit::Hours => unreachable!(),
+        StepUnit::Minutes | StepUnit::Hours => unreachable!(),
         StepUnit::Days => {
             let date = when
                 .date_naive()
@@ -275,6 +282,7 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
         .selected_text(unit.label())
         .width(108.0)
         .show_ui(&mut left, |ui| {
+            ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
             ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
             ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
             ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
@@ -610,8 +618,73 @@ fn calendar_popup(
     }
 }
 
+/// Bandeau d'animation pour la popup Éphémérides : Reculer / ±1 / Lecture / Arrêt,
+/// saut limité à Minutes ou Heures.
+pub fn event_bar(ui: &mut egui::Ui, observation: &mut Observation) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(egui::RichText::new("Animation").size(15.0).color(TITLE));
+        if pill(ui, "Reculer", observation.playback == Playback::Backward).clicked() {
+            start(observation, Playback::Backward, ui.ctx());
+        }
+        if pill(ui, "- 1 fois", false).clicked() {
+            once(observation, true);
+            ui.ctx().request_repaint();
+        }
+        if pill(ui, "Lecture", observation.playback == Playback::Forward).clicked() {
+            start(observation, Playback::Forward, ui.ctx());
+        }
+        if pill(ui, "+ 1 fois", false).clicked() {
+            once(observation, false);
+            ui.ctx().request_repaint();
+        }
+        if pill(ui, "Arrêt", false).clicked() {
+            observation.playback = Playback::Stopped;
+            observation.next_step = None;
+        }
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("Saut").color(LABEL));
+        if !matches!(
+            observation.step_unit,
+            StepUnit::Minutes | StepUnit::Hours
+        ) {
+            observation.step_unit = StepUnit::Minutes;
+            observation.step_amount = 1;
+        }
+        let max_amount = observation.step_unit.max_amount();
+        observation.step_amount = observation.step_amount.clamp(1, max_amount);
+        ui.add(
+            egui::DragValue::new(&mut observation.step_amount)
+                .range(1..=max_amount)
+                .speed(0.25),
+        );
+        let mut unit = observation.step_unit;
+        egui::ComboBox::from_id_salt("ephemerides-event-step-unit")
+            .selected_text(unit.label())
+            .width(100.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
+                ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
+            });
+        if unit != observation.step_unit {
+            observation.step_unit = unit;
+            observation.step_amount = observation.step_amount.clamp(1, unit.max_amount());
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(format!(
+            "{}   ·   UTC {}",
+            state::format_local(observation.when),
+            state::format_utc(observation.when)
+        ))
+        .color(MUTED)
+        .size(13.0),
+    );
+}
+
 /// Un seul pas (avant ou arrière), sans lancer la lecture.
-fn once(observation: &mut Observation, backward: bool) {
+pub fn once(observation: &mut Observation, backward: bool) {
     observation.playback = Playback::Stopped;
     observation.next_step = None;
     if let Some(next) = step_time(
@@ -624,7 +697,7 @@ fn once(observation: &mut Observation, backward: bool) {
     }
 }
 
-fn start(observation: &mut Observation, playback: Playback, ctx: &egui::Context) {
+pub fn start(observation: &mut Observation, playback: Playback, ctx: &egui::Context) {
     if observation.playback == playback {
         return;
     }
@@ -675,6 +748,13 @@ mod tests {
         assert_eq!(next.day(), 15);
         assert_eq!(next.hour(), 14);
         assert_eq!(next.minute(), 30);
+    }
+
+    #[test]
+    fn fifteen_minutes_forward() {
+        let next = step_time(at(2026, 3, 10), 15, StepUnit::Minutes, false).unwrap();
+        assert_eq!(next.hour(), 14);
+        assert_eq!(next.minute(), 45);
     }
 
     #[test]

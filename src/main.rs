@@ -13,7 +13,11 @@ mod comet_render;
 mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
+mod ephemerides_event_window;
+mod ephemerides_gen;
+mod ephemerides_panel;
 mod ephemeris;
+mod geolocation;
 mod jgrs;
 mod moon_panel;
 mod panel;
@@ -29,6 +33,7 @@ mod sun_image;
 mod vision;
 
 use egui::Color32;
+use ephemerides_panel::EphemeridesPanel;
 use moon_panel::MoonPanel;
 use panel::Panel;
 use planets_panel::PlanetsPanel;
@@ -77,10 +82,11 @@ impl DubPlanetar {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
-                Box::new(SolarSystemPanel::new(comet_store)),
+                Box::new(SolarSystemPanel::new(Arc::clone(&comet_store))),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::default()),
                 Box::new(SoleilPanel::default()),
+                Box::new(EphemeridesPanel::new(comet_store)),
             ],
             current: 0,
         }
