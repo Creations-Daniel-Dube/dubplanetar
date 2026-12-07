@@ -149,6 +149,13 @@ pub fn step_time(
 ) -> Option<DateTime<Local>> {
     let amount = amount.clamp(1, unit.max_amount());
     let delta = if backward { -amount } else { amount };
+    if unit == StepUnit::Seconds {
+        let next = when.checked_add_signed(DateDuration::seconds(i64::from(delta)))?;
+        if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&next.year()) {
+            return None;
+        }
+        return Some(state::truncate_second(next));
+    }
     if unit == StepUnit::Minutes {
         let next = when.checked_add_signed(DateDuration::minutes(i64::from(delta)))?;
         if !(state::YEAR_MIN..=state::YEAR_MAX).contains(&next.year()) {
@@ -164,7 +171,7 @@ pub fn step_time(
         return Some(state::truncate_minute(next));
     }
     let (year, month, day) = match unit {
-        StepUnit::Minutes | StepUnit::Hours => unreachable!(),
+        StepUnit::Seconds | StepUnit::Minutes | StepUnit::Hours => unreachable!(),
         StepUnit::Days => {
             let date = when
                 .date_naive()
@@ -361,7 +368,9 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
     );
     let desired = egui::vec2(268.0, 48.0);
     let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
-    response = response.on_hover_text("Double-cliquez pour changer la date");
+    response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Double-cliquez pour changer la date");
 
     let painter = ui.painter_at(rect);
     painter.text(
@@ -619,7 +628,7 @@ fn calendar_popup(
 }
 
 /// Bandeau d'animation pour la popup Éphémérides : Reculer / ±1 / Lecture / Arrêt,
-/// saut limité à Minutes ou Heures.
+/// saut limité à Secondes, Minutes ou Heures.
 pub fn event_bar(ui: &mut egui::Ui, observation: &mut Observation) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -646,7 +655,7 @@ pub fn event_bar(ui: &mut egui::Ui, observation: &mut Observation) {
         ui.label(egui::RichText::new("Saut").color(LABEL));
         if !matches!(
             observation.step_unit,
-            StepUnit::Minutes | StepUnit::Hours
+            StepUnit::Seconds | StepUnit::Minutes | StepUnit::Hours
         ) {
             observation.step_unit = StepUnit::Minutes;
             observation.step_amount = 1;
@@ -663,6 +672,7 @@ pub fn event_bar(ui: &mut egui::Ui, observation: &mut Observation) {
             .selected_text(unit.label())
             .width(100.0)
             .show_ui(ui, |ui| {
+                ui.selectable_value(&mut unit, StepUnit::Seconds, StepUnit::Seconds.label());
                 ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
                 ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
             });
@@ -675,8 +685,8 @@ pub fn event_bar(ui: &mut egui::Ui, observation: &mut Observation) {
     ui.label(
         egui::RichText::new(format!(
             "{}   ·   UTC {}",
-            state::format_local(observation.when),
-            state::format_utc(observation.when)
+            state::format_local_hms(observation.when),
+            state::format_utc_hms(observation.when)
         ))
         .color(MUTED)
         .size(13.0),
@@ -755,6 +765,13 @@ mod tests {
         let next = step_time(at(2026, 3, 10), 15, StepUnit::Minutes, false).unwrap();
         assert_eq!(next.hour(), 14);
         assert_eq!(next.minute(), 45);
+    }
+
+    #[test]
+    fn ten_seconds_forward() {
+        use chrono::Timelike;
+        let next = step_time(at(2026, 3, 10), 10, StepUnit::Seconds, false).unwrap();
+        assert_eq!((next.hour(), next.minute(), next.second()), (14, 30, 10));
     }
 
     #[test]

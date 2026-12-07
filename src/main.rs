@@ -102,6 +102,8 @@ impl DubPlanetar {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(8, 12, 32);
         visuals.window_fill = Color32::from_rgb(0, 0, 40);
+        // Curseur « main » au survol des boutons (menu, animation, etc.).
+        visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         cc.egui_ctx.set_visuals(visuals);
         let comet_store = comet_catalog::new_store();
         comet_catalog::start_background_load(Arc::clone(&comet_store));
@@ -326,6 +328,14 @@ impl DubPlanetar {
                     egui::Stroke::new(1.0, Color32::from_rgb(60, 80, 110)),
                     egui::StrokeKind::Outside,
                 );
+
+                if response.hovered() {
+                    if response.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    } else {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                }
 
                 if response.clicked() {
                     if let Some(pos) = response.interact_pointer_pos() {

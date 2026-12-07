@@ -196,7 +196,9 @@ impl Panel for PlanetsPanel {
                         opened = Some(*body);
                     }
                 }
-                response.on_hover_text(tip);
+                response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tip);
             }
             paint_labels(&painter, slot, app);
         }

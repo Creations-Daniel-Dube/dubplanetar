@@ -457,7 +457,7 @@ fn classify_solar(jd: f64, site: &ObserverSite) -> Option<SolarEclipseEvent> {
 
     let max_local = jd_to_local(jd)?;
     let notes = format!(
-        "Altitude Soleil {:.0}° · séparation {:.0}″ · R☉ {:.0}″ · R☾ {:.0}″",
+        "Altitude Soleil {:.0}° · séparation {:.0}\" · Rs {:.0}\" · Rl {:.0}\"",
         sun_alt, sep_arcsec, sun_r, moon_r
     );
     Some(SolarEclipseEvent {
@@ -900,12 +900,37 @@ mod tests {
             sep < 60.0,
             "séparation topocentrique vue synthétique trop grande: {sep:.1}\""
         );
+        let sun_r = view.sun_diameter_arcsec * 0.5;
+        let moon_r = view.moon_diameter_arcsec * 0.5;
         assert!(
-            sep + view.moon_diameter_arcsec * 0.5 <= view.sun_diameter_arcsec * 0.5 + 5.0
-                || view.moon_diameter_arcsec >= view.sun_diameter_arcsec,
-            "disques non couvrants: sép={sep:.1}\" R☉={:.1}\" R☾={:.1}\"",
-            view.sun_diameter_arcsec * 0.5,
-            view.moon_diameter_arcsec * 0.5
+            sep + sun_r <= moon_r + 5.0,
+            "disques non couvrants: sép={sep:.1}\" Rsol={sun_r:.1}\" Rlune={moon_r:.1}\""
+        );
+
+        // Durée de totalité modèle : sep + Rsol <= Rlune.
+        let umbral = moon_r - sun_r;
+        let mut first = None;
+        let mut last = None;
+        for i in -240..=240 {
+            let cand = jd + f64::from(i) / 86_400.0;
+            let Some(v) = solar_disc_view(cand, &site) else {
+                continue;
+            };
+            let s = v.east_arcsec.hypot(v.north_arcsec);
+            let lim = v.moon_diameter_arcsec * 0.5 - v.sun_diameter_arcsec * 0.5;
+            if s <= lim {
+                first.get_or_insert(i);
+                last = Some(i);
+            }
+        }
+        let (first, last) = (first.expect("début totalité"), last.expect("fin totalité"));
+        let dur_s = last - first;
+        eprintln!(
+            "totalité modèle: {dur_s}s (limite {umbral:.1}\", sép min {sep:.1}\")"
+        );
+        assert!(
+            dur_s >= 90,
+            "durée totalité trop courte: {dur_s}s (attendu ~2–3 min)"
         );
     }
 

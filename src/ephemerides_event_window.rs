@@ -290,8 +290,6 @@ impl EphemeridesEventWindow {
         if self.saved_unit.is_none() {
             self.saved_unit = Some((observation.step_unit, observation.step_amount));
         }
-        observation.step_unit = StepUnit::Minutes;
-        observation.step_amount = 1;
         observation.viewpoint = Viewpoint::Earth;
 
         self.jupiter_body = None;
@@ -304,16 +302,25 @@ impl EphemeridesEventWindow {
 
         match &event {
             SelectedEvent::Lunar(ev) => {
+                observation.step_unit = StepUnit::Minutes;
+                observation.step_amount = 1;
                 observation.when = state::truncate_minute(ev.max_local);
             }
             SelectedEvent::Solar(ev) => {
-                observation.when = state::truncate_minute(ev.max_local);
+                // Totality ~2–3 min : pas en secondes pour ne pas la sauter.
+                observation.step_unit = StepUnit::Seconds;
+                observation.step_amount = 10;
+                observation.when = state::truncate_second(ev.max_local);
             }
             SelectedEvent::Jupiter(ev) => {
+                observation.step_unit = StepUnit::Minutes;
+                observation.step_amount = 1;
                 observation.when = state::truncate_minute(ev.start_local);
                 self.jupiter_body = Some(Body::Jupiter);
             }
             SelectedEvent::Comet(ev) => {
+                observation.step_unit = StepUnit::Minutes;
+                observation.step_amount = 1;
                 observation.when = state::truncate_minute(ev.perihelion_local);
                 self.comet_sel = Some(ev.comet.clone());
             }
@@ -525,7 +532,7 @@ impl EphemeridesEventWindow {
             egui::pos2(rect.left() + 12.0, rect.bottom() - 28.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
-                "mag. ombre {:.2} · mag. pénombre {:.2} · zoom {:.1}× · {}",
+                "mag. ombre {:.2} · mag. pénombre {:.2} · zoom {:.1}x · {}",
                 shadow.umbral_mag,
                 shadow.penumbral_mag,
                 self.lunar_zoom,
@@ -590,12 +597,12 @@ impl EphemeridesEventWindow {
             egui::pos2(rect.left() + 12.0, rect.bottom() - 28.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
-                "⌀☉ {:.0}\" · ⌀☾ {:.0}\" · sép. {:.0}\" · zoom {:.1}× · {}",
+                "Soleil {:.0}\" · Lune {:.0}\" · sep. {:.0}\" · zoom {:.1}x · {}",
                 view.sun_diameter_arcsec,
                 view.moon_diameter_arcsec,
                 sep,
                 self.solar_zoom,
-                state::format_local(observation.when)
+                state::format_local_hms(observation.when)
             ),
             egui::FontId::proportional(13.0),
             LABEL,

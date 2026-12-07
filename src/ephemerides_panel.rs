@@ -458,5 +458,6 @@ fn date_cell(ui: &mut egui::Ui, text: &str) -> bool {
         egui::Label::new(egui::RichText::new(text).color(LINK).size(13.0).underline())
             .sense(egui::Sense::click()),
     )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
     .clicked()
 }
