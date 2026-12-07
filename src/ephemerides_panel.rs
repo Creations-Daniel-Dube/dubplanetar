@@ -1,0 +1,463 @@
+// ***************************************************
+// * Créations Daniel Dubé            Daniel Dubé    *
+// * Dernières Modifications -->   2026-12-07        *
+// ***************************************************
+//! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Datelike, Local};
+
+use crate::comet_catalog::CometStore;
+use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
+use crate::ephemerides_gen::{self, GenStatus, GenStore};
+use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
+use crate::panel::Panel;
+use crate::state::{self, Observation};
+
+const TITLE: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
+const LABEL: egui::Color32 = egui::Color32::from_rgb(220, 228, 236);
+const DIM: egui::Color32 = egui::Color32::from_rgb(150, 160, 175);
+const WARN: egui::Color32 = egui::Color32::from_rgb(220, 180, 60);
+const LINK: egui::Color32 = egui::Color32::from_rgb(120, 200, 255);
+
+type CivilDay = (i32, u32, u32);
+
+pub struct EphemeridesPanel {
+    geo: GeoStore,
+    tables_store: GenStore,
+    comet_store: CometStore,
+    started_gen: bool,
+    event_window: EphemeridesEventWindow,
+    last_geo: Option<ObserverSite>,
+    /// Jour civil de l'horloge auquel les tables (ou le gel post-événement) sont alignées.
+    clock_day: Option<CivilDay>,
+    /// Instant réellement utilisé comme début de la fenêtre de 365 jours.
+    tables_from: Option<DateTime<Local>>,
+}
+
+impl EphemeridesPanel {
+    pub fn new(comet_store: CometStore, geo: GeoStore) -> Self {
+        Self {
+            geo,
+            tables_store: ephemerides_gen::new_store(),
+            comet_store,
+            started_gen: false,
+            event_window: EphemeridesEventWindow::new(),
+            last_geo: None,
+            clock_day: None,
+            tables_from: None,
+        }
+    }
+
+    fn sync_generation(&mut self, ctx: &egui::Context, when: DateTime<Local>) {
+        let day = civil_day(when);
+        let geo = self.geo.lock().ok().map(|g| g.clone());
+        match geo {
+            Some(GeoStatus::Loading) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            Some(GeoStatus::Ready(site)) => {
+                let geo_changed = self.last_geo.as_ref().is_none_or(|prev| {
+                    (prev.lat_deg - site.lat_deg).abs() > 1e-4
+                        || (prev.lon_deg - site.lon_deg).abs() > 1e-4
+                });
+                let clock_moved = self.clock_day != Some(day);
+                // Pas de recalcul pendant la popup : elle déplace l'horloge vers l'événement.
+                let need_gen = geo_changed
+                    || !self.started_gen
+                    || (clock_moved && !self.event_window.is_open());
+                if need_gen {
+                    self.last_geo = Some(site.clone());
+                    self.started_gen = true;
+                    self.clock_day = Some(day);
+                    self.tables_from = Some(when);
+                    self.tables_store = ephemerides_gen::new_store();
+                    ephemerides_gen::start_generation(
+                        Arc::clone(&self.tables_store),
+                        site,
+                        Arc::clone(&self.comet_store),
+                        when,
+                    );
+                }
+            }
+            Some(GeoStatus::Failed(_)) | None => {}
+        }
+
+        if let Ok(guard) = self.tables_store.lock() {
+            if matches!(*guard, GenStatus::Loading(_)) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+}
+
+fn civil_day(when: DateTime<Local>) -> CivilDay {
+    (when.year(), when.month(), when.day())
+}
+
+impl Panel for EphemeridesPanel {
+    fn id(&self) -> &'static str {
+        "ephemerides"
+    }
+
+    fn label(&self) -> &'static str {
+        "Éphémérides"
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
+        self.sync_generation(ui.ctx(), observation.when);
+
+        ui.heading(egui::RichText::new("Éphémérides").color(TITLE));
+        let window_hint = match self.tables_from {
+            Some(from) => format!(
+                "365 jours depuis l'horloge ({}) · visibles depuis vos coordonnées · clic sur une date pour animer",
+                state::format_local(from)
+            ),
+            None => "365 jours depuis l'horloge commune · visibles depuis vos coordonnées · clic sur une date pour animer"
+                .to_string(),
+        };
+        ui.label(egui::RichText::new(window_hint).color(DIM).size(13.0));
+        ui.add_space(8.0);
+
+        show_geo(ui, &self.geo);
+        ui.add_space(18.0);
+        ui.separator();
+        ui.add_space(12.0);
+
+        let tables_status = self.tables_store.lock().ok().map(|g| g.clone());
+        let mut open_event: Option<SelectedEvent> = None;
+
+        match tables_status {
+            Some(GenStatus::WaitingCoords) => {
+                ui.label(
+                    egui::RichText::new("En attente des coordonnées…")
+                        .color(WARN)
+                        .size(14.0),
+                );
+            }
+            Some(GenStatus::Loading(step)) => {
+                ui.label(
+                    egui::RichText::new(format!("Calcul en cours : {step}"))
+                        .color(WARN)
+                        .size(14.0),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Les autres fenêtres restent utilisables (calcul en arrière-plan).",
+                    )
+                    .color(DIM)
+                    .size(12.0),
+                );
+            }
+            Some(GenStatus::Failed(err)) => {
+                ui.label(
+                    egui::RichText::new(format!("Échec du calcul : {err}"))
+                        .color(egui::Color32::from_rgb(220, 80, 80))
+                        .size(14.0),
+                );
+            }
+            Some(GenStatus::Ready(tables)) => {
+                let full_h = ui.available_height();
+                let full_w = ui.available_width();
+                let gap = 18.0;
+                let left_w = (full_w * 0.58).max(420.0);
+                let right_w = (full_w - left_w - gap).max(280.0);
+
+                ui.horizontal(|ui| {
+                    ui.set_min_height(full_h);
+
+                    // Gauche : lunaires, solaires, comètes
+                    ui.vertical(|ui| {
+                        ui.set_width(left_w);
+                        egui::ScrollArea::vertical()
+                            .id_salt("eph-left-tables")
+                            .max_height(full_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_space(4.0);
+                                section_title(ui, "Éclipses lunaires");
+                                if tables.lunar.is_empty() {
+                                    empty_row(
+                                        ui,
+                                        "Aucune éclipse lunaire visible depuis votre site.",
+                                    );
+                                } else {
+                                    egui::Grid::new("lunar-eclipses")
+                                        .striped(true)
+                                        .num_columns(5)
+                                        .spacing([12.0, 6.0])
+                                        .show(ui, |ui| {
+                                            header_cell(ui, "Date / heure max");
+                                            header_cell(ui, "Type");
+                                            header_cell(ui, "Magnitude");
+                                            header_cell(ui, "Pénombre");
+                                            header_cell(ui, "Infos");
+                                            ui.end_row();
+                                            for ev in &tables.lunar {
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.max_local),
+                                                ) {
+                                                    open_event =
+                                                        Some(SelectedEvent::Lunar(ev.clone()));
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(ev.kind).color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{:.2}",
+                                                        ev.magnitude
+                                                    ))
+                                                    .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{:.2}",
+                                                        ev.penumbral_mag
+                                                    ))
+                                                    .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(&ev.notes)
+                                                        .color(DIM)
+                                                        .size(12.0),
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                }
+
+                                ui.add_space(22.0);
+                                section_title(ui, "Éclipses solaires");
+                                if tables.solar.is_empty() {
+                                    empty_row(
+                                        ui,
+                                        "Aucune éclipse solaire visible (Soleil couvert) depuis votre site.",
+                                    );
+                                } else {
+                                    egui::Grid::new("solar-eclipses")
+                                        .striped(true)
+                                        .num_columns(5)
+                                        .spacing([12.0, 6.0])
+                                        .show(ui, |ui| {
+                                            header_cell(ui, "Date / heure max");
+                                            header_cell(ui, "Type");
+                                            header_cell(ui, "% Soleil");
+                                            header_cell(ui, "Alt. Soleil");
+                                            header_cell(ui, "Infos");
+                                            ui.end_row();
+                                            for ev in &tables.solar {
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.max_local),
+                                                ) {
+                                                    open_event =
+                                                        Some(SelectedEvent::Solar(ev.clone()));
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(ev.kind).color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{:.0} %",
+                                                        ev.obscuration_pct
+                                                    ))
+                                                    .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{:.0}°",
+                                                        ev.sun_alt_deg
+                                                    ))
+                                                    .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(&ev.notes)
+                                                        .color(DIM)
+                                                        .size(12.0),
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                }
+
+                                ui.add_space(22.0);
+                                section_title(ui, "Comètes proches du périhélie (mag ≤ 5)");
+                                if tables.comets.is_empty() {
+                                    empty_row(
+                                        ui,
+                                        "Aucune comète avec mag. prévue ≤ 5 au périhélie sur 365 jours.",
+                                    );
+                                } else {
+                                    egui::Grid::new("bright-comets")
+                                        .striped(true)
+                                        .num_columns(4)
+                                        .spacing([12.0, 6.0])
+                                        .show(ui, |ui| {
+                                            header_cell(ui, "Périhélie");
+                                            header_cell(ui, "Nom");
+                                            header_cell(ui, "Mag. max");
+                                            header_cell(ui, "Ciel");
+                                            ui.end_row();
+                                            for ev in &tables.comets {
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.perihelion_local),
+                                                ) {
+                                                    open_event =
+                                                        Some(SelectedEvent::Comet(ev.clone()));
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(ev.comet.label())
+                                                        .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{:.1}",
+                                                        ev.max_mag
+                                                    ))
+                                                    .color(LABEL),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(ev.sky).color(LABEL),
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                }
+                                ui.add_space(16.0);
+                            });
+                    });
+
+                    ui.add_space(gap);
+
+                    // Droite : ombres Jupiter, hauteur bornée + barre de défilement
+                    ui.vertical(|ui| {
+                        ui.set_width(right_w);
+                        section_title(ui, "Ombres de satellites sur Jupiter");
+                        let list_h = ui.available_height().max(80.0);
+                        if tables.jupiter.is_empty() {
+                            empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("eph-jupiter-shadows")
+                                .max_height(list_h)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    egui::Grid::new("jupiter-shadows")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing([12.0, 6.0])
+                                        .show(ui, |ui| {
+                                            header_cell(ui, "Début");
+                                            header_cell(ui, "Fin");
+                                            header_cell(ui, "Satellite");
+                                            ui.end_row();
+                                            for ev in &tables.jupiter {
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.start_local),
+                                                ) {
+                                                    open_event =
+                                                        Some(SelectedEvent::Jupiter(ev.clone()));
+                                                }
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.end_local),
+                                                ) {
+                                                    open_event =
+                                                        Some(SelectedEvent::Jupiter(ev.clone()));
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(ev.moon_name).color(LABEL),
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                });
+                        }
+                    });
+                });
+            }
+            None => {
+                ui.label(egui::RichText::new("État indisponible.").color(DIM));
+            }
+        }
+
+        let event_was_open = self.event_window.is_open();
+        if let Some(event) = open_event {
+            self.event_window.open(observation, event);
+        }
+        let site = self.last_geo.clone();
+        self.event_window
+            .ui(ui.ctx(), observation, site.as_ref());
+        // Après fermeture d'un événement : figer le jour d'horloge sans recalculer les tables.
+        if event_was_open && !self.event_window.is_open() {
+            self.clock_day = Some(civil_day(observation.when));
+        }
+    }
+}
+
+fn show_geo(ui: &mut egui::Ui, geo: &GeoStore) {
+    let status = geo.lock().ok().map(|g| g.clone());
+    match status {
+        Some(GeoStatus::Loading) => {
+            ui.label(
+                egui::RichText::new("Coordonnées : recherche IP en cours…")
+                    .color(WARN)
+                    .size(14.0),
+            );
+        }
+        Some(GeoStatus::Ready(site)) => {
+            let place = if site.city.is_empty() {
+                site.country.clone()
+            } else if site.country.is_empty() {
+                site.city.clone()
+            } else {
+                format!("{}, {}", site.city, site.country)
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "Observateur : {place}  ·  lat {:+.4}°  ·  lon {:+.4}°  ·  source {}",
+                    site.lat_deg, site.lon_deg, site.source
+                ))
+                .color(LABEL)
+                .size(14.0),
+            );
+        }
+        Some(GeoStatus::Failed(err)) => {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Coordonnées introuvables ({err}). Les tables resteront vides."
+                ))
+                .color(egui::Color32::from_rgb(220, 80, 80))
+                .size(14.0),
+            );
+        }
+        None => {}
+    }
+}
+
+fn section_title(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).color(TITLE).size(17.0).strong());
+    ui.add_space(4.0);
+}
+
+fn header_cell(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).color(DIM).size(12.0).strong());
+}
+
+fn empty_row(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).color(DIM).size(13.0));
+}
+
+fn date_cell(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(
+        egui::Label::new(egui::RichText::new(text).color(LINK).size(13.0).underline())
+            .sense(egui::Sense::click()),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}

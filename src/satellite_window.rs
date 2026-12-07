@@ -24,6 +24,8 @@ pub struct SatelliteWindow {
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
     shown: Option<Body>,
+    /// Afficher les noms à côté des lunes (peut masquer une ombre sur le disque).
+    show_moon_names: bool,
     pump: RasterPump,
     token: u64,
     pending: Option<DiskKey>,
@@ -79,6 +81,7 @@ impl SatelliteWindow {
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
             shown: None,
+            show_moon_names: true,
             pump: RasterPump::new(),
             token: 0,
             pending: None,
@@ -154,6 +157,7 @@ impl SatelliteWindow {
         ui.horizontal(|ui| {
             ui.checkbox(&mut observation.real_vision, "Vision réelle des objets");
             ui.checkbox(&mut observation.show_pole_axis, "Axe du pôle");
+            ui.checkbox(&mut self.show_moon_names, "Noms des satellites");
         });
         ui.add_space(4.0);
         ui.label(
@@ -269,6 +273,7 @@ impl SatelliteWindow {
             }
         }
         let moons: Vec<Satellite> = system.moons.clone();
+        let show_names = self.show_moon_names;
         for moon in &moons {
             self.paint_moon(
                 &painter,
@@ -280,6 +285,7 @@ impl SatelliteWindow {
                 minute,
                 moon,
                 real,
+                show_names,
                 label_color,
             );
         }
@@ -526,6 +532,7 @@ impl SatelliteWindow {
         minute: i64,
         moon: &Satellite,
         real: bool,
+        show_name: bool,
         label_color: egui::Color32,
     ) {
         let gain = if real {
@@ -568,6 +575,9 @@ impl SatelliteWindow {
                 tint(moon.color, gain)
             };
             painter.circle_filled(at, radius, color);
+        }
+        if !show_name {
+            return;
         }
         let offset = at - center;
         let label_at = if offset.length() < 8.0 {

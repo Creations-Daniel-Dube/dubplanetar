@@ -33,7 +33,7 @@ Quatre entrées mènent aux parties du logiciel :
 | **Lune** | La Lune seule, en grand sur tout l'écran. |
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
 
-La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié).
+La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
 
 ### Vision réelle des objets
 
@@ -47,7 +47,7 @@ Sur l'onglet **Soleil**, la Vision réelle montre un disque aveuglant dans un **
 
 ### Date, heure et animation
 
-Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Planètes à l'échelle** et **Lune**. Tout ce que vous réglez ici s'applique en même temps à ces trois vues. L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur.
+Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Planètes à l'échelle** et **Lune**. Tout ce que vous réglez ici s'applique en même temps à ces trois vues, et sert aussi de point de départ aux tables de l'onglet **Éphémérides** (fenêtre de 365 jours). L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur.
 
 **À droite — Date**
 
@@ -283,7 +283,7 @@ On the **Soleil** tab, Vision réelle shows a blinding disk in a **landscape sky
 
 ### Date, time, and animation
 
-The bottom bar is the **shared clock** for **Système Solaire**, **Planètes à l'échelle**, and **Lune**. Whatever you set here applies at once to those three views. The **Soleil** tab ignores it and stays on the computer's current date and time.
+The bottom bar is the **shared clock** for **Système Solaire**, **Planètes à l'échelle**, and **Lune**. Whatever you set here applies at once to those three views, and is also the start of the **Éphémérides** 365-day tables. The **Soleil** tab ignores it and stays on the computer's current date and time.
 
 **Right — Date**
 

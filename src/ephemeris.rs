@@ -16,10 +16,10 @@ use chrono::{DateTime, Utc};
 use crate::bodies::Body;
 use crate::state::Viewpoint;
 
-const AU_KM: f64 = 149_597_870.7;
+pub const AU_KM: f64 = 149_597_870.7;
 const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
 /// Rayon nominal du Soleil, UAI 2015.
-const SOLAR_RADIUS_KM: f64 = 695_700.0;
+pub const SOLAR_RADIUS_KM: f64 = 695_700.0;
 /// Jours-lumière pour une unité astronomique.
 const LIGHT_DAYS_PER_AU: f64 = 499.004_783_836 / 86_400.0;
 /// Obliquité moyenne J2000, pour passer de l'écliptique VSOP87 à l'équatorial.
@@ -650,7 +650,7 @@ fn moon_appearance(jd: f64) -> Appearance {
 }
 
 /// Géocentrique, équatorial J2000, en UA.
-fn moon_geocentric_j2000(jd: f64) -> Vec3 {
+pub fn moon_geocentric_j2000(jd: f64) -> Vec3 {
     let place = moon_ecliptic(jd);
     let dist_au = place.dist_km / AU_KM;
     let lon = place.lon_deg.to_radians();

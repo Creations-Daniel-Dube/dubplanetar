@@ -107,6 +107,8 @@ pub enum Playback {
 /// Unité du saut d'animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepUnit {
+    Seconds,
+    Minutes,
     Hours,
     Days,
     Months,
@@ -116,6 +118,8 @@ pub enum StepUnit {
 impl StepUnit {
     pub fn label(self) -> &'static str {
         match self {
+            StepUnit::Seconds => "Secondes",
+            StepUnit::Minutes => "Minutes",
             StepUnit::Hours => "Heures",
             StepUnit::Days => "Jours",
             StepUnit::Months => "Mois",
@@ -125,6 +129,8 @@ impl StepUnit {
 
     pub fn max_amount(self) -> i32 {
         match self {
+            StepUnit::Seconds => 60,
+            StepUnit::Minutes => 60,
             StepUnit::Hours => 24,
             StepUnit::Days => 365,
             StepUnit::Months => 12,
@@ -173,6 +179,10 @@ pub fn truncate_minute(when: DateTime<Local>) -> DateTime<Local> {
     when.with_second(0)
         .and_then(|t| t.with_nanosecond(0))
         .unwrap_or(when)
+}
+
+pub fn truncate_second(when: DateTime<Local>) -> DateTime<Local> {
+    when.with_nanosecond(0).unwrap_or(when)
 }
 
 pub fn days_in_month(year: i32, month: u32) -> u32 {
@@ -233,6 +243,27 @@ pub fn format_local(when: DateTime<Local>) -> String {
 
 pub fn format_utc(when: DateTime<Local>) -> String {
     format_civil(when.with_timezone(&Utc))
+}
+
+/// Comme `format_local`, avec les secondes (animation d'éclipse).
+pub fn format_local_hms(when: DateTime<Local>) -> String {
+    format_civil_hms(when)
+}
+
+pub fn format_utc_hms(when: DateTime<Local>) -> String {
+    format_civil_hms(when.with_timezone(&Utc))
+}
+
+fn format_civil_hms(when: DateTime<impl TimeZone>) -> String {
+    format!(
+        "{} {} {}, {:02} h {:02} min {:02} s",
+        when.day(),
+        MONTHS[when.month0() as usize],
+        when.year(),
+        when.hour(),
+        when.minute(),
+        when.second()
+    )
 }
 
 #[cfg(test)]
