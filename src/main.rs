@@ -46,6 +46,9 @@ use std::sync::{Arc, Mutex};
 const TITLE: &str = concat!("dubPlanetar v", env!("CARGO_PKG_VERSION"));
 const FOOTER_DIM: Color32 = Color32::from_rgb(150, 160, 175);
 const FOOTER_LABEL: Color32 = Color32::from_rgb(220, 228, 236);
+const FOOTER_TITLE: Color32 = Color32::from_rgb(40, 220, 80);
+const FOOTER_PLACE: Color32 = Color32::from_rgb(255, 190, 40);
+const FOOTER_COORDS: Color32 = Color32::from_rgb(255, 255, 255);
 const FOOTER_WARN: Color32 = Color32::from_rgb(220, 180, 60);
 const MAP_ZOOM_MIN: f32 = 1.0;
 const MAP_ZOOM_MAX: f32 = 16.0;
@@ -65,6 +68,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1780.0, 890.0])
         .with_min_inner_size([1780.0, 890.0])
+        .with_maximized(true)
         .with_title(TITLE);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../images/dubPlanetar.png"))
     {
@@ -518,59 +522,74 @@ fn menu(
     geo: &GeoStore,
     open_location: &mut bool,
 ) {
-    const FOOTER_HEIGHT: f32 = 118.0;
-    let size = ui.available_size();
-    let menu_h = (size.y - FOOTER_HEIGHT).max(80.0);
+    const FOOTER_HEIGHT: f32 = 132.0;
+    let panel = ui.max_rect();
+    let footer_top = (panel.bottom() - FOOTER_HEIGHT).max(panel.top());
 
-    ui.allocate_ui_with_layout(
-        egui::vec2(size.x, menu_h),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.add_space(10.0);
-            ui.heading("Menu");
-            ui.add_space(10.0);
-            for (index, (id, label)) in entries.iter().enumerate() {
-                ui.push_id(id, |ui| {
-                    let width = ui.available_width();
-                    if ui
-                        .add_sized(
-                            egui::vec2(width, 32.0),
-                            egui::Button::selectable(*current == index, *label),
-                        )
-                        .clicked()
-                    {
-                        *current = index;
-                    }
-                });
-                ui.add_space(4.0);
-            }
-        },
+    let mut nav = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_max(
+                panel.min,
+                egui::pos2(panel.right(), footer_top),
+            ))
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .id_salt("menu-nav"),
     );
-
-    ui.allocate_ui_with_layout(
-        egui::vec2(size.x, FOOTER_HEIGHT),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.separator();
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("Position observateur")
-                    .color(FOOTER_DIM)
-                    .size(12.0)
-                    .strong(),
-            );
-            ui.add_space(2.0);
-            show_geo_footer(ui, geo);
-            ui.add_space(6.0);
+    nav.add_space(10.0);
+    nav.heading("Menu");
+    nav.add_space(10.0);
+    for (index, (id, label)) in entries.iter().enumerate() {
+        nav.push_id(id, |ui| {
             let width = ui.available_width();
             if ui
-                .add_sized(egui::vec2(width, 28.0), egui::Button::new("Modifier…"))
+                .add_sized(
+                    egui::vec2(width, 32.0),
+                    egui::Button::selectable(*current == index, *label),
+                )
                 .clicked()
             {
-                *open_location = true;
+                *current = index;
             }
-        },
+        });
+        nav.add_space(4.0);
+    }
+
+    let mut footer = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_max(
+                egui::pos2(panel.left(), footer_top),
+                panel.max,
+            ))
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .id_salt("menu-geo"),
     );
+    footer.separator();
+    footer.add_space(6.0);
+    footer.label(
+        egui::RichText::new("Position observateur")
+            .color(FOOTER_TITLE)
+            .size(16.0)
+            .strong(),
+    );
+    footer.add_space(2.0);
+    show_geo_footer(&mut footer, geo);
+    footer.add_space(8.0);
+    let width = footer.available_width();
+    if footer
+        .add_sized(
+            egui::vec2(width, 28.0),
+            egui::Button::new(
+                egui::RichText::new("Modifier…")
+                    .color(Color32::from_rgb(230, 230, 235))
+                    .size(13.0),
+            )
+            .fill(Color32::from_rgb(48, 52, 60))
+            .corner_radius(8.0),
+        )
+        .clicked()
+    {
+        *open_location = true;
+    }
 }
 
 fn show_geo_footer(ui: &mut egui::Ui, geo: &GeoStore) {
@@ -580,7 +599,7 @@ fn show_geo_footer(ui: &mut egui::Ui, geo: &GeoStore) {
             ui.label(
                 egui::RichText::new("Localisation…")
                     .color(FOOTER_WARN)
-                    .size(12.0),
+                    .size(14.0),
             );
         }
         Some(GeoStatus::Ready(site)) => {
@@ -593,23 +612,23 @@ fn show_geo_footer(ui: &mut egui::Ui, geo: &GeoStore) {
             };
             ui.label(
                 egui::RichText::new(place)
-                    .color(FOOTER_LABEL)
-                    .size(12.0),
+                    .color(FOOTER_PLACE)
+                    .size(14.0),
             );
             ui.label(
                 egui::RichText::new(format!(
                     "{:+.4}°  {:+.4}°",
                     site.lat_deg, site.lon_deg
                 ))
-                .color(FOOTER_DIM)
-                .size(12.0),
+                .color(FOOTER_COORDS)
+                .size(14.0),
             );
         }
         Some(GeoStatus::Failed(_)) => {
             ui.label(
                 egui::RichText::new("Coordonnées inconnues")
                     .color(Color32::from_rgb(220, 80, 80))
-                    .size(12.0),
+                    .size(14.0),
             );
         }
         None => {}
