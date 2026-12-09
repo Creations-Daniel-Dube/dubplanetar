@@ -350,6 +350,28 @@ impl Panel for EphemeridesPanel {
                                 );
 
                                 ui.add_space(22.0);
+                                section_title(ui, "Occultations (Lune–Planète / Planète–Planète)");
+                                show_occultation_table(
+                                    ui,
+                                    &tables.occultations,
+                                    &mut open_event,
+                                );
+
+                                ui.add_space(16.0);
+                            });
+                    });
+
+                    ui.add_space(gap);
+
+                    // Droite : conjonctions planète–planète, puis ombres Jupiter
+                    ui.vertical(|ui| {
+                        ui.set_width(right_w);
+                        egui::ScrollArea::vertical()
+                            .id_salt("eph-right-tables")
+                            .max_height(full_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_space(4.0);
                                 section_title(ui, "Conjonctions Planète – Planète");
                                 sep_threshold_row(
                                     ui,
@@ -366,65 +388,55 @@ impl Panel for EphemeridesPanel {
                                 );
 
                                 ui.add_space(22.0);
-                                section_title(ui, "Occultations (Lune–Planète / Planète–Planète)");
-                                show_occultation_table(
-                                    ui,
-                                    &tables.occultations,
-                                    &mut open_event,
-                                );
-
+                                section_title(ui, "Ombres de satellites sur Jupiter");
+                                if tables.jupiter.is_empty() {
+                                    empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
+                                } else {
+                                    let grid_spacing_y = 6.0;
+                                    let list_h =
+                                        jupiter_shadows_viewport_height(ui, grid_spacing_y);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("eph-jupiter-shadows")
+                                        .max_height(list_h)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            egui::Grid::new("jupiter-shadows")
+                                                .striped(true)
+                                                .num_columns(3)
+                                                .spacing([12.0, grid_spacing_y])
+                                                .show(ui, |ui| {
+                                                    header_cell(ui, "Début");
+                                                    header_cell(ui, "Fin");
+                                                    header_cell(ui, "Satellite");
+                                                    ui.end_row();
+                                                    for ev in &tables.jupiter {
+                                                        if date_cell(
+                                                            ui,
+                                                            &state::format_local(ev.start_local),
+                                                        ) {
+                                                            open_event = Some(
+                                                                SelectedEvent::Jupiter(ev.clone()),
+                                                            );
+                                                        }
+                                                        if date_cell(
+                                                            ui,
+                                                            &state::format_local(ev.end_local),
+                                                        ) {
+                                                            open_event = Some(
+                                                                SelectedEvent::Jupiter(ev.clone()),
+                                                            );
+                                                        }
+                                                        ui.label(
+                                                            egui::RichText::new(ev.moon_name)
+                                                                .color(LABEL),
+                                                        );
+                                                        ui.end_row();
+                                                    }
+                                                });
+                                        });
+                                }
                                 ui.add_space(16.0);
                             });
-                    });
-
-                    ui.add_space(gap);
-
-                    // Droite : ombres Jupiter, 10 lignes visibles + barre de défilement
-                    ui.vertical(|ui| {
-                        ui.set_width(right_w);
-                        section_title(ui, "Ombres de satellites sur Jupiter");
-                        if tables.jupiter.is_empty() {
-                            empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
-                        } else {
-                            let grid_spacing_y = 6.0;
-                            let list_h = jupiter_shadows_viewport_height(ui, grid_spacing_y);
-                            egui::ScrollArea::vertical()
-                                .id_salt("eph-jupiter-shadows")
-                                .max_height(list_h)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    egui::Grid::new("jupiter-shadows")
-                                        .striped(true)
-                                        .num_columns(3)
-                                        .spacing([12.0, grid_spacing_y])
-                                        .show(ui, |ui| {
-                                            header_cell(ui, "Début");
-                                            header_cell(ui, "Fin");
-                                            header_cell(ui, "Satellite");
-                                            ui.end_row();
-                                            for ev in &tables.jupiter {
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.start_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Jupiter(ev.clone()));
-                                                }
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.end_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Jupiter(ev.clone()));
-                                                }
-                                                ui.label(
-                                                    egui::RichText::new(ev.moon_name).color(LABEL),
-                                                );
-                                                ui.end_row();
-                                            }
-                                        });
-                                });
-                        }
                     });
                 });
             }

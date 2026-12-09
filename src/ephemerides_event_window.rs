@@ -158,13 +158,21 @@ impl LunarMoonRaster {
                 self.bump_stamp = pending.bump;
                 self.bump_loaded = true;
             }
-            let color = vision::present_disk(
+            let mut color = vision::present_disk(
                 &done.image,
                 north_down,
                 None,
                 vision::cast_of(Body::Moon),
                 vision::Glare::None,
             );
+            // Fini Affinity + halo HDR.
+            vision::moon_eyepiece(&mut color);
+            let jd = pending.minute as f64 / 1440.0;
+            let app = ephemeris::appearance(Body::Moon, jd);
+            let mag = vision::magnitude_of(Body::Moon, &app, jd);
+            let glare = vision::moon_hdr_glare(mag, app.illuminated).max(0.40);
+            let disk_side = done.image.width().min(done.image.height()) as usize;
+            vision::apply_disk_glare(&mut color, glare, None, Some(disk_side));
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
@@ -351,7 +359,15 @@ impl PairPlanetRaster {
             }
         }
         // Fallback tant que le raster n'est pas prêt.
-        ui.painter().circle_filled(center, radius_pts.max(2.0), body_disc_color(body));
+        let r = radius_pts.max(2.0);
+        let c = body_disc_color(body);
+        let painter = ui.painter();
+        painter.circle_filled(
+            center,
+            r * 1.8,
+            egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 50),
+        );
+        painter.circle_filled(center, r, c);
         busy
     }
 
@@ -379,13 +395,20 @@ impl PairPlanetRaster {
                 self.map_body = Some(pending.body);
                 self.map_stamp = pending.stamp;
             }
-            let color = vision::present_disk(
+            let mut color = vision::present_disk(
                 &done.image,
                 north_down,
                 None,
                 vision::cast_of(pending.body),
                 vision::Glare::None,
             );
+            // Niveaux oculaire + halo HDR.
+            vision::eyepiece(&mut color);
+            let jd = pending.minute as f64 / 1440.0;
+            let app = ephemeris::appearance(pending.body, jd);
+            let mag = vision::magnitude_of(pending.body, &app, jd);
+            let glare = vision::body_glare_scale(mag).max(0.35);
+            vision::apply_disk_glare(&mut color, glare, None, None);
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
@@ -1157,7 +1180,18 @@ impl EphemeridesEventWindow {
                 planet_c.y + (sign * moon.north_arcsec * px_per_as) as f32,
             );
             let r = ((moon.diameter_arcsec * 0.5 * px_per_as) as f32).max(1.6);
-            painter.circle_filled(at, r, egui::Color32::from_rgb(moon.color[0], moon.color[1], moon.color[2]));
+            let rgb = moon.color;
+            painter.circle_filled(
+                at,
+                r * 2.4,
+                egui::Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], 55),
+            );
+            painter.circle_filled(
+                at,
+                r * 1.45,
+                egui::Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], 110),
+            );
+            painter.circle_filled(at, r, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
             if r >= 2.5 {
                 painter.text(
                     egui::pos2(at.x + r + 3.0, at.y),
@@ -1208,6 +1242,7 @@ fn body_disc_color(body: Body) -> egui::Color32 {
         Body::Earth => egui::Color32::from_rgb(80, 140, 200),
     }
 }
+
 
 /// Disposition d'ouverture des fenêtres SIM (vue + bandeau animation).
 struct SimLayout {
