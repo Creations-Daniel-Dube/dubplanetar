@@ -538,6 +538,8 @@ pub struct SolarDiscView {
     pub north_arcsec: f64,
     pub sun_diameter_arcsec: f64,
     pub moon_diameter_arcsec: f64,
+    /// Direction Soleil (équatorial J2000 unitaire) — centre du champ.
+    pub los: Vec3,
 }
 
 pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
@@ -570,6 +572,7 @@ pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
         north_arcsec: north_as,
         sun_diameter_arcsec: sun_r * 2.0,
         moon_diameter_arcsec: moon_r * 2.0,
+        los: sun_dir,
     })
 }
 
@@ -584,6 +587,8 @@ pub struct PairSkyView {
     pub diam_b_arcsec: f64,
     pub alt_a_deg: f64,
     pub alt_b_deg: f64,
+    /// Direction du corps A (équatorial J2000 unitaire) — centre du champ.
+    pub los: Vec3,
 }
 
 /// Plan ciel tangent en A : nord / est en ″, diamètres apparents, altitudes.
@@ -619,6 +624,7 @@ pub fn pair_sky_view(
         diam_b_arcsec: r_b * 2.0,
         alt_a_deg: altitude_deg(ra_a, dec_a, jd, site),
         alt_b_deg: altitude_deg(ra_b, dec_b, jd, site),
+        los: dir_a,
     })
 }
 

@@ -30,6 +30,7 @@ mod satellite_window;
 mod satellites;
 mod solar_system_panel;
 mod soleil_panel;
+mod star_catalog;
 mod state;
 mod sun_image;
 mod vision;
@@ -116,6 +117,7 @@ impl DubPlanetar {
         comet_catalog::start_background_load(Arc::clone(&comet_store));
         let geo = geolocation::new_store();
         geolocation::start_background_lookup(Arc::clone(&geo));
+        star_catalog::preload();
         Self {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.

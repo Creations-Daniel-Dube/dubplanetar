@@ -141,7 +141,7 @@ Passez la souris sur un disque pour un encadré détaillé : distance en unités
 
 Seulement quand **Vu depuis** est la Terre. Un double-clic sur Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : le double-clic ne fait rien.
 
-La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé). Autour, les satellites les plus lumineux sont à leur place réelle, vue de la Terre :
+La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé). Le fond du champ montre les **étoiles** du catalogue HYG jusqu'à la magnitude 8, projetées dans le même plan céleste. Autour, les satellites les plus lumineux sont à leur place réelle, vue de la Terre :
 
 | Planète | Satellites |
 |---------|------------|
@@ -374,7 +374,7 @@ Tooltip on each disk: distance (AU), diameter, illuminated %, phase angle, sub-o
 
 Only when **Vu depuis** is Earth. Double-click Mars, Jupiter, Saturn, Uranus, or Neptune to open a window. Mercury and Venus have no moons, so the double-click does nothing.
 
-The planet is drawn as on the grid (phase, map, rings, axis if requested). Around it, the brightest moons sit at their true places as seen from Earth:
+The planet is drawn as on the grid (phase, map, rings, axis if requested). The field background shows **stars** from the HYG catalog down to magnitude 8, projected in the same celestial plane. Around the planet, the brightest moons sit at their true places as seen from Earth:
 
 | Planet | Satellites |
 |--------|------------|
@@ -487,5 +487,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 ## Licence
 
 Voir le dépôt pour les conditions de distribution. Les cartes d'images que vous ajoutez localement restent sous **votre** responsabilité (droits d'auteur et sources).
+
+Le fond d'étoiles des vues SIM (satellites, conjonction / occultation, éclipse solaire) utilise un extrait (magnitude ≤ 8) de la base **HYG** (Hipparcos / Yale / Gliese), © David Nash / Astronomy Nexus, licence [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 *Creations-Daniel-Dube*

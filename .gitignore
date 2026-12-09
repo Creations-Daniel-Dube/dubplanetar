@@ -1,2 +1,6 @@
 /target
 /design
+/data/hyg_v42.csv.gz
+/data/hyg_v42.csv
+/data/hyg_page.html
+/data/_*.py

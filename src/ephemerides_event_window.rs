@@ -23,6 +23,7 @@ use crate::geolocation::ObserverSite;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
+use crate::star_catalog;
 use crate::state::{self, Observation, Playback, StepUnit, Viewpoint};
 use crate::vision;
 
@@ -514,6 +515,8 @@ pub struct EphemeridesEventWindow {
     solar_zoom: f64,
     /// Zoom de la vue conjonction / occultation.
     pair_zoom: f64,
+    /// Demi-champ figé à l'ouverture (″) — ne suit plus la séparation au fil du temps.
+    pair_field_arcsec: Option<f64>,
     /// Pan du champ (″) — vue conjonction / occultation.
     pair_pan_east_arcsec: f64,
     pair_pan_north_arcsec: f64,
@@ -539,6 +542,7 @@ impl EphemeridesEventWindow {
             lunar_zoom: 1.0,
             solar_zoom: 1.0,
             pair_zoom: 1.0,
+            pair_field_arcsec: None,
             pair_pan_east_arcsec: 0.0,
             pair_pan_north_arcsec: 0.0,
             place_windows: false,
@@ -573,6 +577,7 @@ impl EphemeridesEventWindow {
         self.lunar_zoom = 1.0;
         self.solar_zoom = 1.0;
         self.pair_zoom = 1.0;
+        self.pair_field_arcsec = None;
         self.pair_pan_east_arcsec = 0.0;
         self.pair_pan_north_arcsec = 0.0;
         self.place_windows = true;
@@ -912,6 +917,11 @@ impl EphemeridesEventWindow {
         );
         let sep = view.east_arcsec.hypot(view.north_arcsec);
 
+        let half_field = star_catalog::half_field_from_rect(rect, px_per_as, 0.0, 0.0);
+        let field_stars = star_catalog::stars_in_fov_default(view.los, half_field);
+        // Convention de cette vue : est à droite, nord en haut.
+        star_catalog::paint_stars(&painter, center, 1.0, -1.0, px_per_as, &field_stars);
+
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
         painter.text(
@@ -947,6 +957,7 @@ impl EphemeridesEventWindow {
         self.lunar_zoom = 1.0;
         self.solar_zoom = 1.0;
         self.pair_zoom = 1.0;
+        self.pair_field_arcsec = None;
         self.pair_pan_east_arcsec = 0.0;
         self.pair_pan_north_arcsec = 0.0;
     }
@@ -1036,16 +1047,20 @@ impl EphemeridesEventWindow {
         let sep = view.east_arcsec.hypot(view.north_arcsec);
         let r_a = view.diam_a_arcsec * 0.5;
         let r_b = view.diam_b_arcsec * 0.5;
-        let mut field = (sep + r_a + r_b)
-            .max(view.diam_a_arcsec.max(view.diam_b_arcsec) * 1.4)
-            .max(30.0);
-        field = field.max(satellite_field_arcsec(body_a, jd, 0.0, 0.0));
-        field = field.max(satellite_field_arcsec(
-            body_b,
-            jd,
-            view.east_arcsec,
-            view.north_arcsec,
-        ));
+        // Échelle figée à l'ouverture (comme l'éclipse solaire) : les corps s'écartent
+        // dans le champ au lieu d'élargir le FOV jusqu'au fisheye.
+        let field = *self.pair_field_arcsec.get_or_insert_with(|| {
+            pair_field_needed_arcsec(
+                sep,
+                view.diam_a_arcsec,
+                view.diam_b_arcsec,
+                body_a,
+                body_b,
+                jd,
+                view.east_arcsec,
+                view.north_arcsec,
+            )
+        });
 
         let px_per_as =
             f64::from(rect.height().min(rect.width()) * 0.42) * self.pair_zoom / field;
@@ -1076,6 +1091,23 @@ impl EphemeridesEventWindow {
         let center_b = egui::pos2(
             center_a.x + (sign * view.east_arcsec * px_per_as) as f32,
             center_a.y + (sign * view.north_arcsec * px_per_as) as f32,
+        );
+
+        let half_field = star_catalog::half_field_from_rect(
+            rect,
+            px_per_as,
+            self.pair_pan_east_arcsec,
+            self.pair_pan_north_arcsec,
+        );
+        let field_stars = star_catalog::stars_in_fov_default(view.los, half_field);
+        let sign_f = sign as f32;
+        star_catalog::paint_stars(
+            &painter,
+            center_a,
+            sign_f,
+            sign_f,
+            px_per_as,
+            &field_stars,
         );
 
         let dist_a = ephemeris::appearance(body_a, jd).distance_au;
@@ -1214,6 +1246,30 @@ impl EphemeridesEventWindow {
             painter.circle_filled(at, r, egui::Color32::from_black_alpha(170));
         }
     }
+}
+
+fn pair_field_needed_arcsec(
+    sep: f64,
+    diam_a_arcsec: f64,
+    diam_b_arcsec: f64,
+    body_a: Body,
+    body_b: Body,
+    jd: f64,
+    east_arcsec: f64,
+    north_arcsec: f64,
+) -> f64 {
+    let r_a = diam_a_arcsec * 0.5;
+    let r_b = diam_b_arcsec * 0.5;
+    (sep + r_a + r_b)
+        .max(diam_a_arcsec.max(diam_b_arcsec) * 1.4)
+        .max(30.0)
+        .max(satellite_field_arcsec(body_a, jd, 0.0, 0.0))
+        .max(satellite_field_arcsec(
+            body_b,
+            jd,
+            east_arcsec,
+            north_arcsec,
+        ))
 }
 
 fn satellite_field_arcsec(body: Body, jd: f64, origin_east: f64, origin_north: f64) -> f64 {
