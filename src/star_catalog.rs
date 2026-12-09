@@ -2,7 +2,7 @@
 // * Créations Daniel Dubé            Daniel Dubé    *
 // * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
-//! Catalogue d'étoiles HYG (mag ≤ 8) embarqué, projection plan tangent est/nord.
+//! Catalogue d'étoiles HYG (mag ≤ 8) embarqué : plan tangent et sphère céleste.
 
 use std::sync::LazyLock;
 
@@ -14,6 +14,8 @@ const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
 const MAG_LIMIT_DEFAULT: f32 = 8.0;
 /// Gain relatif de luminosité des étoiles de champ (1 = formule de base).
 const STAR_BRIGHTNESS: f32 = 1.5;
+/// Champ vertical du fond céleste (vue « depuis l'intérieur » de la sphère).
+const SKY_FOV_V_DEG: f64 = 90.0;
 
 static CATALOG: LazyLock<Vec<Star>> = LazyLock::new(load_embedded);
 
@@ -195,6 +197,63 @@ pub fn half_field_from_rect(
     half_w.hypot(half_h) + pan_east_arcsec.hypot(pan_north_arcsec) + 30.0
 }
 
+/// Projection perspective depuis l'intérieur de la sphère céleste.
+///
+/// Retourne `(x/z, y/z)` dans le plan image (tan d'angle), ou `None` derrière la caméra.
+/// `right` / `up` / `look` orthonormés, même référentiel que `dir` (équatorial J2000).
+pub fn project_sky_dir(dir: Vec3, right: Vec3, up: Vec3, look: Vec3) -> Option<(f64, f64)> {
+    let depth = dir.dot(look);
+    if depth <= 1e-9 {
+        return None;
+    }
+    Some((dir.dot(right) / depth, dir.dot(up) / depth))
+}
+
+/// Fond d'étoiles (skybox) : on est *dans* la sphère, regard dans la direction `look`.
+/// Suit yaw/pitch ; ignore pan/zoom UA. Remplit tout le rectangle (FOV vertical fixe).
+pub fn paint_sky_sphere(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    right_eq: Vec3,
+    up_eq: Vec3,
+    look_eq: Vec3,
+    mag_limit: f32,
+) {
+    let w = rect.width();
+    let h = rect.height();
+    if w < 2.0 || h < 2.0 {
+        return;
+    }
+    let center = rect.center();
+    let half_fov = (SKY_FOV_V_DEG.to_radians() * 0.5).tan();
+    // Focale commune : hauteur d'écran ↔ FOV vertical.
+    let focal = (h * 0.5) / half_fov as f32;
+    let margin = 4.0;
+    let x_lim = ((w * 0.5 + margin) / focal) as f64;
+    let y_lim = ((h * 0.5 + margin) / focal) as f64;
+
+    for star in stars() {
+        if star.mag > mag_limit {
+            continue;
+        }
+        let dir = ra_dec_unit(star.ra, star.dec);
+        let Some((x, y)) = project_sky_dir(dir, right_eq, up_eq, look_eq) else {
+            continue;
+        };
+        if x.abs() > x_lim || y.abs() > y_lim {
+            continue;
+        }
+        let (radius, alpha) = style_for_mag(star.mag);
+        let mut color = color_for_bv(star.bv);
+        color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+        let pos = egui::pos2(
+            center.x + (x as f32) * focal,
+            center.y - (y as f32) * focal,
+        );
+        painter.circle_filled(pos, radius, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +301,23 @@ mod tests {
             near_vega.iter().any(|p| p.east_arcsec.hypot(p.north_arcsec) < 1.0),
             "aucune étoile au centre du FOV Véga"
         );
+    }
+
+    #[test]
+    fn sky_sphere_look_dir_at_center_antipode_excluded() {
+        // Axes identité : look = +Z. Projection perspective (x/z, y/z).
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let look = Vec3::new(0.0, 0.0, 1.0);
+        let along = project_sky_dir(look, right, up, look).expect("look visible");
+        assert!(along.0.abs() < 1e-12 && along.1.abs() < 1e-12, "{along:?}");
+        let antipode = Vec3::new(0.0, 0.0, -1.0);
+        assert!(project_sky_dir(antipode, right, up, look).is_none());
+        let eastish = Vec3::new(0.8, 0.0, 0.6).normalized();
+        let east = project_sky_dir(eastish, right, up, look).expect("est");
+        assert!((east.0 - 0.8 / 0.6).abs() < 1e-12 && east.1.abs() < 1e-12);
+        let northish = Vec3::new(0.0, 0.8, 0.6).normalized();
+        let north = project_sky_dir(northish, right, up, look).expect("nord");
+        assert!(north.0.abs() < 1e-12 && (north.1 - 0.8 / 0.6).abs() < 1e-12);
     }
 }
