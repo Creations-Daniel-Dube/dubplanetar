@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-07        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
 
@@ -8,9 +8,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Local};
 
+use crate::bodies::Body;
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
-use crate::ephemerides_gen::{self, GenStatus, GenStore};
+use crate::ephemerides_gen::{
+    self, ConjunctionEvent, GenStatus, GenStore, OccultationEvent, CONJ_SEP_STORE_MAX_DEG,
+};
 use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
 use crate::state::{self, Observation};
@@ -34,6 +37,10 @@ pub struct EphemeridesPanel {
     clock_day: Option<CivilDay>,
     /// Instant réellement utilisé comme début de la fenêtre de 365 jours.
     tables_from: Option<DateTime<Local>>,
+    /// Seuil max de séparation pour conjonctions Lune–planète (°).
+    moon_conj_max_deg: f64,
+    /// Seuil max de séparation pour conjonctions planète–planète (°).
+    planet_conj_max_deg: f64,
 }
 
 impl EphemeridesPanel {
@@ -47,6 +54,8 @@ impl EphemeridesPanel {
             last_geo: None,
             clock_day: None,
             tables_from: None,
+            moon_conj_max_deg: 5.0,
+            planet_conj_max_deg: 5.0,
         }
     }
 
@@ -327,57 +336,107 @@ impl Panel for EphemeridesPanel {
                                             }
                                         });
                                 }
+
+                                ui.add_space(22.0);
+                                section_title(ui, "Conjonctions Lune – Planète");
+                                sep_threshold_row(ui, "lune-planete", &mut self.moon_conj_max_deg);
+                                show_conjunction_table(
+                                    ui,
+                                    "moon-planet-conj",
+                                    &tables.moon_conjunctions,
+                                    self.moon_conj_max_deg,
+                                    "Aucune conjonction Lune–planète (objets au-dessus de l'horizon) pour ce seuil.",
+                                    &mut open_event,
+                                );
+
+                                ui.add_space(22.0);
+                                section_title(ui, "Occultations (Lune–Planète / Planète–Planète)");
+                                show_occultation_table(
+                                    ui,
+                                    &tables.occultations,
+                                    &mut open_event,
+                                );
+
                                 ui.add_space(16.0);
                             });
                     });
 
                     ui.add_space(gap);
 
-                    // Droite : ombres Jupiter, hauteur bornée + barre de défilement
+                    // Droite : conjonctions planète–planète, puis ombres Jupiter
                     ui.vertical(|ui| {
                         ui.set_width(right_w);
-                        section_title(ui, "Ombres de satellites sur Jupiter");
-                        let list_h = ui.available_height().max(80.0);
-                        if tables.jupiter.is_empty() {
-                            empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("eph-jupiter-shadows")
-                                .max_height(list_h)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    egui::Grid::new("jupiter-shadows")
-                                        .striped(true)
-                                        .num_columns(3)
-                                        .spacing([12.0, 6.0])
+                        egui::ScrollArea::vertical()
+                            .id_salt("eph-right-tables")
+                            .max_height(full_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_space(4.0);
+                                section_title(ui, "Conjonctions Planète – Planète");
+                                sep_threshold_row(
+                                    ui,
+                                    "planete-planete",
+                                    &mut self.planet_conj_max_deg,
+                                );
+                                show_conjunction_table(
+                                    ui,
+                                    "planet-planet-conj",
+                                    &tables.planet_conjunctions,
+                                    self.planet_conj_max_deg,
+                                    "Aucune conjonction planète–planète (objets au-dessus de l'horizon) pour ce seuil.",
+                                    &mut open_event,
+                                );
+
+                                ui.add_space(22.0);
+                                section_title(ui, "Ombres de satellites sur Jupiter");
+                                if tables.jupiter.is_empty() {
+                                    empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
+                                } else {
+                                    let grid_spacing_y = 6.0;
+                                    let list_h =
+                                        jupiter_shadows_viewport_height(ui, grid_spacing_y);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("eph-jupiter-shadows")
+                                        .max_height(list_h)
+                                        .auto_shrink([false, false])
                                         .show(ui, |ui| {
-                                            header_cell(ui, "Début");
-                                            header_cell(ui, "Fin");
-                                            header_cell(ui, "Satellite");
-                                            ui.end_row();
-                                            for ev in &tables.jupiter {
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.start_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Jupiter(ev.clone()));
-                                                }
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.end_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Jupiter(ev.clone()));
-                                                }
-                                                ui.label(
-                                                    egui::RichText::new(ev.moon_name).color(LABEL),
-                                                );
-                                                ui.end_row();
-                                            }
+                                            egui::Grid::new("jupiter-shadows")
+                                                .striped(true)
+                                                .num_columns(3)
+                                                .spacing([12.0, grid_spacing_y])
+                                                .show(ui, |ui| {
+                                                    header_cell(ui, "Début");
+                                                    header_cell(ui, "Fin");
+                                                    header_cell(ui, "Satellite");
+                                                    ui.end_row();
+                                                    for ev in &tables.jupiter {
+                                                        if date_cell(
+                                                            ui,
+                                                            &state::format_local(ev.start_local),
+                                                        ) {
+                                                            open_event = Some(
+                                                                SelectedEvent::Jupiter(ev.clone()),
+                                                            );
+                                                        }
+                                                        if date_cell(
+                                                            ui,
+                                                            &state::format_local(ev.end_local),
+                                                        ) {
+                                                            open_event = Some(
+                                                                SelectedEvent::Jupiter(ev.clone()),
+                                                            );
+                                                        }
+                                                        ui.label(
+                                                            egui::RichText::new(ev.moon_name)
+                                                                .color(LABEL),
+                                                        );
+                                                        ui.end_row();
+                                                    }
+                                                });
                                         });
-                                });
-                        }
+                                }
+                                ui.add_space(16.0);
+                            });
                     });
                 });
             }
@@ -440,6 +499,14 @@ fn show_geo(ui: &mut egui::Ui, geo: &GeoStore) {
     }
 }
 
+/// Hauteur pour l'en-tête + 10 lignes de données (espacement grille inclus).
+fn jupiter_shadows_viewport_height(ui: &egui::Ui, spacing_y: f32) -> f32 {
+    const VISIBLE_DATA_ROWS: f32 = 10.0;
+    let row_h = ui.text_style_height(&egui::TextStyle::Body);
+    let total_rows = VISIBLE_DATA_ROWS + 1.0; // + en-tête
+    total_rows * row_h + (total_rows - 1.0) * spacing_y
+}
+
 fn section_title(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).color(TITLE).size(17.0).strong());
     ui.add_space(4.0);
@@ -460,4 +527,151 @@ fn date_cell(ui: &mut egui::Ui, text: &str) -> bool {
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
     .clicked()
+}
+
+fn sep_threshold_row(ui: &mut egui::Ui, id_salt: &str, max_deg: &mut f64) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Séparation max :")
+                .color(DIM)
+                .size(13.0),
+        );
+        for preset in [1.0_f64, 5.0, 10.0] {
+            let selected = (*max_deg - preset).abs() < 1e-6;
+            if ui
+                .selectable_label(selected, format!("{preset:.0}°"))
+                .clicked()
+            {
+                *max_deg = preset;
+            }
+        }
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("ou").color(DIM).size(12.0));
+        ui.push_id(id_salt, |ui| {
+            ui.add(
+                egui::DragValue::new(max_deg)
+                    .speed(0.1)
+                    .range(0.5..=CONJ_SEP_STORE_MAX_DEG)
+                    .suffix(" °")
+                    .fixed_decimals(1),
+            );
+        });
+    });
+    ui.add_space(6.0);
+}
+
+fn show_conjunction_table(
+    ui: &mut egui::Ui,
+    grid_id: &str,
+    events: &[ConjunctionEvent],
+    max_sep_deg: f64,
+    empty_msg: &str,
+    open_event: &mut Option<SelectedEvent>,
+) {
+    let filtered: Vec<&ConjunctionEvent> = events
+        .iter()
+        .filter(|ev| ev.sep_deg <= max_sep_deg + 1e-9)
+        .collect();
+    if filtered.is_empty() {
+        empty_row(ui, empty_msg);
+        return;
+    }
+    egui::Grid::new(grid_id)
+        .striped(true)
+        .num_columns(5)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            header_cell(ui, "Date / heure");
+            header_cell(ui, "Objets");
+            header_cell(ui, "Séparation");
+            header_cell(ui, "Alt. A");
+            header_cell(ui, "Alt. B");
+            ui.end_row();
+            for ev in filtered {
+                if date_cell(ui, &state::format_local(ev.max_local)) {
+                    *open_event = Some(SelectedEvent::Conjunction(ev.clone()));
+                }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} – {}",
+                        body_name(ev.body_a),
+                        body_name(ev.body_b)
+                    ))
+                    .color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format_sep_deg(ev.sep_deg)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.0}°", ev.alt_a_deg)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.0}°", ev.alt_b_deg)).color(LABEL),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn show_occultation_table(
+    ui: &mut egui::Ui,
+    events: &[OccultationEvent],
+    open_event: &mut Option<SelectedEvent>,
+) {
+    if events.is_empty() {
+        empty_row(
+            ui,
+            "Aucune occultation visible (objets au-dessus de l'horizon) sur 365 jours.",
+        );
+        return;
+    }
+    egui::Grid::new("occultations")
+        .striped(true)
+        .num_columns(5)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            header_cell(ui, "Date / heure");
+            header_cell(ui, "Type");
+            header_cell(ui, "Objets");
+            header_cell(ui, "Séparation");
+            header_cell(ui, "Altitudes");
+            ui.end_row();
+            for ev in events {
+                if date_cell(ui, &state::format_local(ev.max_local)) {
+                    *open_event = Some(SelectedEvent::Occultation(ev.clone()));
+                }
+                ui.label(egui::RichText::new(ev.kind).color(LABEL));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} – {}",
+                        body_name(ev.body_a),
+                        body_name(ev.body_b)
+                    ))
+                    .color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{:.0}° / {:.0}°",
+                        ev.alt_a_deg, ev.alt_b_deg
+                    ))
+                    .color(LABEL),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn body_name(body: Body) -> &'static str {
+    body.name_fr()
+}
+
+fn format_sep_deg(sep_deg: f64) -> String {
+    if sep_deg < 1.0 {
+        format!("{:.0}\"", sep_deg * 3600.0)
+    } else {
+        format!("{:.2}°", sep_deg)
+    }
 }
