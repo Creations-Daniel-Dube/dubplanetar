@@ -15,7 +15,8 @@ const MAG_LIMIT_DEFAULT: f32 = 8.0;
 /// Gain relatif de luminosité des étoiles de champ (1 = formule de base).
 const STAR_BRIGHTNESS: f32 = 1.5;
 /// Champ vertical du fond céleste (vue « depuis l'intérieur » de la sphère).
-const SKY_FOV_V_DEG: f64 = 90.0;
+/// ~70° : moins d'étirement sur les bords qu'à 90°.
+const SKY_FOV_V_DEG: f64 = 70.0;
 
 static CATALOG: LazyLock<Vec<Star>> = LazyLock::new(load_embedded);
 
