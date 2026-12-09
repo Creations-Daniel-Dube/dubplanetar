@@ -1,12 +1,13 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-07        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Génération des tables d'éphémérides (365 jours) hors fil UI.
 
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Local, Utc};
+use rayon::prelude::*;
 
 use crate::bodies::Body;
 use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
@@ -18,6 +19,19 @@ use crate::satellites;
 const EARTH_RADIUS_KM: f64 = 6_378.1;
 const MOON_RADIUS_KM: f64 = 1_737.4;
 const HORIZON_DEG: f64 = -0.5667;
+/// Temps de lumière (jours) par UA — aligné sur `ephemeris`.
+const LIGHT_DAYS_PER_AU: f64 = 499.004_783_836 / 86_400.0;
+/// Séparation max stockée pour filtrage UI (préréglés + valeur libre).
+pub const CONJ_SEP_STORE_MAX_DEG: f64 = 15.0;
+const PLANETS: [Body; 7] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+];
 
 #[derive(Clone, Debug)]
 pub struct LunarEclipseEvent {
@@ -52,12 +66,37 @@ pub struct BrightCometEvent {
     pub sky: &'static str,
 }
 
+#[derive(Clone, Debug)]
+pub struct ConjunctionEvent {
+    pub max_local: DateTime<Local>,
+    pub body_a: Body,
+    pub body_b: Body,
+    pub sep_deg: f64,
+    pub alt_a_deg: f64,
+    pub alt_b_deg: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct OccultationEvent {
+    pub max_local: DateTime<Local>,
+    pub body_a: Body,
+    pub body_b: Body,
+    /// Séparation angulaire au plus près (″).
+    pub sep_arcsec: f64,
+    pub kind: &'static str,
+    pub alt_a_deg: f64,
+    pub alt_b_deg: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EphemeridesTables {
     pub lunar: Vec<LunarEclipseEvent>,
     pub solar: Vec<SolarEclipseEvent>,
     pub jupiter: Vec<JupiterShadowEvent>,
     pub comets: Vec<BrightCometEvent>,
+    pub moon_conjunctions: Vec<ConjunctionEvent>,
+    pub planet_conjunctions: Vec<ConjunctionEvent>,
+    pub occultations: Vec<OccultationEvent>,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +135,16 @@ pub fn start_generation(
         set_status(&store, GenStatus::Loading("ombres de Jupiter…"));
         let jupiter = jupiter_shadows(jd0, jd1);
 
+        set_status(&store, GenStatus::Loading("conjonctions Lune–planète…"));
+        let moon_conjunctions = moon_planet_conjunctions(jd0, jd1, &site);
+
+        set_status(&store, GenStatus::Loading("conjonctions planète–planète…"));
+        let planet_conjunctions = planet_planet_conjunctions(jd0, jd1, &site);
+
+        set_status(&store, GenStatus::Loading("occultations…"));
+        let occultations =
+            occultations_from_conjunctions(&moon_conjunctions, &planet_conjunctions);
+
         set_status(&store, GenStatus::Loading("comètes…"));
         let comets = wait_bright_comets(&comet_store, jd0, jd1, &site);
 
@@ -106,6 +155,9 @@ pub fn start_generation(
                 solar,
                 jupiter,
                 comets,
+                moon_conjunctions,
+                planet_conjunctions,
+                occultations,
             }),
         );
     });
@@ -528,8 +580,6 @@ fn ra_dec_unit(ra: f64, dec: f64) -> Vec3 {
 // ── Ombres galiléennes ─────────────────────────────────────────────────────
 
 fn jupiter_shadows(jd0: f64, jd1: f64) -> Vec<JupiterShadowEvent> {
-    use rayon::prelude::*;
-
     // Pas de 30 min, échantillonnage parallèle ; bords ≈ milieu de l'intervalle (±15 min).
     let coarse = 30.0 / 1440.0;
     let names = ["Io", "Europe", "Ganymède", "Callisto"];
@@ -671,6 +721,282 @@ fn comet_sky_side(c: &CometElements, jd: f64, _site: &ObserverSite) -> &'static 
     }
 }
 
+// ── Conjonctions / occultations ────────────────────────────────────────────
+
+fn moon_planet_conjunctions(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<ConjunctionEvent> {
+    let step = 2.0 / 24.0; // 2 h — Lune ~13°/j
+    let mut events = Vec::new();
+    for &planet in &PLANETS {
+        events.extend(pair_conjunctions(
+            jd0,
+            jd1,
+            step,
+            site,
+            Body::Moon,
+            planet,
+            CONJ_SEP_STORE_MAX_DEG,
+        ));
+    }
+    events.sort_by(|a, b| {
+        a.max_local
+            .partial_cmp(&b.max_local)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    events
+}
+
+fn planet_planet_conjunctions(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<ConjunctionEvent> {
+    let step = 6.0 / 24.0; // 6 h
+    let mut events = Vec::new();
+    for i in 0..PLANETS.len() {
+        for j in (i + 1)..PLANETS.len() {
+            events.extend(pair_conjunctions(
+                jd0,
+                jd1,
+                step,
+                site,
+                PLANETS[i],
+                PLANETS[j],
+                CONJ_SEP_STORE_MAX_DEG,
+            ));
+        }
+    }
+    events.sort_by(|a, b| {
+        a.max_local
+            .partial_cmp(&b.max_local)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    events
+}
+
+/// Occultation = minimum de séparation déjà trouvé, disques qui se chevauchent.
+fn occultations_from_conjunctions(
+    moon: &[ConjunctionEvent],
+    planets: &[ConjunctionEvent],
+) -> Vec<OccultationEvent> {
+    let mut events = Vec::new();
+    for ev in moon {
+        if let Some(occ) = conjunction_as_occultation(ev, "Lune–Planète") {
+            events.push(occ);
+        }
+    }
+    for ev in planets {
+        if let Some(occ) = conjunction_as_occultation(ev, "Planète–Planète") {
+            events.push(occ);
+        }
+    }
+    events.sort_by(|a, b| {
+        a.max_local
+            .partial_cmp(&b.max_local)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    events
+}
+
+fn conjunction_as_occultation(
+    ev: &ConjunctionEvent,
+    kind: &'static str,
+) -> Option<OccultationEvent> {
+    let jd = local_to_jd(ev.max_local);
+    let (r_a, r_b) = apparent_radii_arcsec(jd, ev.body_a, ev.body_b)?;
+    let sep_arcsec = ev.sep_deg * 3600.0;
+    if sep_arcsec >= r_a + r_b {
+        return None;
+    }
+    Some(OccultationEvent {
+        max_local: ev.max_local,
+        body_a: ev.body_a,
+        body_b: ev.body_b,
+        sep_arcsec,
+        kind,
+        alt_a_deg: ev.alt_a_deg,
+        alt_b_deg: ev.alt_b_deg,
+    })
+}
+
+fn pair_conjunctions(
+    jd0: f64,
+    jd1: f64,
+    step: f64,
+    site: &ObserverSite,
+    body_a: Body,
+    body_b: Body,
+    max_sep_deg: f64,
+) -> Vec<ConjunctionEvent> {
+    let samples = sample_sep(jd0, jd1, step, site, body_a, body_b);
+    let mut events = Vec::new();
+    for jd_coarse in local_minima_jd(&samples) {
+        let (jd, sep) = refine_sep_minimum(jd_coarse, step, site, body_a, body_b);
+        if jd < jd0 || jd > jd1 || sep > max_sep_deg {
+            continue;
+        }
+        let Some((alt_a, alt_b)) = topo_alts(jd, site, body_a, body_b) else {
+            continue;
+        };
+        if alt_a < HORIZON_DEG || alt_b < HORIZON_DEG {
+            continue;
+        }
+        let Some(max_local) = jd_to_local(jd) else {
+            continue;
+        };
+        if events.last().is_some_and(|prev: &ConjunctionEvent| {
+            (jd - local_to_jd(prev.max_local)).abs() < 0.4
+                && prev.body_a == body_a
+                && prev.body_b == body_b
+        }) {
+            continue;
+        }
+        events.push(ConjunctionEvent {
+            max_local,
+            body_a,
+            body_b,
+            sep_deg: sep,
+            alt_a_deg: alt_a,
+            alt_b_deg: alt_b,
+        });
+    }
+    events
+}
+
+fn sample_sep(
+    jd0: f64,
+    jd1: f64,
+    step: f64,
+    site: &ObserverSite,
+    body_a: Body,
+    body_b: Body,
+) -> Vec<(f64, f64)> {
+    let n = ((jd1 - jd0) / step).ceil() as usize;
+    (0..=n)
+        .into_par_iter()
+        .map(|i| {
+            let jd = (jd0 + i as f64 * step).min(jd1);
+            let sep = topo_sep_deg(jd, site, body_a, body_b).unwrap_or(f64::MAX);
+            (jd, sep)
+        })
+        .collect()
+}
+
+fn local_minima_jd(samples: &[(f64, f64)]) -> Vec<f64> {
+    let mut out = Vec::new();
+    if samples.len() < 3 {
+        return out;
+    }
+    for w in samples.windows(3) {
+        let (_, s0) = w[0];
+        let (jd1, s1) = w[1];
+        let (_, s2) = w[2];
+        if s1 <= s0 && s1 < s2 && s1.is_finite() {
+            out.push(jd1);
+        }
+    }
+    out
+}
+
+fn refine_sep_minimum(
+    jd_coarse: f64,
+    coarse_step: f64,
+    site: &ObserverSite,
+    body_a: Body,
+    body_b: Body,
+) -> (f64, f64) {
+    let sep = |jd: f64| topo_sep_deg(jd, site, body_a, body_b).unwrap_or(f64::MAX);
+    let half = coarse_step * 0.55;
+    let mut best_t = jd_coarse;
+    let mut best = sep(jd_coarse);
+
+    // Pas de 5 min sur ± fenêtre grossière.
+    let fine = 5.0 / 1440.0;
+    let n = (half / fine).ceil() as i32;
+    for i in -n..=n {
+        let cand = jd_coarse + f64::from(i) * fine;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+    // Pas de 30 s autour du minimum.
+    for i in -10..=10 {
+        let cand = best_t + f64::from(i) * 0.5 / 1440.0;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+    (best_t, best)
+}
+
+fn topo_sep_deg(jd: f64, site: &ObserverSite, body_a: Body, body_b: Body) -> Option<f64> {
+    let (ra_a, dec_a, _) = topocentric_body(jd, site, body_a)?;
+    let (ra_b, dec_b, _) = topocentric_body(jd, site, body_b)?;
+    Some(angular_sep_deg(ra_a, dec_a, ra_b, dec_b))
+}
+
+fn topo_alts(
+    jd: f64,
+    site: &ObserverSite,
+    body_a: Body,
+    body_b: Body,
+) -> Option<(f64, f64)> {
+    let (ra_a, dec_a, _) = topocentric_body(jd, site, body_a)?;
+    let (ra_b, dec_b, _) = topocentric_body(jd, site, body_b)?;
+    Some((
+        altitude_deg(ra_a, dec_a, jd, site),
+        altitude_deg(ra_b, dec_b, jd, site),
+    ))
+}
+
+fn apparent_radii_arcsec(jd: f64, body_a: Body, body_b: Body) -> Option<(f64, f64)> {
+    let r = |body: Body| -> Option<f64> {
+        if body == Body::Moon {
+            let app = ephemeris::appearance(Body::Moon, jd);
+            return Some(app.eq_diameter_arcsec * 0.5);
+        }
+        let app = ephemeris::appearance(body, jd);
+        Some(app.eq_diameter_arcsec * 0.5)
+    };
+    Some((r(body_a)?, r(body_b)?))
+}
+
+/// RA/Dec topocentriques J2000 et distance (km).
+fn topocentric_body(jd: f64, site: &ObserverSite, body: Body) -> Option<(f64, f64, f64)> {
+    let (ra, dec, dist_km) = geocentric_equatorial(jd, body)?;
+    let (tra, tdec) = apply_parallax(ra, dec, dist_km, jd, site);
+    Some((tra, tdec, dist_km))
+}
+
+fn geocentric_equatorial(jd: f64, body: Body) -> Option<(f64, f64, f64)> {
+    match body {
+        Body::Moon => {
+            let mut geo = ephemeris::moon_geocentric_j2000(jd);
+            let light_days = geo.length() * LIGHT_DAYS_PER_AU;
+            geo = ephemeris::moon_geocentric_j2000(jd - light_days);
+            let dist_km = geo.length() * ephemeris::AU_KM;
+            let (ra, dec) = ra_dec(geo);
+            Some((ra, dec, dist_km))
+        }
+        Body::Earth => None,
+        planet => {
+            let earth = ephemeris::heliocentric(Body::Earth, jd);
+            let mut target = ephemeris::heliocentric(planet, jd);
+            let light_days = (target - earth).length() * LIGHT_DAYS_PER_AU;
+            target = ephemeris::heliocentric(planet, jd - light_days);
+            let geo = target - earth;
+            let dist_km = geo.length() * ephemeris::AU_KM;
+            let (ra, dec) = ra_dec(geo);
+            Some((ra, dec, dist_km))
+        }
+    }
+}
+
+fn angular_sep_deg(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
+    let u1 = ra_dec_unit(ra1, dec1);
+    let u2 = ra_dec_unit(ra2, dec2);
+    u1.dot(u2).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
 // ── Altitudes / coordonnées ────────────────────────────────────────────────
 
 fn sun_equatorial(jd: f64) -> (f64, f64, f64) {
@@ -713,13 +1039,16 @@ fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
     (gmst + lon_deg).to_radians().rem_euclid(std::f64::consts::TAU)
 }
 
-fn topocentric_moon(
+fn apply_parallax(
     ra: f64,
     dec: f64,
     dist_km: f64,
     jd: f64,
     site: &ObserverSite,
 ) -> (f64, f64) {
+    if dist_km < EARTH_RADIUS_KM * 2.0 {
+        return (ra, dec);
+    }
     let lat = site.lat_deg.to_radians();
     let lst = local_sidereal_rad(jd, site.lon_deg);
     let ha = lst - ra;
@@ -728,6 +1057,16 @@ fn topocentric_moon(
     let d_ra = -parallax * lat.cos() * ha.sin() / cos_dec;
     let d_dec = -parallax * (lat.sin() * cos_dec - lat.cos() * dec.sin() * ha.cos());
     (ra + d_ra, dec + d_dec)
+}
+
+fn topocentric_moon(
+    ra: f64,
+    dec: f64,
+    dist_km: f64,
+    jd: f64,
+    site: &ObserverSite,
+) -> (f64, f64) {
+    apply_parallax(ra, dec, dist_km, jd, site)
 }
 
 #[cfg(test)]
@@ -774,6 +1113,76 @@ mod tests {
             start.elapsed().as_secs_f64() < 8.0,
             "trop lent : {:?}",
             start.elapsed()
+        );
+    }
+
+    #[test]
+    fn moon_conjunctions_year_finds_events() {
+        let site = ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = 2_460_500.5;
+        let start = Instant::now();
+        let events = moon_planet_conjunctions(jd0, jd0 + 365.0, &site);
+        assert!(
+            start.elapsed().as_secs_f64() < 45.0,
+            "trop lent : {:?}",
+            start.elapsed()
+        );
+        assert!(
+            !events.is_empty(),
+            "attendu des conjonctions Lune–planète visibles"
+        );
+        assert!(events.iter().all(|e| e.sep_deg <= CONJ_SEP_STORE_MAX_DEG + 1e-6));
+        assert!(events.iter().all(|e| e.alt_a_deg >= HORIZON_DEG && e.alt_b_deg >= HORIZON_DEG));
+    }
+
+    #[test]
+    fn topo_sep_moon_planet_is_finite() {
+        let site = ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let sep = topo_sep_deg(2_460_500.5, &site, Body::Moon, Body::Jupiter)
+            .expect("séparation");
+        assert!(sep.is_finite() && sep >= 0.0 && sep <= 180.0, "sep={sep}");
+    }
+
+    #[test]
+    fn conjunction_occultation_suite_finishes() {
+        let site = ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = 2_460_500.5;
+        let jd1 = jd0 + 365.0;
+        let start = Instant::now();
+        let moon = moon_planet_conjunctions(jd0, jd1, &site);
+        let planets = planet_planet_conjunctions(jd0, jd1, &site);
+        let occ = occultations_from_conjunctions(&moon, &planets);
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(
+            elapsed < 60.0,
+            "trop lent : {elapsed:.1}s (moon={}, planet={}, occ={})",
+            moon.len(),
+            planets.len(),
+            occ.len()
+        );
+        eprintln!(
+            "conjonctions Lune={} planète={} occultations={} en {elapsed:.1}s",
+            moon.len(),
+            planets.len(),
+            occ.len()
         );
     }
 

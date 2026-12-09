@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-07        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Popup d'un événement d'éphémérides : rendu + animation Heures/Minutes.
 
@@ -15,7 +15,8 @@ use crate::bodies::{self, Body, HeightMap};
 use crate::comet_catalog::CometElements;
 use crate::comet_view_window::CometViewWindow;
 use crate::ephemerides_gen::{
-    self, BrightCometEvent, JupiterShadowEvent, LunarEclipseEvent, SolarEclipseEvent,
+    self, BrightCometEvent, ConjunctionEvent, JupiterShadowEvent, LunarEclipseEvent,
+    OccultationEvent, SolarEclipseEvent,
 };
 use crate::ephemeris;
 use crate::geolocation::ObserverSite;
@@ -37,6 +38,8 @@ pub enum SelectedEvent {
     Solar(SolarEclipseEvent),
     Jupiter(JupiterShadowEvent),
     Comet(BrightCometEvent),
+    Conjunction(ConjunctionEvent),
+    Occultation(OccultationEvent),
 }
 
 struct LunarMoonRaster {
@@ -324,6 +327,16 @@ impl EphemeridesEventWindow {
                 observation.when = state::truncate_minute(ev.perihelion_local);
                 self.comet_sel = Some(ev.comet.clone());
             }
+            SelectedEvent::Conjunction(ev) => {
+                observation.step_unit = StepUnit::Minutes;
+                observation.step_amount = 1;
+                observation.when = state::truncate_minute(ev.max_local);
+            }
+            SelectedEvent::Occultation(ev) => {
+                observation.step_unit = StepUnit::Seconds;
+                observation.step_amount = 30;
+                observation.when = state::truncate_second(ev.max_local);
+            }
         }
         self.event = Some(event);
     }
@@ -412,6 +425,9 @@ impl EphemeridesEventWindow {
                 if self.comet_sel.is_none() {
                     self.close_request = true;
                 }
+            }
+            SelectedEvent::Conjunction(_) | SelectedEvent::Occultation(_) => {
+                // Pas de vue dédiée : bandeau d'animation uniquement.
             }
         }
 
@@ -658,6 +674,16 @@ fn event_title(event: &SelectedEvent) -> String {
         SelectedEvent::Solar(ev) => format!("Éclipse solaire — {}", ev.kind),
         SelectedEvent::Jupiter(ev) => format!("Ombre de {} sur Jupiter", ev.moon_name),
         SelectedEvent::Comet(ev) => format!("Comète {}", ev.comet.label()),
+        SelectedEvent::Conjunction(ev) => format!(
+            "Conjonction {} – {}",
+            ev.body_a.name_fr(),
+            ev.body_b.name_fr()
+        ),
+        SelectedEvent::Occultation(ev) => format!(
+            "Occultation {} – {}",
+            ev.body_a.name_fr(),
+            ev.body_b.name_fr()
+        ),
     }
 }
 
@@ -686,6 +712,21 @@ fn event_summary(event: &SelectedEvent) -> String {
             state::format_local(ev.perihelion_local),
             ev.max_mag,
             ev.sky
+        ),
+        SelectedEvent::Conjunction(ev) => format!(
+            "{} · séparation {:.2}° · alt. {:.0}° / {:.0}°",
+            state::format_local(ev.max_local),
+            ev.sep_deg,
+            ev.alt_a_deg,
+            ev.alt_b_deg
+        ),
+        SelectedEvent::Occultation(ev) => format!(
+            "{} · {} · séparation {:.1}\" · alt. {:.0}° / {:.0}°",
+            state::format_local(ev.max_local),
+            ev.kind,
+            ev.sep_arcsec,
+            ev.alt_a_deg,
+            ev.alt_b_deg
         ),
     }
 }
