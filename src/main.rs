@@ -126,7 +126,7 @@ impl DubPlanetar {
             panels: vec![
                 Box::new(SolarSystemPanel::new(Arc::clone(&comet_store))),
                 Box::new(PlanetsPanel::default()),
-                Box::new(MoonPanel::default()),
+                Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
                 Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
                 Box::new(AuroraPanel::new(Arc::clone(&geo))),
@@ -493,6 +493,12 @@ impl eframe::App for DubPlanetar {
                 ui.add_space(2.0);
                 self.panels[self.current].ui(ui, &mut self.observation);
             });
+
+        if let Some(id) = self.observation.pending_panel.take() {
+            if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
+                self.current = idx;
+            }
+        }
 
         if self.awaiting_ip {
             match self.geo.lock().ok().as_deref() {

@@ -139,6 +139,16 @@ impl StepUnit {
     }
 }
 
+/// Étoile à repérer sur la page Lune (occultation depuis Éphémérides).
+#[derive(Clone, Debug)]
+pub struct LabeledStar {
+    pub label: String,
+    pub ra: f64,
+    pub dec: f64,
+    pub mag: f32,
+    pub bv: Option<f32>,
+}
+
 pub struct Observation {
     pub when: DateTime<Local>,
     /// Si vrai, le nord céleste est affiché vers le bas (comme dans un télescope).
@@ -156,6 +166,10 @@ pub struct Observation {
     pub real_vision: bool,
     /// Trait bleu de l'axe du pôle. Décoché : aucun trait.
     pub show_pole_axis: bool,
+    /// Demande de bascule vers un panneau (`Panel::id`) au prochain frame.
+    pub pending_panel: Option<&'static str>,
+    /// Étoile occultée à étiqueter sur la page Lune.
+    pub labeled_star: Option<LabeledStar>,
 }
 
 impl Observation {
@@ -171,6 +185,8 @@ impl Observation {
             viewpoint: Viewpoint::Earth,
             real_vision: false,
             show_pole_axis: false,
+            pending_panel: None,
+            labeled_star: None,
         }
     }
 }

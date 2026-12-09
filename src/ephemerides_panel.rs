@@ -12,11 +12,12 @@ use crate::bodies::Body;
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
 use crate::ephemerides_gen::{
-    self, ConjunctionEvent, GenStatus, GenStore, OccultationEvent, CONJ_SEP_STORE_MAX_DEG,
+    self, ConjunctionEvent, GenStatus, GenStore, LunarStarOccultationEvent, OccultationEvent,
+    CONJ_SEP_STORE_MAX_DEG,
 };
 use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
-use crate::state::{self, Observation};
+use crate::state::{self, LabeledStar, Observation, StepUnit};
 
 const TITLE: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(220, 228, 236);
@@ -357,6 +358,14 @@ impl Panel for EphemeridesPanel {
                                     &mut open_event,
                                 );
 
+                                ui.add_space(22.0);
+                                section_title(ui, "Occultations Lune – Étoiles (mag ≤ 4)");
+                                show_lunar_star_occultation_table(
+                                    ui,
+                                    &tables.lunar_star_occultations,
+                                    observation,
+                                );
+
                                 ui.add_space(16.0);
                             });
                     });
@@ -656,6 +665,70 @@ fn show_occultation_table(
                     egui::RichText::new(format!(
                         "{:.0}° / {:.0}°",
                         ev.alt_a_deg, ev.alt_b_deg
+                    ))
+                    .color(LABEL),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn show_lunar_star_occultation_table(
+    ui: &mut egui::Ui,
+    events: &[LunarStarOccultationEvent],
+    observation: &mut Observation,
+) {
+    if events.is_empty() {
+        empty_row(
+            ui,
+            "Aucune occultation d'étoile mag ≤ 4 visible depuis votre site sur 365 jours.",
+        );
+        return;
+    }
+    egui::Grid::new("lunar-star-occultations")
+        .striped(true)
+        .num_columns(5)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            header_cell(ui, "Immersion");
+            header_cell(ui, "Étoile");
+            header_cell(ui, "Mag.");
+            header_cell(ui, "Sép. min");
+            header_cell(ui, "Alt. Lune / étoile");
+            ui.end_row();
+            for ev in events {
+                let star_label = match ev.star_hip {
+                    Some(hip) => format!("HIP {hip}"),
+                    None => "—".to_string(),
+                };
+                if date_cell(ui, &state::format_local(ev.immersion_local)) {
+                    observation.playback = state::Playback::Stopped;
+                    observation.next_step = None;
+                    observation.step_unit = StepUnit::Seconds;
+                    observation.step_amount = 30;
+                    // 5 min avant l'immersion : étoile encore hors limbe, facile à vérifier.
+                    let view_at = ev.immersion_local - chrono::Duration::minutes(5);
+                    observation.when = state::truncate_second(view_at);
+                    observation.pending_panel = Some("moon");
+                    observation.labeled_star = Some(LabeledStar {
+                        label: star_label.clone(),
+                        ra: ev.star_ra,
+                        dec: ev.star_dec,
+                        mag: ev.star_mag,
+                        bv: ev.star_bv,
+                    });
+                }
+                ui.label(egui::RichText::new(star_label).color(LABEL));
+                ui.label(
+                    egui::RichText::new(format!("{:.1}", ev.star_mag)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{:.0}° / {:.0}°",
+                        ev.alt_moon_deg, ev.alt_star_deg
                     ))
                     .color(LABEL),
                 );

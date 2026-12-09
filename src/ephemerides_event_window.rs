@@ -932,7 +932,7 @@ impl EphemeridesEventWindow {
         let half_field = star_catalog::half_field_from_rect(rect, px_per_as, 0.0, 0.0);
         let field_stars = star_catalog::stars_in_fov_default(view.los, half_field);
         // Convention de cette vue : est à droite, nord en haut.
-        star_catalog::paint_stars(&painter, center, 1.0, -1.0, px_per_as, &field_stars);
+        star_catalog::paint_stars(&painter, center, 1.0, -1.0, px_per_as, &field_stars, 1.0);
 
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
@@ -1120,6 +1120,7 @@ impl EphemeridesEventWindow {
             sign_f,
             px_per_as,
             &field_stars,
+            1.0,
         );
 
         let dist_a = ephemeris::appearance(body_a, jd).distance_au;

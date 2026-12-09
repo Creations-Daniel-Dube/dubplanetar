@@ -183,7 +183,7 @@ impl PlanetViewWindow {
         let half_field = star_catalog::half_field_from_rect(sky, px_per_as, 0.0, 0.0);
         let los = -app.orientation.to_observer;
         let field_stars = star_catalog::stars_in_fov_default(los, half_field);
-        star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars);
+        star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars, 1.0);
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
             let ppp_f = ui.ctx().pixels_per_point();

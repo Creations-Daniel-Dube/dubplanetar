@@ -574,7 +574,7 @@ fn paint_slot_stars(
     let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
     let los = -app.orientation.to_observer;
     let field_stars = star_catalog::stars_in_fov_default(los, half_field);
-    star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars);
+    star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars, 1.0);
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation, scale: f64) {

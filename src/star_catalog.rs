@@ -57,6 +57,11 @@ pub fn stars() -> &'static [Star] {
     &CATALOG
 }
 
+/// Étoiles du catalogue embarqué jusqu'à `mag_limit` inclus (ex. occultations mag ≤ 4).
+pub fn stars_brighter_than(mag_limit: f32) -> impl Iterator<Item = &'static Star> {
+    stars().iter().filter(move |s| s.mag <= mag_limit)
+}
+
 pub fn ra_dec_unit(ra: f64, dec: f64) -> Vec3 {
     Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin())
 }
@@ -113,6 +118,18 @@ pub fn stars_in_fov_default(los: Vec3, half_field_arcsec: f64) -> Vec<ProjectedS
     stars_in_fov(los, half_field_arcsec, MAG_LIMIT_DEFAULT)
 }
 
+/// Projection plan tangent (″ est / nord) d'une étoile autour de `los`, ou `None` si derrière.
+pub fn project_star(los: Vec3, ra: f64, dec: f64) -> Option<(f64, f64)> {
+    let los = los.normalized();
+    let dir = ra_dec_unit(ra, dec);
+    if dir.dot(los) <= 0.0 {
+        return None;
+    }
+    let (east, north) = celestial_axes(los);
+    let d = dir - los;
+    Some((d.dot(east) * ARCSEC_PER_RAD, d.dot(north) * ARCSEC_PER_RAD))
+}
+
 /// Teinte approximative B−V → RVB (blanc si inconnu).
 pub fn color_for_bv(bv: Option<f32>) -> egui::Color32 {
     let Some(bv) = bv else {
@@ -158,6 +175,7 @@ pub fn style_for_mag(mag: f32) -> (f32, u8) {
 ///
 /// `east_sign` / `north_sign` : même convention que la vue hôte
 /// (satellites / pair : `sign` pour les deux ; éclipse solaire : +1 / −1).
+/// `size_scale` : grossissement des points (1 = style catalogue).
 pub fn paint_stars(
     painter: &egui::Painter,
     center: egui::Pos2,
@@ -165,13 +183,16 @@ pub fn paint_stars(
     north_sign: f32,
     px_per_arcsec: f64,
     stars: &[ProjectedStar],
+    size_scale: f32,
 ) {
     if px_per_arcsec <= 0.0 || stars.is_empty() {
         return;
     }
     let scale = px_per_arcsec as f32;
+    let size_scale = size_scale.max(0.25);
     for star in stars {
         let (radius, alpha) = style_for_mag(star.mag);
+        let radius = (radius * size_scale).max(0.6);
         let mut color = color_for_bv(star.bv);
         color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
         let pos = center

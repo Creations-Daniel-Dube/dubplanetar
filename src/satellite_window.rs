@@ -289,7 +289,7 @@ impl SatelliteWindow {
         );
         let los = -app.orientation.to_observer;
         let field_stars = star_catalog::stars_in_fov_default(los, half_field);
-        star_catalog::paint_stars(&painter, center, sign, sign, scale, &field_stars);
+        star_catalog::paint_stars(&painter, center, sign, sign, scale, &field_stars, 1.0);
         let label_color = LABEL;
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
