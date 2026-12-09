@@ -6,6 +6,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod animation;
+mod aurora_fetch;
+mod aurora_panel;
 mod bodies;
 mod comet_catalog;
 mod comet_ephemeris;
@@ -32,6 +34,7 @@ mod state;
 mod sun_image;
 mod vision;
 
+use aurora_panel::AuroraPanel;
 use egui::Color32;
 use ephemerides_panel::EphemeridesPanel;
 use geolocation::{GeoStatus, GeoStore};
@@ -122,6 +125,7 @@ impl DubPlanetar {
                 Box::new(MoonPanel::default()),
                 Box::new(SoleilPanel::default()),
                 Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
+                Box::new(AuroraPanel::new(Arc::clone(&geo))),
             ],
             current: 0,
             geo,
@@ -467,7 +471,9 @@ impl eframe::App for DubPlanetar {
             self.observation.viewpoint = Viewpoint::Earth;
         }
         let id = self.panels[self.current].id();
-        let sky = if id == "solar-system"
+        let sky = if id == "aurores" {
+            Color32::from_rgb(48, 8, 10)
+        } else if id == "solar-system"
             || lock_view
             || (self.observation.real_vision && matches!(id, "planets-scale" | "moon" | "soleil"))
         {
@@ -536,7 +542,7 @@ fn menu(
             .id_salt("menu-nav"),
     );
     nav.add_space(10.0);
-    nav.heading("Menu");
+    nav.heading(egui::RichText::new("Menu").color(FOOTER_TITLE).strong());
     nav.add_space(10.0);
     for (index, (id, label)) in entries.iter().enumerate() {
         nav.push_id(id, |ui| {

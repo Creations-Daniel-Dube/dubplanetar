@@ -60,6 +60,26 @@ pub fn refresh_ip_lookup(store: &GeoStore) {
     });
 }
 
+/// Géoloc IP fraîche (API seule), sans toucher au store ni au cache observateur.
+/// Pour les écrans qui doivent ignorer une position manuelle.
+pub fn lookup_ip_fresh() -> GeoStatus {
+    match fetch_ip_api() {
+        Ok(site) => GeoStatus::Ready(site),
+        Err(err) => GeoStatus::Failed(err),
+    }
+}
+
+/// Vrai si le site courant du store est une géoloc IP (pas manuelle).
+pub fn ready_ip_site(store: &GeoStore) -> Option<ObserverSite> {
+    let Ok(guard) = store.lock() else {
+        return None;
+    };
+    match &*guard {
+        GeoStatus::Ready(site) if site.source != "manuel" => Some(site.clone()),
+        _ => None,
+    }
+}
+
 /// Position choisie à la main : met à jour le store et le cache disque.
 pub fn set_manual_site(store: &GeoStore, lat_deg: f64, lon_deg: f64) -> Result<(), String> {
     if !(-90.0..=90.0).contains(&lat_deg) || !(-180.0..=180.0).contains(&lon_deg) {
