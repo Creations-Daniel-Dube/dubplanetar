@@ -19,6 +19,10 @@ const ACCENT: egui::Color32 = egui::Color32::from_rgb(120, 200, 255);
 pub struct CometViewWindow {
     close_request: bool,
     texture: Option<(String, i64, egui::TextureHandle)>,
+    /// Disposition forcée (éphémérides SIM).
+    sim_place_pos: Option<egui::Pos2>,
+    sim_size: Option<egui::Vec2>,
+    sim_gen: Option<u64>,
 }
 
 impl CometViewWindow {
@@ -26,7 +30,17 @@ impl CometViewWindow {
         Self {
             close_request: false,
             texture: None,
+            sim_place_pos: None,
+            sim_size: None,
+            sim_gen: None,
         }
+    }
+
+    /// Position / taille SIM à appliquer à l'ouverture (éphémérides).
+    pub fn request_sim_layout(&mut self, pos: egui::Pos2, size: egui::Vec2, layout_token: u64) {
+        self.sim_place_pos = Some(pos);
+        self.sim_size = Some(size);
+        self.sim_gen = Some(layout_token);
     }
 
     pub fn ui(
@@ -47,14 +61,24 @@ impl CometViewWindow {
         let mag = comet_ephemeris::predicted_magnitude(&comet, jd);
         let pos = comet_ephemeris::heliocentric_ecliptic(&comet, jd);
 
-        egui::Window::new(title)
-            .id(egui::Id::unique("comet-view-window"))
+        let win_id = match self.sim_gen {
+            Some(layout_token) => egui::Id::unique(("comet-view-window", layout_token)),
+            None => egui::Id::unique("comet-view-window"),
+        };
+        let default_size = self.sim_size.unwrap_or(egui::vec2(480.0, 560.0));
+        let place_pos = self.sim_place_pos.take();
+        let mut window = egui::Window::new(title)
+            .id(win_id)
             .open(&mut open)
-            .default_size([480.0, 560.0])
+            .pivot(egui::Align2::CENTER_TOP)
+            .default_size(default_size)
             .min_size([340.0, 400.0])
             .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+            .collapsible(false);
+        if let Some(p) = place_pos {
+            window = window.current_pos(p);
+        }
+        window.show(ctx, |ui| {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.close_request = true;
                 }
@@ -187,6 +211,9 @@ impl CometViewWindow {
             *selected = None;
             self.close_request = false;
             self.texture = None;
+            self.sim_place_pos = None;
+            self.sim_size = None;
+            self.sim_gen = None;
         }
     }
 }

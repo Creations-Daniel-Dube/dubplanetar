@@ -573,6 +573,55 @@ pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
     })
 }
 
+/// Géométrie topocentrique de deux corps pour la vue conjonction / occultation.
+#[derive(Clone, Copy, Debug)]
+pub struct PairSkyView {
+    /// Offset est de B par rapport à A (″).
+    pub east_arcsec: f64,
+    /// Offset nord de B par rapport à A (″).
+    pub north_arcsec: f64,
+    pub diam_a_arcsec: f64,
+    pub diam_b_arcsec: f64,
+    pub alt_a_deg: f64,
+    pub alt_b_deg: f64,
+}
+
+/// Plan ciel tangent en A : nord / est en ″, diamètres apparents, altitudes.
+pub fn pair_sky_view(
+    jd: f64,
+    site: &ObserverSite,
+    body_a: Body,
+    body_b: Body,
+) -> Option<PairSkyView> {
+    let (ra_a, dec_a, _) = topocentric_body(jd, site, body_a)?;
+    let (ra_b, dec_b, _) = topocentric_body(jd, site, body_b)?;
+    let (r_a, r_b) = apparent_radii_arcsec(jd, body_a, body_b)?;
+
+    let dir_a = ra_dec_unit(ra_a, dec_a);
+    let dir_b = ra_dec_unit(ra_b, dec_b);
+    let los = dir_a;
+    let mut north = Vec3::new(0.0, 0.0, 1.0);
+    north = north - los * north.dot(los);
+    if north.length() < 1e-8 {
+        north = Vec3::new(0.0, 1.0, 0.0);
+        north = north - los * north.dot(los);
+    }
+    let north = north.normalized();
+    let east = north.cross(los).normalized();
+    let d = dir_b - dir_a;
+    let east_as = d.dot(east) * 206_264.806;
+    let north_as = d.dot(north) * 206_264.806;
+
+    Some(PairSkyView {
+        east_arcsec: east_as,
+        north_arcsec: north_as,
+        diam_a_arcsec: r_a * 2.0,
+        diam_b_arcsec: r_b * 2.0,
+        alt_a_deg: altitude_deg(ra_a, dec_a, jd, site),
+        alt_b_deg: altitude_deg(ra_b, dec_b, jd, site),
+    })
+}
+
 fn ra_dec_unit(ra: f64, dec: f64) -> Vec3 {
     Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin())
 }

@@ -36,6 +36,10 @@ pub struct SatelliteWindow {
     moon_maps: Vec<MoonMap>,
     moon_tex: Vec<MoonTex>,
     close_request: bool,
+    /// Disposition forcée (éphémérides SIM) : pos une fois, taille/id tant que ouvert.
+    sim_place_pos: Option<egui::Pos2>,
+    sim_size: Option<egui::Vec2>,
+    sim_gen: Option<u64>,
 }
 
 struct MoonMap {
@@ -92,7 +96,17 @@ impl SatelliteWindow {
             moon_maps: Vec::new(),
             moon_tex: Vec::new(),
             close_request: false,
+            sim_place_pos: None,
+            sim_size: None,
+            sim_gen: None,
         }
+    }
+
+    /// Position / taille SIM à appliquer à l'ouverture (éphémérides).
+    pub fn request_sim_layout(&mut self, pos: egui::Pos2, size: egui::Vec2, layout_token: u64) {
+        self.sim_place_pos = Some(pos);
+        self.sim_size = Some(size);
+        self.sim_gen = Some(layout_token);
     }
 
     pub fn ui(
@@ -124,21 +138,34 @@ impl SatelliteWindow {
         if observation.real_vision {
             frame = frame.fill(egui::Color32::BLACK);
         }
-        egui::Window::new(title)
-            .id(egui::Id::unique("satellite-window"))
+        let win_id = match self.sim_gen {
+            Some(layout_token) => egui::Id::unique(("satellite-window", layout_token)),
+            None => egui::Id::unique("satellite-window"),
+        };
+        let default_size = self.sim_size.unwrap_or(egui::vec2(780.0, 700.0));
+        let place_pos = self.sim_place_pos.take();
+        let mut window = egui::Window::new(title)
+            .id(win_id)
             .open(&mut open)
-            .default_size([780.0, 700.0])
+            .pivot(egui::Align2::CENTER_TOP)
+            .default_size(default_size)
             .min_size([480.0, 420.0])
             .resizable(true)
             .collapsible(false)
-            .frame(frame)
-            .show(ctx, |ui| {
-                self.contents(ui, observation, planet, jd, &app, system.as_ref());
-            });
+            .frame(frame);
+        if let Some(pos) = place_pos {
+            window = window.current_pos(pos);
+        }
+        window.show(ctx, |ui| {
+            self.contents(ui, observation, planet, jd, &app, system.as_ref());
+        });
         if !open || self.close_request {
             *body = None;
             self.shown = None;
             self.close_request = false;
+            self.sim_place_pos = None;
+            self.sim_size = None;
+            self.sim_gen = None;
         }
     }
 
