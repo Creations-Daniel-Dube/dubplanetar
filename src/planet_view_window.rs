@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Fenêtre d'une planète vue depuis la Terre, ouverte depuis le Système Solaire.
 
@@ -12,6 +12,7 @@ use image::RgbaImage;
 use crate::bodies::{self, Body};
 use crate::ephemeris::{self, Appearance};
 use crate::raster_pump::{self, DiskJob, RasterPump};
+use crate::star_catalog;
 use crate::state::{self, Observation, Viewpoint};
 use crate::vision;
 
@@ -175,14 +176,19 @@ impl PlanetViewWindow {
         }
 
         let painter = ui.painter().with_clip_rect(sky);
-        if observation.real_vision {
-            painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
-        }
+        painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
+        let center = sky.center();
+        let px_per_as = (side * 0.5) / app.eq_diameter_arcsec.max(0.01);
+        let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
+        let half_field = star_catalog::half_field_from_rect(sky, px_per_as, 0.0, 0.0);
+        let los = -app.orientation.to_observer;
+        let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+        star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars);
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
             let ppp_f = ui.ctx().pixels_per_point();
             let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
-            let rect = egui::Rect::from_center_size(sky.center(), display);
+            let rect = egui::Rect::from_center_size(center, display);
             painter.image(
                 cached.texture.id(),
                 rect,
