@@ -205,7 +205,8 @@ impl Panel for PlanetsPanel {
         if let Some(body) = opened {
             self.moons = Some(body);
         }
-        if busy {
+        // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+        if busy && self.cache.is_empty() {
             raster_pump::paint_busy(ui.painter(), content);
         }
         animation::bar(ui, observation, full);

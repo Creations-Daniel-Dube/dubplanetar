@@ -114,7 +114,13 @@ impl LunarMoonRaster {
         if busy {
             observation.waiting_for_image = true;
             ui.ctx().request_repaint_after(Duration::from_millis(40));
-            raster_pump::paint_busy(ui.painter(), egui::Rect::from_center_size(moon_c, fallback));
+            // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+            if self.cache.is_none() {
+                raster_pump::paint_busy(
+                    ui.painter(),
+                    egui::Rect::from_center_size(moon_c, fallback),
+                );
+            }
         }
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
@@ -341,7 +347,13 @@ impl PairPlanetRaster {
         if busy {
             observation.waiting_for_image = true;
             ui.ctx().request_repaint_after(Duration::from_millis(40));
-            raster_pump::paint_busy(ui.painter(), egui::Rect::from_center_size(center, fallback));
+            // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+            if self.cache.as_ref().is_none_or(|c| c.key.body != body) {
+                raster_pump::paint_busy(
+                    ui.painter(),
+                    egui::Rect::from_center_size(center, fallback),
+                );
+            }
         }
         if let Some(cached) = &self.cache {
             if cached.key.body == body {

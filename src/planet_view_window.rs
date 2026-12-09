@@ -168,7 +168,10 @@ impl PlanetViewWindow {
         if busy {
             observation.waiting_for_image = true;
             ui.ctx().request_repaint_after(Duration::from_millis(40));
-            raster_pump::paint_busy(ui.painter(), sky);
+            // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+            if self.cache.is_none() {
+                raster_pump::paint_busy(ui.painter(), sky);
+            }
         }
 
         let painter = ui.painter().with_clip_rect(sky);

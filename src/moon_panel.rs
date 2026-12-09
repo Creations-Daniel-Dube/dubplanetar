@@ -262,7 +262,8 @@ impl Panel for MoonPanel {
             paint_zoom_ring(ui.painter(), room, room.center() + self.pan, radius);
         }
         paint_labels(&painter, content, &app);
-        if busy {
+        // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+        if busy && self.raster.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
         animation::bar(ui, observation, full);
