@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-07        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
 
@@ -333,14 +333,15 @@ impl Panel for EphemeridesPanel {
 
                     ui.add_space(gap);
 
-                    // Droite : ombres Jupiter, hauteur bornée + barre de défilement
+                    // Droite : ombres Jupiter, 10 lignes visibles + barre de défilement
                     ui.vertical(|ui| {
                         ui.set_width(right_w);
                         section_title(ui, "Ombres de satellites sur Jupiter");
-                        let list_h = ui.available_height().max(80.0);
                         if tables.jupiter.is_empty() {
                             empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
                         } else {
+                            let grid_spacing_y = 6.0;
+                            let list_h = jupiter_shadows_viewport_height(ui, grid_spacing_y);
                             egui::ScrollArea::vertical()
                                 .id_salt("eph-jupiter-shadows")
                                 .max_height(list_h)
@@ -349,7 +350,7 @@ impl Panel for EphemeridesPanel {
                                     egui::Grid::new("jupiter-shadows")
                                         .striped(true)
                                         .num_columns(3)
-                                        .spacing([12.0, 6.0])
+                                        .spacing([12.0, grid_spacing_y])
                                         .show(ui, |ui| {
                                             header_cell(ui, "Début");
                                             header_cell(ui, "Fin");
@@ -438,6 +439,14 @@ fn show_geo(ui: &mut egui::Ui, geo: &GeoStore) {
         }
         None => {}
     }
+}
+
+/// Hauteur pour l'en-tête + 10 lignes de données (espacement grille inclus).
+fn jupiter_shadows_viewport_height(ui: &egui::Ui, spacing_y: f32) -> f32 {
+    const VISIBLE_DATA_ROWS: f32 = 10.0;
+    let row_h = ui.text_style_height(&egui::TextStyle::Body);
+    let total_rows = VISIBLE_DATA_ROWS + 1.0; // + en-tête
+    total_rows * row_h + (total_rows - 1.0) * spacing_y
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {
