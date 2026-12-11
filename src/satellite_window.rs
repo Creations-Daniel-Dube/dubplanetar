@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Fenêtre des satellites, ouverte par un double-clic depuis la Terre.
 
@@ -13,6 +13,7 @@ use crate::disk::{self, DiskInput};
 use crate::ephemeris::{self, Appearance};
 use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MAG_LIMIT, MoonSystem, Satellite};
+use crate::star_catalog;
 use crate::state::{self, Observation, Viewpoint};
 use crate::vision;
 
@@ -273,15 +274,22 @@ impl SatelliteWindow {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(40));
         }
-        let painter = ui.painter().clone();
+        let painter = ui.painter().with_clip_rect(sky);
         let center = sky.center()
             + egui::vec2(
                 (sign_f * self.pan_east_arcsec * scale) as f32,
                 (sign_f * self.pan_north_arcsec * scale) as f32,
             );
-        if real {
-            painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
-        }
+        painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
+        let half_field = star_catalog::half_field_from_rect(
+            sky,
+            scale,
+            self.pan_east_arcsec,
+            self.pan_north_arcsec,
+        );
+        let los = -app.orientation.to_observer;
+        let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+        star_catalog::paint_stars(&painter, center, sign, sign, scale, &field_stars, 1.0);
         let label_color = LABEL;
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();

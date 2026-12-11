@@ -1,17 +1,106 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
+//! Embarque l'icône Windows et le catalogue d'étoiles HYG (mag ≤ 8).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const MAG_LIMIT: f32 = 8.0;
+
+#[derive(Serialize, Deserialize)]
+struct Star {
+    hip: Option<u32>,
+    ra: f64,
+    dec: f64,
+    mag: f32,
+    bv: Option<f32>,
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=images/dubPlanetar.ico");
+    println!("cargo:rerun-if-changed=data/hyg_mag8.csv");
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
 
+    build_star_catalog();
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_icon();
+    }
+}
+
+fn build_star_catalog() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let csv_path = manifest.join("data").join("hyg_mag8.csv");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("stars_mag8.bin");
+    let stars = load_hyg_csv(&csv_path);
+    assert!(
+        !stars.is_empty(),
+        "catalogue HYG mag≤{MAG_LIMIT} vide après lecture"
+    );
+    let bytes = postcard::to_allocvec(&stars).expect("sérialisation postcard des étoiles");
+    std::fs::write(&out, bytes).expect("écriture de stars_mag8.bin");
+}
+
+fn load_hyg_csv(path: &Path) -> Vec<Star> {
+    let mut reader = csv::Reader::from_path(path).unwrap_or_else(|e| {
+        panic!("impossible de lire {}: {e}", path.display());
+    });
+    let mut stars = Vec::with_capacity(45_000);
+    for (i, row) in reader.records().enumerate() {
+        let record = row.unwrap_or_else(|e| panic!("CSV ligne {}: {e}", i + 2));
+        // hip, ra, dec, mag, bv
+        let hip = record.get(0).and_then(|s| {
+            let s = s.trim();
+            if s.is_empty() {
+                None
+            } else {
+                s.parse::<u32>().ok()
+            }
+        });
+        let ra: f64 = record
+            .get(1)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or_else(|| panic!("CSV ligne {}: ra invalide", i + 2));
+        let dec: f64 = record
+            .get(2)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or_else(|| panic!("CSV ligne {}: dec invalide", i + 2));
+        let mag: f32 = record
+            .get(3)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or_else(|| panic!("CSV ligne {}: mag invalide", i + 2));
+        if mag > MAG_LIMIT {
+            continue;
+        }
+        let bv = record.get(4).and_then(|s| {
+            let s = s.trim();
+            if s.is_empty() {
+                None
+            } else {
+                s.parse::<f32>().ok()
+            }
+        });
+        stars.push(Star {
+            hip,
+            ra,
+            dec,
+            mag,
+            bv,
+        });
+    }
+    if stars.is_empty() {
+        panic!("aucune étoile lue depuis {}", path.display());
+    }
+    stars
+}
+
+fn embed_windows_icon() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let ico = std::path::Path::new(&manifest)
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let ico = Path::new(&manifest)
         .join("images")
         .join("dubPlanetar.ico");
     let ico = ico.to_string_lossy().replace('\\', "/");

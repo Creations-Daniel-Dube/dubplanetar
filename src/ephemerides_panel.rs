@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-10        *
 // ***************************************************
 //! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
 
@@ -8,21 +8,24 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Local};
 
+use crate::animation;
 use crate::bodies::Body;
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
 use crate::ephemerides_gen::{
-    self, ConjunctionEvent, GenStatus, GenStore, OccultationEvent, CONJ_SEP_STORE_MAX_DEG,
+    self, ConjunctionEvent, GenStatus, GenStore, LunarStarOccultationEvent, OccultationEvent,
+    CONJ_SEP_STORE_MAX_DEG,
 };
 use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
-use crate::state::{self, Observation};
+use crate::state::{self, LabeledStar, Observation, StepUnit};
 
 const TITLE: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(220, 228, 236);
 const DIM: egui::Color32 = egui::Color32::from_rgb(150, 160, 175);
 const WARN: egui::Color32 = egui::Color32::from_rgb(220, 180, 60);
 const LINK: egui::Color32 = egui::Color32::from_rgb(120, 200, 255);
+const CELL_BORDER: egui::Color32 = egui::Color32::from_rgb(40, 110, 255);
 
 type CivilDay = (i32, u32, u32);
 
@@ -33,9 +36,9 @@ pub struct EphemeridesPanel {
     started_gen: bool,
     event_window: EphemeridesEventWindow,
     last_geo: Option<ObserverSite>,
-    /// Jour civil de l'horloge auquel les tables (ou le gel post-événement) sont alignées.
+    /// Jour civil pour lequel les tables ont été calculées (gelé aussi après une popup événement).
     clock_day: Option<CivilDay>,
-    /// Instant réellement utilisé comme début de la fenêtre de 365 jours.
+    /// Instant réellement utilisé comme début de la fenêtre de 365 jours (figé jusqu'au prochain calcul).
     tables_from: Option<DateTime<Local>>,
     /// Seuil max de séparation pour conjonctions Lune–planète (°).
     moon_conj_max_deg: f64,
@@ -71,11 +74,13 @@ impl EphemeridesPanel {
                     (prev.lat_deg - site.lat_deg).abs() > 1e-4
                         || (prev.lon_deg - site.lon_deg).abs() > 1e-4
                 });
-                let clock_moved = self.clock_day != Some(day);
-                // Pas de recalcul pendant la popup : elle déplace l'horloge vers l'événement.
-                let need_gen = geo_changed
-                    || !self.started_gen
-                    || (clock_moved && !self.event_window.is_open());
+                let date_changed = self.clock_day != Some(day);
+                // Recalcul : 1er accès, changement de date, ou position observateur modifiée.
+                // Pas de recalcul si l'heure/minute seule change, ni pendant la popup
+                // événement (elle déplace l'horloge vers l'événement).
+                let need_gen = !self.started_gen
+                    || geo_changed
+                    || (date_changed && !self.event_window.is_open());
                 if need_gen {
                     self.last_geo = Some(site.clone());
                     self.started_gen = true;
@@ -117,7 +122,12 @@ impl Panel for EphemeridesPanel {
     fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
         self.sync_generation(ui.ctx(), observation.when);
 
-        ui.heading(egui::RichText::new("Éphémérides").color(TITLE));
+        ui.horizontal(|ui| {
+            ui.heading(egui::RichText::new("Éphémérides").color(TITLE));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                animation::date_controls(ui, observation);
+            });
+        });
         let window_hint = match self.tables_from {
             Some(from) => format!(
                 "365 jours depuis l'horloge ({}) · visibles depuis vos coordonnées · clic sur une date pour animer",
@@ -169,131 +179,182 @@ impl Panel for EphemeridesPanel {
             Some(GenStatus::Ready(tables)) => {
                 let full_h = ui.available_height();
                 let full_w = ui.available_width();
-                let gap = 18.0;
-                let left_w = (full_w * 0.58).max(420.0);
-                let right_w = (full_w - left_w - gap).max(280.0);
+                let gap = 12.0;
+                let row_h = ((full_h - 2.0 * gap) / 3.0).max(80.0);
+                let half_w = ((full_w - gap) / 2.0).max(1.0);
+                let third_w = ((full_w - 2.0 * gap) / 3.0).max(1.0);
 
+                // Rangée 1 : éclipses lunaires | éclipses solaires
                 ui.horizontal(|ui| {
-                    ui.set_min_height(full_h);
-
-                    // Gauche : lunaires, solaires, comètes
-                    ui.vertical(|ui| {
-                        ui.set_width(left_w);
-                        egui::ScrollArea::vertical()
-                            .id_salt("eph-left-tables")
-                            .max_height(full_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add_space(4.0);
-                                section_title(ui, "Éclipses lunaires");
-                                if tables.lunar.is_empty() {
-                                    empty_row(
-                                        ui,
-                                        "Aucune éclipse lunaire visible depuis votre site.",
-                                    );
-                                } else {
-                                    egui::Grid::new("lunar-eclipses")
-                                        .striped(true)
-                                        .num_columns(5)
-                                        .spacing([12.0, 6.0])
-                                        .show(ui, |ui| {
-                                            header_cell(ui, "Date / heure max");
-                                            header_cell(ui, "Type");
-                                            header_cell(ui, "Magnitude");
-                                            header_cell(ui, "Pénombre");
-                                            header_cell(ui, "Infos");
-                                            ui.end_row();
-                                            for ev in &tables.lunar {
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.max_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Lunar(ev.clone()));
-                                                }
-                                                ui.label(
-                                                    egui::RichText::new(ev.kind).color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "{:.2}",
-                                                        ev.magnitude
-                                                    ))
-                                                    .color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "{:.2}",
-                                                        ev.penumbral_mag
-                                                    ))
-                                                    .color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(&ev.notes)
-                                                        .color(DIM)
-                                                        .size(12.0),
-                                                );
-                                                ui.end_row();
+                    ui.set_min_height(row_h);
+                    eph_table_cell(ui, half_w, row_h, "Éclipses lunaires", "eph-lunar", |ui, scroll| {
+                        scroll.show(ui, |ui| {
+                            if tables.lunar.is_empty() {
+                                empty_row(
+                                    ui,
+                                    "Aucune éclipse lunaire visible depuis votre site.",
+                                );
+                            } else {
+                                egui::Grid::new("lunar-eclipses")
+                                    .striped(true)
+                                    .num_columns(5)
+                                    .spacing([12.0, 6.0])
+                                    .show(ui, |ui| {
+                                        header_cell(ui, "Date / heure max");
+                                        header_cell(ui, "Type");
+                                        header_cell(ui, "Magnitude");
+                                        header_cell(ui, "Pénombre");
+                                        header_cell(ui, "Infos");
+                                        ui.end_row();
+                                        for ev in &tables.lunar {
+                                            if date_cell(
+                                                ui,
+                                                &state::format_local(ev.max_local),
+                                            ) {
+                                                open_event =
+                                                    Some(SelectedEvent::Lunar(ev.clone()));
                                             }
-                                        });
-                                }
-
-                                ui.add_space(22.0);
-                                section_title(ui, "Éclipses solaires");
-                                if tables.solar.is_empty() {
-                                    empty_row(
-                                        ui,
-                                        "Aucune éclipse solaire visible (Soleil couvert) depuis votre site.",
-                                    );
-                                } else {
-                                    egui::Grid::new("solar-eclipses")
-                                        .striped(true)
-                                        .num_columns(5)
-                                        .spacing([12.0, 6.0])
-                                        .show(ui, |ui| {
-                                            header_cell(ui, "Date / heure max");
-                                            header_cell(ui, "Type");
-                                            header_cell(ui, "% Soleil");
-                                            header_cell(ui, "Alt. Soleil");
-                                            header_cell(ui, "Infos");
+                                            ui.label(
+                                                egui::RichText::new(ev.kind).color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{:.2}",
+                                                    ev.magnitude
+                                                ))
+                                                .color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{:.2}",
+                                                    ev.penumbral_mag
+                                                ))
+                                                .color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(&ev.notes)
+                                                    .color(DIM)
+                                                    .size(12.0),
+                                            );
                                             ui.end_row();
-                                            for ev in &tables.solar {
-                                                if date_cell(
-                                                    ui,
-                                                    &state::format_local(ev.max_local),
-                                                ) {
-                                                    open_event =
-                                                        Some(SelectedEvent::Solar(ev.clone()));
-                                                }
-                                                ui.label(
-                                                    egui::RichText::new(ev.kind).color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "{:.0} %",
-                                                        ev.obscuration_pct
-                                                    ))
-                                                    .color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "{:.0}°",
-                                                        ev.sun_alt_deg
-                                                    ))
-                                                    .color(LABEL),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(&ev.notes)
-                                                        .color(DIM)
-                                                        .size(12.0),
-                                                );
-                                                ui.end_row();
+                                        }
+                                    });
+                            }
+                        });
+                    });
+                    ui.add_space(gap);
+                    eph_table_cell(ui, half_w, row_h, "Éclipses solaires", "eph-solar", |ui, scroll| {
+                        scroll.show(ui, |ui| {
+                            if tables.solar.is_empty() {
+                                empty_row(
+                                    ui,
+                                    "Aucune éclipse solaire visible (Soleil couvert) depuis votre site.",
+                                );
+                            } else {
+                                egui::Grid::new("solar-eclipses")
+                                    .striped(true)
+                                    .num_columns(5)
+                                    .spacing([12.0, 6.0])
+                                    .show(ui, |ui| {
+                                        header_cell(ui, "Date / heure max");
+                                        header_cell(ui, "Type");
+                                        header_cell(ui, "% Soleil");
+                                        header_cell(ui, "Alt. Soleil");
+                                        header_cell(ui, "Infos");
+                                        ui.end_row();
+                                        for ev in &tables.solar {
+                                            if date_cell(
+                                                ui,
+                                                &state::format_local(ev.max_local),
+                                            ) {
+                                                open_event =
+                                                    Some(SelectedEvent::Solar(ev.clone()));
                                             }
-                                        });
-                                }
+                                            ui.label(
+                                                egui::RichText::new(ev.kind).color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{:.0} %",
+                                                    ev.obscuration_pct
+                                                ))
+                                                .color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{:.0}°",
+                                                    ev.sun_alt_deg
+                                                ))
+                                                .color(LABEL),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(&ev.notes)
+                                                    .color(DIM)
+                                                    .size(12.0),
+                                            );
+                                            ui.end_row();
+                                        }
+                                    });
+                            }
+                        });
+                    });
+                });
 
-                                ui.add_space(22.0);
-                                section_title(ui, "Comètes proches du périhélie (mag ≤ 5)");
+                ui.add_space(gap);
+
+                // Rangée 2 : conjonctions planète–planète | occultations | comètes
+                ui.horizontal(|ui| {
+                    ui.set_min_height(row_h);
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Conjonctions Planète – Planète",
+                        "eph-planet-conj",
+                        |ui, scroll| {
+                            sep_threshold_row(
+                                ui,
+                                "planete-planete",
+                                &mut self.planet_conj_max_deg,
+                            );
+                            scroll.show(ui, |ui| {
+                                show_conjunction_table(
+                                    ui,
+                                    "planet-planet-conj",
+                                    &tables.planet_conjunctions,
+                                    self.planet_conj_max_deg,
+                                    "Aucune conjonction planète–planète (objets au-dessus de l'horizon) pour ce seuil.",
+                                    &mut open_event,
+                                );
+                            });
+                        },
+                    );
+                    ui.add_space(gap);
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Occultations (Lune–Planète / Planète–Planète)",
+                        "eph-occultations",
+                        |ui, scroll| {
+                            scroll.show(ui, |ui| {
+                                show_occultation_table(
+                                    ui,
+                                    &tables.occultations,
+                                    &mut open_event,
+                                );
+                            });
+                        },
+                    );
+                    ui.add_space(gap);
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Comètes proches du périhélie (mag ≤ 5)",
+                        "eph-comets",
+                        |ui, scroll| {
+                            scroll.show(ui, |ui| {
                                 if tables.comets.is_empty() {
                                     empty_row(
                                         ui,
@@ -336,10 +397,29 @@ impl Panel for EphemeridesPanel {
                                             }
                                         });
                                 }
+                            });
+                        },
+                    );
+                });
 
-                                ui.add_space(22.0);
-                                section_title(ui, "Conjonctions Lune – Planète");
-                                sep_threshold_row(ui, "lune-planete", &mut self.moon_conj_max_deg);
+                ui.add_space(gap);
+
+                // Rangée 3 : conjonctions Lune–planète | occultations Lune–étoiles | ombres Jupiter
+                ui.horizontal(|ui| {
+                    ui.set_min_height(row_h);
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Conjonctions Lune – Planète",
+                        "eph-moon-conj",
+                        |ui, scroll| {
+                            sep_threshold_row(
+                                ui,
+                                "lune-planete",
+                                &mut self.moon_conj_max_deg,
+                            );
+                            scroll.show(ui, |ui| {
                                 show_conjunction_table(
                                     ui,
                                     "moon-planet-conj",
@@ -348,96 +428,78 @@ impl Panel for EphemeridesPanel {
                                     "Aucune conjonction Lune–planète (objets au-dessus de l'horizon) pour ce seuil.",
                                     &mut open_event,
                                 );
-
-                                ui.add_space(22.0);
-                                section_title(ui, "Occultations (Lune–Planète / Planète–Planète)");
-                                show_occultation_table(
-                                    ui,
-                                    &tables.occultations,
-                                    &mut open_event,
-                                );
-
-                                ui.add_space(16.0);
                             });
-                    });
-
+                        },
+                    );
                     ui.add_space(gap);
-
-                    // Droite : conjonctions planète–planète, puis ombres Jupiter
-                    ui.vertical(|ui| {
-                        ui.set_width(right_w);
-                        egui::ScrollArea::vertical()
-                            .id_salt("eph-right-tables")
-                            .max_height(full_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add_space(4.0);
-                                section_title(ui, "Conjonctions Planète – Planète");
-                                sep_threshold_row(
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Occultations Lune – Étoiles (mag ≤ 4)",
+                        "eph-lunar-star",
+                        |ui, scroll| {
+                            scroll.show(ui, |ui| {
+                                show_lunar_star_occultation_table(
                                     ui,
-                                    "planete-planete",
-                                    &mut self.planet_conj_max_deg,
+                                    &tables.lunar_star_occultations,
+                                    observation,
                                 );
-                                show_conjunction_table(
-                                    ui,
-                                    "planet-planet-conj",
-                                    &tables.planet_conjunctions,
-                                    self.planet_conj_max_deg,
-                                    "Aucune conjonction planète–planète (objets au-dessus de l'horizon) pour ce seuil.",
-                                    &mut open_event,
-                                );
-
-                                ui.add_space(22.0);
-                                section_title(ui, "Ombres de satellites sur Jupiter");
+                            });
+                        },
+                    );
+                    ui.add_space(gap);
+                    eph_table_cell(
+                        ui,
+                        third_w,
+                        row_h,
+                        "Ombres de satellites sur Jupiter",
+                        "eph-jupiter-shadows",
+                        |ui, scroll| {
+                            scroll.show(ui, |ui| {
                                 if tables.jupiter.is_empty() {
-                                    empty_row(ui, "Aucun passage d'ombre détecté sur 365 jours.");
+                                    empty_row(
+                                        ui,
+                                        "Aucun passage d'ombre détecté sur 365 jours.",
+                                    );
                                 } else {
-                                    let grid_spacing_y = 6.0;
-                                    let list_h =
-                                        jupiter_shadows_viewport_height(ui, grid_spacing_y);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("eph-jupiter-shadows")
-                                        .max_height(list_h)
-                                        .auto_shrink([false, false])
+                                    egui::Grid::new("jupiter-shadows")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing([12.0, 6.0])
                                         .show(ui, |ui| {
-                                            egui::Grid::new("jupiter-shadows")
-                                                .striped(true)
-                                                .num_columns(3)
-                                                .spacing([12.0, grid_spacing_y])
-                                                .show(ui, |ui| {
-                                                    header_cell(ui, "Début");
-                                                    header_cell(ui, "Fin");
-                                                    header_cell(ui, "Satellite");
-                                                    ui.end_row();
-                                                    for ev in &tables.jupiter {
-                                                        if date_cell(
-                                                            ui,
-                                                            &state::format_local(ev.start_local),
-                                                        ) {
-                                                            open_event = Some(
-                                                                SelectedEvent::Jupiter(ev.clone()),
-                                                            );
-                                                        }
-                                                        if date_cell(
-                                                            ui,
-                                                            &state::format_local(ev.end_local),
-                                                        ) {
-                                                            open_event = Some(
-                                                                SelectedEvent::Jupiter(ev.clone()),
-                                                            );
-                                                        }
-                                                        ui.label(
-                                                            egui::RichText::new(ev.moon_name)
-                                                                .color(LABEL),
-                                                        );
-                                                        ui.end_row();
-                                                    }
-                                                });
+                                            header_cell(ui, "Début");
+                                            header_cell(ui, "Fin");
+                                            header_cell(ui, "Satellite");
+                                            ui.end_row();
+                                            for ev in &tables.jupiter {
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.start_local),
+                                                ) {
+                                                    open_event = Some(SelectedEvent::Jupiter(
+                                                        ev.clone(),
+                                                    ));
+                                                }
+                                                if date_cell(
+                                                    ui,
+                                                    &state::format_local(ev.end_local),
+                                                ) {
+                                                    open_event = Some(SelectedEvent::Jupiter(
+                                                        ev.clone(),
+                                                    ));
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(ev.moon_name)
+                                                        .color(LABEL),
+                                                );
+                                                ui.end_row();
+                                            }
                                         });
                                 }
-                                ui.add_space(16.0);
                             });
-                    });
+                        },
+                    );
                 });
             }
             None => {
@@ -499,12 +561,48 @@ fn show_geo(ui: &mut egui::Ui, geo: &GeoStore) {
     }
 }
 
-/// Hauteur pour l'en-tête + 10 lignes de données (espacement grille inclus).
-fn jupiter_shadows_viewport_height(ui: &egui::Ui, spacing_y: f32) -> f32 {
-    const VISIBLE_DATA_ROWS: f32 = 10.0;
-    let row_h = ui.text_style_height(&egui::TextStyle::Body);
-    let total_rows = VISIBLE_DATA_ROWS + 1.0; // + en-tête
-    total_rows * row_h + (total_rows - 1.0) * spacing_y
+/// Remplit la hauteur restante de la case avec un ScrollArea vertical indépendant.
+struct EphScroll<'a> {
+    id_salt: &'a str,
+}
+
+impl EphScroll<'_> {
+    fn show(self, ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+        let body_h = ui.available_height().max(24.0);
+        egui::ScrollArea::vertical()
+            .id_salt(self.id_salt)
+            .max_height(body_h)
+            .min_scrolled_height(body_h)
+            .auto_shrink([false, false])
+            .show(ui, body);
+    }
+}
+
+/// Case de grille : cadre bleu, titre hors scroll ; le contenu appelle `scroll.show` après tout en-tête fixe.
+fn eph_table_cell(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    title: &str,
+    id_salt: &str,
+    content: impl FnOnce(&mut egui::Ui, EphScroll<'_>),
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::NONE
+                .stroke(egui::Stroke::new(1.0, CELL_BORDER))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_min_height(ui.available_height());
+                    ui.set_max_height(ui.available_height());
+                    section_title(ui, title);
+                    content(ui, EphScroll { id_salt });
+                });
+        },
+    );
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {
@@ -656,6 +754,70 @@ fn show_occultation_table(
                     egui::RichText::new(format!(
                         "{:.0}° / {:.0}°",
                         ev.alt_a_deg, ev.alt_b_deg
+                    ))
+                    .color(LABEL),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn show_lunar_star_occultation_table(
+    ui: &mut egui::Ui,
+    events: &[LunarStarOccultationEvent],
+    observation: &mut Observation,
+) {
+    if events.is_empty() {
+        empty_row(
+            ui,
+            "Aucune occultation d'étoile mag ≤ 4 visible depuis votre site sur 365 jours.",
+        );
+        return;
+    }
+    egui::Grid::new("lunar-star-occultations")
+        .striped(true)
+        .num_columns(5)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            header_cell(ui, "Immersion");
+            header_cell(ui, "Étoile");
+            header_cell(ui, "Mag.");
+            header_cell(ui, "Sép. min");
+            header_cell(ui, "Alt. Lune / étoile");
+            ui.end_row();
+            for ev in events {
+                let star_label = match ev.star_hip {
+                    Some(hip) => format!("HIP {hip}"),
+                    None => "—".to_string(),
+                };
+                if date_cell(ui, &state::format_local(ev.immersion_local)) {
+                    observation.playback = state::Playback::Stopped;
+                    observation.next_step = None;
+                    observation.step_unit = StepUnit::Seconds;
+                    observation.step_amount = 30;
+                    // 5 min avant l'immersion : étoile encore hors limbe, facile à vérifier.
+                    let view_at = ev.immersion_local - chrono::Duration::minutes(5);
+                    observation.when = state::truncate_second(view_at);
+                    observation.pending_panel = Some("moon");
+                    observation.labeled_star = Some(LabeledStar {
+                        label: star_label.clone(),
+                        ra: ev.star_ra,
+                        dec: ev.star_dec,
+                        mag: ev.star_mag,
+                        bv: ev.star_bv,
+                    });
+                }
+                ui.label(egui::RichText::new(star_label).color(LABEL));
+                ui.label(
+                    egui::RichText::new(format!("{:.1}", ev.star_mag)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{:.0}° / {:.0}°",
+                        ev.alt_moon_deg, ev.alt_star_deg
                     ))
                     .color(LABEL),
                 );

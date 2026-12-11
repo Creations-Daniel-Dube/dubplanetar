@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-07        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -30,6 +30,7 @@ mod satellite_window;
 mod satellites;
 mod solar_system_panel;
 mod soleil_panel;
+mod star_catalog;
 mod state;
 mod sun_image;
 mod vision;
@@ -107,8 +108,10 @@ struct DubPlanetar {
 impl DubPlanetar {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(8, 12, 32);
-        visuals.window_fill = Color32::from_rgb(0, 0, 40);
+        visuals.panel_fill = Color32::BLACK;
+        visuals.window_fill = Color32::BLACK;
+        visuals.extreme_bg_color = Color32::BLACK;
+        visuals.faint_bg_color = Color32::from_rgb(16, 16, 16);
         // Curseur « main » au survol des boutons (menu, animation, etc.).
         visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         cc.egui_ctx.set_visuals(visuals);
@@ -116,13 +119,14 @@ impl DubPlanetar {
         comet_catalog::start_background_load(Arc::clone(&comet_store));
         let geo = geolocation::new_store();
         geolocation::start_background_lookup(Arc::clone(&geo));
+        star_catalog::preload();
         Self {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
                 Box::new(SolarSystemPanel::new(Arc::clone(&comet_store))),
                 Box::new(PlanetsPanel::default()),
-                Box::new(MoonPanel::default()),
+                Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
                 Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
                 Box::new(AuroraPanel::new(Arc::clone(&geo))),
@@ -473,13 +477,8 @@ impl eframe::App for DubPlanetar {
         let id = self.panels[self.current].id();
         let sky = if id == "aurores" {
             Color32::from_rgb(48, 8, 10)
-        } else if id == "solar-system"
-            || lock_view
-            || (self.observation.real_vision && matches!(id, "planets-scale" | "moon" | "soleil"))
-        {
-            Color32::BLACK
         } else {
-            Color32::from_rgb(0, 0, 52)
+            Color32::BLACK
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(sky))
@@ -494,6 +493,12 @@ impl eframe::App for DubPlanetar {
                 ui.add_space(2.0);
                 self.panels[self.current].ui(ui, &mut self.observation);
             });
+
+        if let Some(id) = self.observation.pending_panel.take() {
+            if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
+                self.current = idx;
+            }
+        }
 
         if self.awaiting_ip {
             match self.geo.lock().ok().as_deref() {

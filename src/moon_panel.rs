@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! La Lune seule, aussi grande que le cadre, à l'instant partagé.
 
@@ -11,10 +11,13 @@ use image::RgbaImage;
 
 use crate::animation;
 use crate::bodies::{self, Body, HeightMap};
-use crate::ephemeris::{self, Appearance};
+use crate::ephemerides_gen;
+use crate::ephemeris::{self, Appearance, Vec3};
+use crate::geolocation::{GeoStatus, GeoStore};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
-use crate::state::{self, Observation};
+use crate::star_catalog;
+use crate::state::{self, LabeledStar, Observation};
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -37,6 +40,7 @@ const WHEEL_SETTLE: Duration = Duration::from_millis(280);
 const RESET_ZOOM: &str = "Grossissement par défaut";
 
 pub struct MoonPanel {
+    geo: GeoStore,
     /// Cible de la molette. L'image n'y passe qu'une fois le raster prêt.
     zoom: f64,
     /// Grossissement réellement affiché (texture inchangée pendant la molette).
@@ -59,9 +63,10 @@ pub struct MoonPanel {
     zoom_dirty_at: Option<Instant>,
 }
 
-impl Default for MoonPanel {
-    fn default() -> Self {
+impl MoonPanel {
+    pub fn new(geo: GeoStore) -> Self {
         Self {
+            geo,
             zoom: 1.0,
             shown_zoom: 1.0,
             wheel_at: None,
@@ -222,18 +227,68 @@ impl Panel for MoonPanel {
             }
         }
         let desired = f64::from(base_radius) * self.shown_zoom;
-
-        if let Some(cached) = self.raster.as_ref() {
+        let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
+        // Échelle angulaire = limbe réellement affiché (plus petit en vision réelle à cause du halo).
+        let limb_pts = preview_limb_pts(
+            real,
+            base_radius,
+            self.shown_zoom,
+            side_px,
+            app.eq_diameter_arcsec,
+            field_pts,
+            ppp,
+            ppp_f,
+            glare,
+        );
+        let px_per_as = 2.0 * f64::from(limb_pts) / app.eq_diameter_arcsec.max(0.01);
+        let display = self.raster.as_ref().map(|cached| {
             let [w, h] = cached.texture.size();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
             let factor = (desired / cached_radius) as f32;
-            let display = if real {
+            if real {
                 egui::vec2(field_pts * factor, field_pts * factor)
             } else {
                 egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor)
-            };
-            self.pan = clamp_pan(room, display, self.pan);
-            let image_rect = egui::Rect::from_center_size(room.center() + self.pan, display);
+            }
+        });
+        if let Some(size) = display {
+            self.pan = clamp_pan(room, size, self.pan);
+        }
+        let moon_center = room.center() + self.pan;
+        // Occultations = topocentrique : aligner le fond d'étoiles sur la Lune vue du site.
+        let site = self.geo.lock().ok().and_then(|g| match &*g {
+            GeoStatus::Ready(site) => Some(site.clone()),
+            _ => None,
+        });
+        let stars_los = site
+            .as_ref()
+            .and_then(|s| ephemerides_gen::topocentric_moon_dir(jd, s))
+            .unwrap_or_else(|| -app.orientation.to_observer);
+        paint_moon_stars(
+            ui.painter(),
+            room,
+            moon_center,
+            stars_los,
+            px_per_as,
+            observation.north_down,
+            self.pan,
+        );
+        // Marqueur derrière la Lune (occultation) ; le nom est redessiné après le disque.
+        let labeled = observation.labeled_star.clone();
+        if let Some(star) = labeled.as_ref() {
+            paint_labeled_star_marker(
+                ui.painter(),
+                room,
+                moon_center,
+                stars_los,
+                px_per_as,
+                observation.north_down,
+                star,
+            );
+        }
+
+        if let (Some(cached), Some(size)) = (self.raster.as_ref(), display) {
+            let image_rect = egui::Rect::from_center_size(moon_center, size);
             ui.painter().with_clip_rect(room).image(
                 cached.texture.id(),
                 image_rect,
@@ -247,6 +302,17 @@ impl Panel for MoonPanel {
                 hover.on_hover_text(tooltip(&app));
             }
         }
+        if let Some(star) = labeled.as_ref() {
+            paint_labeled_star_name(
+                ui.painter(),
+                room,
+                moon_center,
+                stars_los,
+                px_per_as,
+                observation.north_down,
+                star,
+            );
+        }
         if (self.zoom - self.shown_zoom).abs() > 1.0e-3 {
             let radius = preview_limb_pts(
                 real,
@@ -257,12 +323,13 @@ impl Panel for MoonPanel {
                 field_pts,
                 ppp,
                 ppp_f,
-                vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated),
+                glare,
             );
             paint_zoom_ring(ui.painter(), room, room.center() + self.pan, radius);
         }
         paint_labels(&painter, content, &app);
-        if busy {
+        // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+        if busy && self.raster.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
         animation::bar(ui, observation, full);
@@ -720,6 +787,113 @@ fn image_room(full: egui::Rect) -> egui::Rect {
         egui::pos2(full.left() + 12.0, full.top() + HEADER_H),
         egui::pos2(full.right() - 12.0, full.bottom() - LABEL_H - 8.0),
     )
+}
+
+/// Fond d'étoiles derrière la Lune, à l'échelle angulaire du limbe affiché.
+fn paint_moon_stars(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    center: egui::Pos2,
+    los: Vec3,
+    px_per_arcsec: f64,
+    north_down: bool,
+    pan: egui::Vec2,
+) {
+    if room.width() < 8.0 || room.height() < 8.0 || px_per_arcsec <= 0.0 {
+        return;
+    }
+    let clip = painter.with_clip_rect(room);
+    clip.rect_filled(room, 0.0, egui::Color32::BLACK);
+    let sign: f32 = if north_down { 1.0 } else { -1.0 };
+    let pan_east = f64::from(pan.x.abs()) / px_per_arcsec;
+    let pan_north = f64::from(pan.y.abs()) / px_per_arcsec;
+    let half_field = star_catalog::half_field_from_rect(room, px_per_arcsec, pan_east, pan_north);
+    let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+    // Points un peu plus gros : occultations (mag ≤ 4) lisibles près du limbe.
+    star_catalog::paint_stars(&clip, center, sign, sign, px_per_arcsec, &field_stars, 2.2);
+}
+
+fn labeled_star_screen_pos(
+    center: egui::Pos2,
+    los: Vec3,
+    px_per_arcsec: f64,
+    north_down: bool,
+    star: &LabeledStar,
+) -> Option<(egui::Pos2, f32)> {
+    if px_per_arcsec <= 0.0 {
+        return None;
+    }
+    let (east_as, north_as) = star_catalog::project_star(los, star.ra, star.dec)?;
+    let sign: f32 = if north_down { 1.0 } else { -1.0 };
+    let scale = px_per_arcsec as f32;
+    let pos = center
+        + egui::vec2(
+            sign * east_as as f32 * scale,
+            sign * north_as as f32 * scale,
+        );
+    let (radius, _) = star_catalog::style_for_mag(star.mag);
+    let radius = (radius * 2.6).max(3.5);
+    Some((pos, radius))
+}
+
+/// Point / halo derrière le disque lunaire.
+fn paint_labeled_star_marker(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    center: egui::Pos2,
+    los: Vec3,
+    px_per_arcsec: f64,
+    north_down: bool,
+    star: &LabeledStar,
+) {
+    let Some((pos, radius)) =
+        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    else {
+        return;
+    };
+    let clip = painter.with_clip_rect(room);
+    let mut color = star_catalog::color_for_bv(star.bv);
+    color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 255);
+    clip.circle_filled(
+        pos,
+        radius * 2.4,
+        egui::Color32::from_rgba_unmultiplied(40, 220, 80, 70),
+    );
+    clip.circle_filled(pos, radius, color);
+    clip.circle_stroke(pos, radius + 1.5, egui::Stroke::new(1.5, SKY_GREEN));
+}
+
+/// Nom au-dessus de l'étoile, redessiné après la Lune pour rester lisible.
+fn paint_labeled_star_name(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    center: egui::Pos2,
+    los: Vec3,
+    px_per_arcsec: f64,
+    north_down: bool,
+    star: &LabeledStar,
+) {
+    let Some((pos, radius)) =
+        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    else {
+        return;
+    };
+    let clip = painter.with_clip_rect(room);
+    let label_pos = egui::pos2(pos.x, pos.y - radius - 8.0);
+    clip.text(
+        label_pos + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_BOTTOM,
+        &star.label,
+        egui::FontId::proportional(15.0),
+        egui::Color32::from_black_alpha(180),
+    );
+    clip.text(
+        label_pos,
+        egui::Align2::CENTER_BOTTOM,
+        &star.label,
+        egui::FontId::proportional(15.0),
+        SKY_GREEN,
+    );
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation) {

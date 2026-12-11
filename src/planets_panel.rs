@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Mercure à Neptune, à la même échelle angulaire, à un instant donné.
 
@@ -17,6 +17,7 @@ use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
+use crate::star_catalog;
 use crate::state::{Observation, Viewpoint};
 use crate::vision;
 
@@ -175,13 +176,19 @@ impl Panel for PlanetsPanel {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         let mut opened = None;
+        let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         for (body, app, _, slot) in &specs {
+            let (_, area_h) = image_room(slot.rect);
+            let center = egui::pos2(slot.rect.center().x, slot.rect.top() + 4.0 + area_h * 0.5);
+            let sky = egui::Rect::from_min_max(
+                egui::pos2(slot.rect.left() + 2.0, slot.rect.top() + 2.0),
+                egui::pos2(slot.rect.right() - 2.0, slot.rect.top() + 4.0 + area_h),
+            );
+            paint_slot_stars(&painter, sky, center, app, scale, sign);
             if let Some(cached) = self.cache.get(body) {
                 let [w, h] = cached.texture.size();
                 let ppp_f = ui.ctx().pixels_per_point();
                 let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
-                let (_, area_h) = image_room(slot.rect);
-                let center = egui::pos2(slot.rect.center().x, slot.rect.top() + 4.0 + area_h * 0.5);
                 let image_rect = egui::Rect::from_center_size(center, display);
                 let response = ui.put(
                     image_rect,
@@ -205,7 +212,8 @@ impl Panel for PlanetsPanel {
         if let Some(body) = opened {
             self.moons = Some(body);
         }
-        if busy {
+        // Pas de pastille pendant l'animation / les pas : on garde l'image précédente.
+        if busy && self.cache.is_empty() {
             raster_pump::paint_busy(ui.painter(), content);
         }
         animation::bar(ui, observation, full);
@@ -547,6 +555,26 @@ fn image_room(slot: egui::Rect) -> (f32, f32) {
         (slot.width() - 8.0).max(1.0),
         (slot.height() - LABEL_H - 6.0).max(1.0),
     )
+}
+
+/// Fond d'étoiles du créneau, à la même échelle angulaire que les disques.
+fn paint_slot_stars(
+    painter: &egui::Painter,
+    sky: egui::Rect,
+    center: egui::Pos2,
+    app: &Appearance,
+    scale: f64,
+    sign: f32,
+) {
+    if sky.width() < 8.0 || sky.height() < 8.0 || scale <= 0.0 {
+        return;
+    }
+    let clip = painter.with_clip_rect(sky);
+    clip.rect_filled(sky, 0.0, egui::Color32::BLACK);
+    let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
+    let los = -app.orientation.to_observer;
+    let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+    star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars, 1.0);
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation, scale: f64) {

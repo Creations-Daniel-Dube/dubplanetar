@@ -189,7 +189,7 @@ fn ring_hit(
     })
 }
 
-/// Saturne (éclat ≥ 0,4) cache le globe. Jupiter, Uranus et Neptune ne font que le voiler,
+/// Saturne (éclat ≥ 0,4) cache le globe. Uranus et Neptune ne font que le voiler,
 /// sinon un anneau peu lumineux deviendrait un masque noir.
 fn ring_cover(brightness: f64) -> f64 {
     if brightness >= 0.40 {
@@ -621,18 +621,15 @@ mod tests {
     }
 
     #[test]
-    fn jupiter_rings_are_a_faint_hint_next_to_saturn() {
-        let jupiter = render_face_on(Body::Jupiter.ring_zones());
+    fn jupiter_has_no_rings() {
+        assert!(Body::Jupiter.ring_zones().is_empty());
+    }
+
+    #[test]
+    fn saturn_b_ring_is_bright_face_on() {
         let saturn = render_face_on(Body::Saturn.ring_zones());
-        let j = ring_luma(&jupiter, 1.60);
         let s = ring_luma(&saturn, 1.70);
-        assert!(j > 4, "l'anneau de Jupiter doit rester devinable, luma {j}");
-        assert!(j < 40, "l'anneau de Jupiter est trop clair, luma {j}");
         assert!(s > 120, "l'anneau B de Saturne, luma {s}");
-        assert!(
-            j * 4 < s,
-            "Jupiter {j} devrait être bien plus sombre que Saturne {s}"
-        );
     }
 
     #[test]

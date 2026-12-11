@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-10        *
 // ***************************************************
 //! Bandeau d'animation et de date/heure partagé par les vues Planètes et Lune.
 
@@ -307,9 +307,57 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
             .id_salt("animation-bar-right"),
     );
     right.spacing_mut().item_spacing.x = 8.0;
-    date_summary(&mut right, observation);
+    // RTL : résumé → Maintenant → Minute/Heure → Date (affichage LTR).
+    date_summary(&mut right, observation, CalendarPlacement::Above);
     right.add_space(10.0);
-    if right
+    now_button(&mut right, observation);
+    time_fields_rtl(&mut right, observation);
+    right.add_space(10.0);
+    right.label(egui::RichText::new("Date").size(16.0).color(TITLE));
+}
+
+/// Contrôles date/heure de l'horloge commune (sans animation), pour l'en-tête Éphémérides.
+pub fn date_controls(ui: &mut egui::Ui, observation: &mut Observation) {
+    // Largeur fixe (assez pour mois longs + UTC) : un Frame dans un parent RTL
+    // s'étirait sur toute la largeur disponible.
+    const WIDTH: f32 = 780.0;
+    const HEIGHT: f32 = 52.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(WIDTH, HEIGHT), egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        10.0,
+        FILL,
+        egui::Stroke::new(1.0, EDGE),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink2(egui::vec2(12.0, 4.0));
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .id_salt("ephemerides-date-controls"),
+    );
+    row.spacing_mut().item_spacing.x = 8.0;
+    row.label(egui::RichText::new("Date").size(16.0).color(TITLE));
+    row.add_space(4.0);
+    time_fields_ltr(&mut row, observation);
+    row.add_space(4.0);
+    now_button(&mut row, observation);
+    row.add_space(6.0);
+    date_summary(&mut row, observation, CalendarPlacement::Below);
+}
+
+#[derive(Clone, Copy)]
+enum CalendarPlacement {
+    /// Bandeau bas : calendrier au-dessus du résumé.
+    Above,
+    /// En-tête haut : calendrier sous le résumé.
+    Below,
+}
+
+fn now_button(ui: &mut egui::Ui, observation: &mut Observation) {
+    if ui
         .add(
             egui::Button::new(egui::RichText::new("Maintenant").color(LABEL).size(14.0))
                 .fill(PILL)
@@ -320,10 +368,37 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     {
         observation.when = state::truncate_minute(Local::now());
     }
-    // Dans un layout RTL, ajouter Minute puis Heure pour lire Heure | Minute.
-    time_fields_rtl(&mut right, observation);
-    right.add_space(10.0);
-    right.label(egui::RichText::new("Date").size(16.0).color(TITLE));
+}
+
+fn apply_time_fields(observation: &mut Observation, hour: u32, minute: u32, before: (u32, u32)) {
+    if (hour, minute) != before {
+        observation.when = state::with_civil(
+            observation.when,
+            observation.when.year(),
+            observation.when.month(),
+            observation.when.day(),
+            hour,
+            minute,
+        );
+    }
+}
+
+fn time_fields_ltr(ui: &mut egui::Ui, observation: &mut Observation) {
+    let mut hour = observation.when.hour();
+    let mut minute = observation.when.minute();
+    let before = (hour, minute);
+
+    ui.label(egui::RichText::new("Heure").color(LABEL));
+    ui.add(egui::DragValue::new(&mut hour).range(0u32..=23).speed(0.2));
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Minute").color(LABEL));
+    ui.add(
+        egui::DragValue::new(&mut minute)
+            .range(0u32..=59)
+            .speed(0.2),
+    );
+
+    apply_time_fields(observation, hour, minute, before);
 }
 
 fn time_fields_rtl(ui: &mut egui::Ui, observation: &mut Observation) {
@@ -342,19 +417,14 @@ fn time_fields_rtl(ui: &mut egui::Ui, observation: &mut Observation) {
     ui.add(egui::DragValue::new(&mut hour).range(0u32..=23).speed(0.2));
     ui.label(egui::RichText::new("Heure").color(LABEL));
 
-    if (hour, minute) != before {
-        observation.when = state::with_civil(
-            observation.when,
-            observation.when.year(),
-            observation.when.month(),
-            observation.when.day(),
-            hour,
-            minute,
-        );
-    }
+    apply_time_fields(observation, hour, minute, before);
 }
 
-fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
+fn date_summary(
+    ui: &mut egui::Ui,
+    observation: &mut Observation,
+    placement: CalendarPlacement,
+) {
     let cal_id = ui.make_persistent_id("animation-calendar");
     let mut cal = ui.ctx().data_mut(|data| {
         data.get_persisted::<CalendarUi>(cal_id)
@@ -366,25 +436,28 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
         "Heure locale  ·  UTC : {}",
         state::format_utc(observation.when)
     );
-    let desired = egui::vec2(268.0, 48.0);
+    let local_font = egui::FontId::proportional(18.0);
+    let utc_font = egui::FontId::proportional(12.0);
+    let local_galley = ui.painter().layout_no_wrap(local, local_font, TITLE);
+    let utc_galley = ui.painter().layout_no_wrap(utc, utc_font, MUTED);
+    let desired = egui::vec2(
+        local_galley.size().x.max(utc_galley.size().x) + 4.0,
+        48.0,
+    );
     let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
     response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Double-cliquez pour changer la date");
 
     let painter = ui.painter_at(rect);
-    painter.text(
-        egui::pos2(rect.right(), rect.top() + 4.0),
-        egui::Align2::RIGHT_TOP,
-        local,
-        egui::FontId::proportional(18.0),
+    painter.galley(
+        egui::pos2(rect.right() - local_galley.size().x, rect.top() + 4.0),
+        local_galley,
         TITLE,
     );
-    painter.text(
-        egui::pos2(rect.right(), rect.top() + 26.0),
-        egui::Align2::RIGHT_TOP,
-        utc,
-        egui::FontId::proportional(12.0),
+    painter.galley(
+        egui::pos2(rect.right() - utc_galley.size().x, rect.top() + 26.0),
+        utc_galley,
         MUTED,
     );
 
@@ -397,7 +470,7 @@ fn date_summary(ui: &mut egui::Ui, observation: &mut Observation) {
     }
 
     if cal.open {
-        calendar_popup(ui, &response, observation, &mut cal);
+        calendar_popup(ui, &response, observation, &mut cal, placement);
     }
 
     ui.ctx().data_mut(|data| data.insert_persisted(cal_id, cal));
@@ -408,6 +481,7 @@ fn calendar_popup(
     anchor: &egui::Response,
     observation: &mut Observation,
     cal: &mut CalendarUi,
+    placement: CalendarPlacement,
 ) {
     let popup_id = ui.make_persistent_id("animation-calendar-popup");
     let draft_id = ui.make_persistent_id("animation-calendar-draft");
@@ -416,13 +490,21 @@ fn calendar_popup(
     let mut nav = 0i32;
     let mut apply_draft = false;
 
+    let (pos, pivot) = match placement {
+        CalendarPlacement::Above => (
+            egui::pos2(anchor.rect.right() - 260.0, anchor.rect.top() - 8.0),
+            egui::Align2::LEFT_BOTTOM,
+        ),
+        CalendarPlacement::Below => (
+            egui::pos2(anchor.rect.right() - 260.0, anchor.rect.bottom() + 8.0),
+            egui::Align2::LEFT_TOP,
+        ),
+    };
+
     let area = egui::Area::new(popup_id)
         .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(
-            anchor.rect.right() - 260.0,
-            anchor.rect.top() - 8.0,
-        ))
-        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(pos)
+        .pivot(pivot)
         .constrain(true)
         .show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style())

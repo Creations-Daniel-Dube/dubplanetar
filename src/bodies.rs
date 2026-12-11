@@ -110,9 +110,9 @@ impl Body {
     }
 
     /// Anneaux en rayons équatoriaux. La division de Cassini est le trou entre B et A.
+    /// Jupiter n'en a pas : trop ténus pour être autre chose que deux traits noirs.
     pub fn ring_zones(self) -> &'static [RingZone] {
         match self {
-            Body::Jupiter => &JUPITER_RINGS,
             Body::Saturn => &SATURN_RINGS,
             Body::Uranus => &URANUS_RINGS,
             Body::Neptune => &NEPTUNE_RINGS,
@@ -132,15 +132,6 @@ pub struct RingZone {
     pub outer: f64,
     pub brightness: f64,
 }
-
-/// Anneau principal de Jupiter, en rayons équatoriaux.
-/// Quasi invisible en vrai (profondeur optique ~ 10⁻⁶) : l'éclat est relevé
-/// juste assez pour qu'on le devine.
-const JUPITER_RINGS: [RingZone; 1] = [RingZone {
-    inner: 1.40,
-    outer: 1.80,
-    brightness: 0.07,
-}];
 
 /// Rayons des anneaux de Saturne (C, B, A) rapportés au rayon équatorial 60 268 km.
 const SATURN_RINGS: [RingZone; 3] = [

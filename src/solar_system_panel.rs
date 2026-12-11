@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
 //! Système solaire en vue 3D projetée (egui), à la date partagée.
 //! Soleil = étoile lumineuse ; planètes = disques texturés éclairés par le Soleil.
@@ -23,6 +23,7 @@ use crate::comet_view_window::CometViewWindow;
 use crate::ephemeris::{self, Orientation, Vec3};
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
+use crate::star_catalog;
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
 use crate::vision;
 
@@ -541,6 +542,11 @@ impl Panel for SolarSystemPanel {
 
         let clip = painter.with_clip_rect(room);
         clip.rect_filled(room, 0.0, egui::Color32::BLACK);
+        // Skybox : à l'intérieur de la sphère céleste, regard = cam.look (yaw/pitch).
+        let right_eq = ephemeris::ecliptic_to_equatorial(cam.right);
+        let up_eq = ephemeris::ecliptic_to_equatorial(cam.up);
+        let look_eq = ephemeris::ecliptic_to_equatorial(cam.look);
+        star_catalog::paint_sky_sphere(&clip, room, right_eq, up_eq, look_eq, 8.0);
 
         let mag_limit = f64::from(self.comet_mag_limit);
         if self.show_orbits {

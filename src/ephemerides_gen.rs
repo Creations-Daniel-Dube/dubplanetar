@@ -15,6 +15,7 @@ use crate::comet_ephemeris;
 use crate::ephemeris::{self, Vec3};
 use crate::geolocation::ObserverSite;
 use crate::satellites;
+use crate::star_catalog::{self, Star};
 
 const EARTH_RADIUS_KM: f64 = 6_378.1;
 const MOON_RADIUS_KM: f64 = 1_737.4;
@@ -88,6 +89,24 @@ pub struct OccultationEvent {
     pub alt_b_deg: f64,
 }
 
+#[derive(Clone, Debug)]
+pub struct LunarStarOccultationEvent {
+    /// Immersion (limbe) — début de l'occultation.
+    pub immersion_local: DateTime<Local>,
+    pub star_hip: Option<u32>,
+    pub star_mag: f32,
+    pub star_ra: f64,
+    pub star_dec: f64,
+    pub star_bv: Option<f32>,
+    /// Séparation angulaire au plus près (″).
+    pub sep_arcsec: f64,
+    /// Rayon apparent de la Lune à l'immersion (″).
+    #[allow(dead_code)]
+    pub moon_radius_arcsec: f64,
+    pub alt_moon_deg: f64,
+    pub alt_star_deg: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EphemeridesTables {
     pub lunar: Vec<LunarEclipseEvent>,
@@ -97,6 +116,7 @@ pub struct EphemeridesTables {
     pub moon_conjunctions: Vec<ConjunctionEvent>,
     pub planet_conjunctions: Vec<ConjunctionEvent>,
     pub occultations: Vec<OccultationEvent>,
+    pub lunar_star_occultations: Vec<LunarStarOccultationEvent>,
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +165,9 @@ pub fn start_generation(
         let occultations =
             occultations_from_conjunctions(&moon_conjunctions, &planet_conjunctions);
 
+        set_status(&store, GenStatus::Loading("occultations Lune–étoiles…"));
+        let lunar_star_occultations = lunar_star_occultations(jd0, jd1, &site);
+
         set_status(&store, GenStatus::Loading("comètes…"));
         let comets = wait_bright_comets(&comet_store, jd0, jd1, &site);
 
@@ -158,6 +181,7 @@ pub fn start_generation(
                 moon_conjunctions,
                 planet_conjunctions,
                 occultations,
+                lunar_star_occultations,
             }),
         );
     });
@@ -538,6 +562,8 @@ pub struct SolarDiscView {
     pub north_arcsec: f64,
     pub sun_diameter_arcsec: f64,
     pub moon_diameter_arcsec: f64,
+    /// Direction Soleil (équatorial J2000 unitaire) — centre du champ.
+    pub los: Vec3,
 }
 
 pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
@@ -570,6 +596,7 @@ pub fn solar_disc_view(jd: f64, site: &ObserverSite) -> Option<SolarDiscView> {
         north_arcsec: north_as,
         sun_diameter_arcsec: sun_r * 2.0,
         moon_diameter_arcsec: moon_r * 2.0,
+        los: sun_dir,
     })
 }
 
@@ -584,6 +611,8 @@ pub struct PairSkyView {
     pub diam_b_arcsec: f64,
     pub alt_a_deg: f64,
     pub alt_b_deg: f64,
+    /// Direction du corps A (équatorial J2000 unitaire) — centre du champ.
+    pub los: Vec3,
 }
 
 /// Plan ciel tangent en A : nord / est en ″, diamètres apparents, altitudes.
@@ -619,6 +648,7 @@ pub fn pair_sky_view(
         diam_b_arcsec: r_b * 2.0,
         alt_a_deg: altitude_deg(ra_a, dec_a, jd, site),
         alt_b_deg: altitude_deg(ra_b, dec_b, jd, site),
+        los: dir_a,
     })
 }
 
@@ -863,6 +893,235 @@ fn conjunction_as_occultation(
     })
 }
 
+// ── Occultations Lune – étoiles (mag ≤ 4) ───────────────────────────────────
+
+const STAR_OCC_MAG_LIMIT: f32 = 4.0;
+/// Marge autour du limbe pour détecter un minimum candidat (°).
+const STAR_OCC_CANDIDATE_DEG: f64 = 0.6;
+
+#[derive(Clone, Copy)]
+struct MoonSample {
+    jd: f64,
+    ra: f64,
+    dec: f64,
+}
+
+fn lunar_star_occultations(
+    jd0: f64,
+    jd1: f64,
+    site: &ObserverSite,
+) -> Vec<LunarStarOccultationEvent> {
+    let step = 2.0 / 24.0; // 2 h — Lune ~13°/j
+    let moon_track = sample_moon_track(jd0, jd1, step, site);
+    if moon_track.len() < 3 {
+        return Vec::new();
+    }
+
+    let stars: Vec<&Star> = star_catalog::stars_brighter_than(STAR_OCC_MAG_LIMIT).collect();
+    let mut events: Vec<LunarStarOccultationEvent> = stars
+        .into_par_iter()
+        .flat_map(|star| occultations_for_star(jd0, jd1, &moon_track, step, site, star))
+        .collect();
+
+    events.sort_by(|a, b| {
+        a.immersion_local
+            .partial_cmp(&b.immersion_local)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    events
+}
+
+fn sample_moon_track(
+    jd0: f64,
+    jd1: f64,
+    step: f64,
+    site: &ObserverSite,
+) -> Vec<MoonSample> {
+    let n = ((jd1 - jd0) / step).ceil() as usize;
+    let mut track: Vec<MoonSample> = (0..=n)
+        .into_par_iter()
+        .filter_map(|i| {
+            let jd = (jd0 + i as f64 * step).min(jd1);
+            let (ra, dec, _) = topocentric_body(jd, site, Body::Moon)?;
+            Some(MoonSample { jd, ra, dec })
+        })
+        .collect();
+    track.sort_by(|a, b| a.jd.partial_cmp(&b.jd).unwrap_or(std::cmp::Ordering::Equal));
+    track
+}
+
+fn occultations_for_star(
+    jd0: f64,
+    jd1: f64,
+    moon_track: &[MoonSample],
+    coarse_step: f64,
+    site: &ObserverSite,
+    star: &Star,
+) -> Vec<LunarStarOccultationEvent> {
+    let samples: Vec<(f64, f64)> = moon_track
+        .iter()
+        .map(|m| {
+            let sep = angular_sep_deg(m.ra, m.dec, star.ra, star.dec);
+            (m.jd, sep)
+        })
+        .collect();
+
+    let mut events = Vec::new();
+    for jd_coarse in local_minima_jd(&samples) {
+        let Some(moon_at) = moon_track
+            .iter()
+            .min_by(|a, b| {
+                (a.jd - jd_coarse)
+                    .abs()
+                    .partial_cmp(&(b.jd - jd_coarse).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        else {
+            continue;
+        };
+        // Hors limbe même avec marge : pas d'occultation.
+        let sep_coarse = angular_sep_deg(moon_at.ra, moon_at.dec, star.ra, star.dec);
+        if sep_coarse > STAR_OCC_CANDIDATE_DEG {
+            continue;
+        }
+
+        let (jd_min, sep_deg) =
+            refine_moon_star_minimum(jd_coarse, coarse_step, site, star);
+        if jd_min < jd0 || jd_min > jd1 {
+            continue;
+        }
+        let moon_r = ephemeris::appearance(Body::Moon, jd_min).eq_diameter_arcsec * 0.5;
+        let sep_arcsec = sep_deg * 3600.0;
+        if sep_arcsec >= moon_r {
+            continue;
+        }
+
+        let Some(jd_imm) = find_immersion(jd_min, moon_r, site, star, coarse_step) else {
+            continue;
+        };
+        if jd_imm < jd0 || jd_imm > jd1 {
+            continue;
+        }
+        // Immersion au-dessus de l'horizon.
+        let Some((ra_i, dec_i, _)) = topocentric_body(jd_imm, site, Body::Moon) else {
+            continue;
+        };
+        let alt_moon_i = altitude_deg(ra_i, dec_i, jd_imm, site);
+        let alt_star_i = altitude_deg(star.ra, star.dec, jd_imm, site);
+        if alt_moon_i < HORIZON_DEG || alt_star_i < HORIZON_DEG {
+            continue;
+        }
+
+        let Some(immersion_local) = jd_to_local(jd_imm) else {
+            continue;
+        };
+        if events.last().is_some_and(|prev: &LunarStarOccultationEvent| {
+            (jd_imm - local_to_jd(prev.immersion_local)).abs() < 0.4
+                && prev.star_hip == star.hip
+        }) {
+            continue;
+        }
+
+        events.push(LunarStarOccultationEvent {
+            immersion_local,
+            star_hip: star.hip,
+            star_mag: star.mag,
+            star_ra: star.ra,
+            star_dec: star.dec,
+            star_bv: star.bv,
+            sep_arcsec,
+            moon_radius_arcsec: moon_r,
+            alt_moon_deg: alt_moon_i,
+            alt_star_deg: alt_star_i,
+        });
+    }
+    events
+}
+
+fn refine_moon_star_minimum(
+    jd_coarse: f64,
+    coarse_step: f64,
+    site: &ObserverSite,
+    star: &Star,
+) -> (f64, f64) {
+    let sep = |jd: f64| -> f64 {
+        topocentric_body(jd, site, Body::Moon)
+            .map(|(ra, dec, _)| angular_sep_deg(ra, dec, star.ra, star.dec))
+            .unwrap_or(f64::MAX)
+    };
+    let half = coarse_step * 0.55;
+    let mut best_t = jd_coarse;
+    let mut best = sep(jd_coarse);
+
+    let fine = 5.0 / 1440.0;
+    let n = (half / fine).ceil() as i32;
+    for i in -n..=n {
+        let cand = jd_coarse + f64::from(i) * fine;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+    for i in -10..=10 {
+        let cand = best_t + f64::from(i) * 0.5 / 1440.0;
+        let s = sep(cand);
+        if s < best {
+            best = s;
+            best_t = cand;
+        }
+    }
+    (best_t, best)
+}
+
+/// Premier instant avant le minimum où la séparation ≈ rayon lunaire (limbe).
+fn find_immersion(
+    jd_min: f64,
+    moon_r_arcsec: f64,
+    site: &ObserverSite,
+    star: &Star,
+    coarse_step: f64,
+) -> Option<f64> {
+    let target = moon_r_arcsec / 3600.0;
+    let sep = |jd: f64| -> f64 {
+        topocentric_body(jd, site, Body::Moon)
+            .map(|(ra, dec, _)| angular_sep_deg(ra, dec, star.ra, star.dec))
+            .unwrap_or(f64::MAX)
+    };
+
+    // Remonter jusqu'à un point hors du disque (sep ≥ rayon).
+    let probe = 2.0 / 1440.0;
+    let mut outside = None;
+    let mut t = jd_min - probe;
+    while t >= jd_min - coarse_step {
+        if sep(t) >= target {
+            outside = Some(t);
+            break;
+        }
+        t -= probe;
+    }
+    let mut lo = outside?;
+    let mut hi = (lo + probe).min(jd_min);
+    // S'assurer que hi est bien à l'intérieur.
+    if sep(hi) >= target {
+        hi = jd_min;
+        if sep(hi) >= target {
+            return None;
+        }
+    }
+
+    // Dichotomie jusqu'à ~1 s : lo hors limbe, hi dedans.
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if sep(mid) >= target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
 fn pair_conjunctions(
     jd0: f64,
     jd1: f64,
@@ -1007,6 +1266,12 @@ fn apparent_radii_arcsec(jd: f64, body_a: Body, body_b: Body) -> Option<(f64, f6
         Some(app.eq_diameter_arcsec * 0.5)
     };
     Some((r(body_a)?, r(body_b)?))
+}
+
+/// Direction topocentrique de la Lune (équatorial J2000 unitaire) — fond d'étoiles page Lune.
+pub fn topocentric_moon_dir(jd: f64, site: &ObserverSite) -> Option<Vec3> {
+    let (ra, dec, _) = topocentric_body(jd, site, Body::Moon)?;
+    Some(ra_dec_unit(ra, dec))
 }
 
 /// RA/Dec topocentriques J2000 et distance (km).
@@ -1389,6 +1654,37 @@ mod tests {
         assert!(
             dur_s >= 90,
             "durée totalité trop courte: {dur_s}s (attendu ~2–3 min)"
+        );
+    }
+
+    #[test]
+    fn lunar_star_occultations_year_finishes() {
+        let site = ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        };
+        let jd0 = 2_460_500.5;
+        let start = Instant::now();
+        let events = lunar_star_occultations(jd0, jd0 + 365.0, &site);
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(
+            elapsed < 90.0,
+            "trop lent : {elapsed:.1}s ({} événements)",
+            events.len()
+        );
+        eprintln!(
+            "occultations Lune–étoiles={} en {elapsed:.1}s",
+            events.len()
+        );
+        assert!(events.iter().all(|e| e.star_mag <= STAR_OCC_MAG_LIMIT));
+        assert!(events.iter().all(|e| e.sep_arcsec < e.moon_radius_arcsec));
+        assert!(
+            events
+                .iter()
+                .all(|e| e.alt_moon_deg >= HORIZON_DEG && e.alt_star_deg >= HORIZON_DEG)
         );
     }
 
