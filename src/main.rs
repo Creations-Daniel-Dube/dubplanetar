@@ -53,6 +53,8 @@ use state::{Observation, Viewpoint};
 use std::sync::{Arc, Mutex};
 
 const TITLE: &str = concat!("dubPlanetar v", env!("CARGO_PKG_VERSION"));
+/// Manuel illustré publié par GitHub Pages depuis la branche `main`.
+const MANUAL_URL: &str = "https://creations-daniel-dube.github.io/dubplanetar/documentation/";
 const FOOTER_DIM: Color32 = Color32::from_rgb(150, 160, 175);
 const FOOTER_LABEL: Color32 = Color32::from_rgb(220, 228, 236);
 const FOOTER_TITLE: Color32 = Color32::from_rgb(40, 220, 80);
@@ -100,6 +102,7 @@ struct DubPlanetar {
     current: usize,
     geo: GeoStore,
     location_window_open: bool,
+    manual_open_failed: bool,
     awaiting_ip: bool,
     draft_lat: f64,
     draft_lon: f64,
@@ -140,6 +143,7 @@ impl DubPlanetar {
             current: 0,
             geo,
             location_window_open: false,
+            manual_open_failed: false,
             awaiting_ip: false,
             draft_lat: 0.0,
             draft_lon: 0.0,
@@ -456,6 +460,7 @@ impl eframe::App for DubPlanetar {
             .collect();
         let mut current = self.current;
         let mut open_location = false;
+        let mut manual_open_failed = self.manual_open_failed;
         egui::Panel::left("menu")
             .exact_size(248.0)
             .resizable(false)
@@ -466,9 +471,11 @@ impl eframe::App for DubPlanetar {
                     &mut current,
                     &self.geo,
                     &mut open_location,
+                    &mut manual_open_failed,
                 );
             });
         self.current = current;
+        self.manual_open_failed = manual_open_failed;
         if open_location {
             self.seed_draft_from_geo();
             self.location_window_open = true;
@@ -538,6 +545,7 @@ fn menu(
     current: &mut usize,
     geo: &GeoStore,
     open_location: &mut bool,
+    manual_open_failed: &mut bool,
 ) {
     const FOOTER_HEIGHT: f32 = 132.0;
     let panel = ui.max_rect();
@@ -570,6 +578,8 @@ fn menu(
         });
         nav.add_space(4.0);
     }
+
+    show_manual_button(&mut nav, manual_open_failed);
 
     let mut footer = ui.new_child(
         egui::UiBuilder::new()
@@ -606,6 +616,63 @@ fn menu(
         .clicked()
     {
         *open_location = true;
+    }
+}
+
+fn show_manual_button(nav: &mut egui::Ui, manual_open_failed: &mut bool) {
+    const BUTTON: egui::Vec2 = egui::vec2(108.0, 56.0);
+    nav.add_space(8.0);
+    let leftover = nav.available_height();
+    if leftover > BUTTON.y + 16.0 {
+        nav.add_space(((leftover - BUTTON.y) * 0.62).max(8.0));
+    }
+    nav.vertical_centered(|ui| {
+        let response = ui
+            .add_sized(
+                BUTTON,
+                egui::Button::new(
+                    egui::RichText::new("?")
+                        .color(Color32::from_rgb(255, 214, 32))
+                        .size(34.0)
+                        .strong(),
+                )
+                .fill(Color32::from_rgb(112, 16, 16))
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(8.0),
+            )
+            .on_hover_text("Manuel de l'utilisateur");
+        if response.clicked() {
+            *manual_open_failed = !open_manual();
+        }
+        if *manual_open_failed {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Manuel indisponible")
+                    .color(FOOTER_WARN)
+                    .size(13.0),
+            );
+        }
+    });
+}
+
+/// Ouvre le manuel dans le navigateur par défaut.
+fn open_manual() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("explorer")
+            .arg(MANUAL_URL)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(MANUAL_URL)
+            .spawn()
+            .is_ok()
     }
 }
 
