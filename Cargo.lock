@@ -836,12 +836,13 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dubPlanetar"
-version = "1.6.20261220"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "csv",
  "eframe",
  "egui",
+ "egui-wgpu",
  "egui_plot",
  "image",
  "postcard",
