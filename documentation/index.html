@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dubPlanetar — Manuel de l'utilisateur</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <nav class="toc" aria-label="Sommaire">
+      <a class="brand" href="#haut">dubPlanetar</a>
+      <div class="ver">Manuel · version 2.0.6</div>
+      <ol>
+        <li><a href="#demarrage">1. Démarrage</a></li>
+        <li><a href="#premier">2. Premier parcours</a></li>
+        <li><a href="#menu">3. Menu et position</a></li>
+        <li><a href="#vision">4. Vision réelle</a></li>
+        <li><a href="#horloge">5. Date, heure, animation</a></li>
+        <li><a href="#solaire">6. Système Solaire</a></li>
+        <li><a href="#terre-lune">7. Système Terre-Lune</a></li>
+        <li><a href="#planetes">8. Planètes à l'échelle</a></li>
+        <li><a href="#lune">9. Lune</a></li>
+        <li><a href="#soleil">10. Soleil</a></li>
+        <li><a href="#ephemerides">11. Éphémérides</a></li>
+        <li><a href="#aurores">12. Aurores boréales</a></li>
+        <li><a href="#images">13. Images optionnelles</a></li>
+        <li><a href="#limites">14. Limites</a></li>
+        <li><a href="#sources">15. Sources</a></li>
+      </ol>
+    </nav>
+
+    <main id="haut">
+      <header class="hero">
+        <p class="kicker">Manuel de l'utilisateur</p>
+        <h1>Voir le ciel tel qu'il se présente au télescope</h1>
+        <p class="lead">dubPlanetar montre les planètes, la Lune et le Soleil avec leurs vraies tailles angulaires et, pour les planètes et la Lune, leur phase à l'instant choisi. Ce manuel décrit chaque écran, les gestes de la souris et un parcours de première utilisation. Les captures ont été faites le 12 décembre 2026, depuis Val-d'Or.</p>
+      </header>
+
+      <section id="demarrage">
+        <h2>1. Démarrage</h2>
+        <p>Lancez <strong>dubPlanetar</strong>. La fenêtre s'ouvre agrandie. Le menu occupe la colonne de gauche ; la vue occupe le reste. Au premier démarrage, l'écran <strong>Système Solaire</strong> s'affiche avec la date et l'heure actuelles, arrondies à la minute.</p>
+        <p>La <strong>position observateur</strong> apparaît en bas du menu. Au lancement, le logiciel tente une géolocalisation IP, conservée dans <code>%LOCALAPPDATA%/dubPlanetar/</code> pendant 7 jours. Cette position sert aux tables d'<strong>Éphémérides</strong>, au fond d'étoiles de la <strong>Lune</strong>, et aux autres calculs liés au site. Les <strong>Aurores Boréales</strong> utilisent toujours la position IP de l'ordinateur, même si vous avez saisi des coordonnées à la main.</p>
+        <figure>
+          <img src="captures/01-systeme-solaire.png" alt="Écran d'ouverture Système Solaire, 12 décembre 2026">
+          <figcaption><b>Figure 1.</b> Ouverture : menu à gauche, carte du Système solaire, bandeau d'animation en bas. La position observateur est sous le menu.</figcaption>
+        </figure>
+        <div class="note"><strong>Fenêtre.</strong> La taille minimale est d'environ 1780 × 890. Les tableaux d'éphémérides et les graphiques d'aurores demandent cette largeur pour rester lisibles.</div>
+      </section>
+
+      <section id="premier">
+        <h2>2. Premier parcours</h2>
+        <ol class="steps">
+          <li>Vérifiez <strong>Position observateur</strong>. Si la ville est fausse, cliquez <strong>Modifier…</strong>.</li>
+          <li>Restez sur <strong>Système Solaire</strong>. Molette pour zoomer, bouton droit pour tourner, bouton gauche pour déplacer. Cliquez une planète : une fenêtre montre comment la Terre la voit.</li>
+          <li>Ouvrez <strong>Système Terre-Lune</strong>. Zoomez jusqu'à la Terre, cliquez un satellite.</li>
+          <li>Dans le bandeau du bas, changez <strong>Heure</strong> et <strong>Minute</strong>, ou cliquez <strong>Maintenant</strong>. Double-cliquez la ligne verte pour le calendrier.</li>
+          <li>Ouvrez <strong>Planètes à l'échelle</strong> pour comparer diamètres et phases. Double-cliquez Jupiter pour ses satellites.</li>
+          <li>Ouvrez <strong>Lune</strong>, puis <strong>Soleil</strong>. Sur ces deux écrans, la molette grossit le disque et le glisser le déplace.</li>
+          <li>Ouvrez <strong>Éphémérides</strong>. Cliquez une date soulignée pour animer l'événement.</li>
+          <li>Ouvrez <strong>Aurores Boréales</strong> pour le Kp, le vent solaire et les prévisions du site IP.</li>
+          <li>Cochez <strong>Vision réelle des objets</strong> pour une luminosité proche de l'oculaire. Cochez <strong>Nord vers le bas</strong> si vous observez dans un télescope inverseur.</li>
+        </ol>
+      </section>
+
+      <section id="menu">
+        <h2>3. Menu et position</h2>
+        <table>
+          <thead><tr><th>Bouton</th><th>Rôle</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Système Solaire</strong></td><td>Carte 3D : Soleil, planètes et comètes.</td></tr>
+            <tr><td><strong>Système Terre-Lune</strong></td><td>Terre, Lune et satellites artificiels, vue géocentrique.</td></tr>
+            <tr><td><strong>Planètes à l'échelle</strong></td><td>Mercure à Neptune sur une même échelle en secondes d'arc.</td></tr>
+            <tr><td><strong>Lune</strong></td><td>La Lune seule, en grand, avec le fond d'étoiles.</td></tr>
+            <tr><td><strong>Soleil</strong></td><td>Le Soleil à l'heure de l'ordinateur, avec filtres.</td></tr>
+            <tr><td><strong>Éphémérides</strong></td><td>Tables de 365 jours, visibles depuis vos coordonnées.</td></tr>
+            <tr><td><strong>Aurores Boréales</strong></td><td>Conditions et prévisions pour le site IP.</td></tr>
+          </tbody>
+        </table>
+        <p>En bas du menu, <strong>Position observateur</strong> affiche la ville, ou « Position manuelle », et les coordonnées. <strong>Modifier…</strong> ouvre la fenêtre <strong>Emplacement</strong>.</p>
+        <figure class="tight">
+          <img src="captures/02-emplacement-fenetre.png" alt="Fenêtre Emplacement avec la carte du monde et le point rouge">
+          <figcaption><b>Figure 2.</b> Emplacement. Le point rouge est le site. Latitude et longitude ont quatre décimales.</figcaption>
+        </figure>
+        <div class="gesture"><strong>Gestes sur la carte.</strong> Molette : zoom, jusqu'à ×16. Glisser : déplacer la carte. Clic : poser le point rouge. Les boutons <strong>−</strong>, <strong>+</strong> et <strong>Vue entière</strong> font la même chose au clavier de la souris.</div>
+        <ul class="plain">
+          <li><strong>Latitude</strong> de −90° à +90°, <strong>Longitude</strong> de −180° à +180°.</li>
+          <li><strong>Appliquer</strong> enregistre la position manuelle.</li>
+          <li><strong>Géolocalisation IP</strong> relance une recherche réseau.</li>
+          <li>La croix ou <kbd>Échap</kbd> ferment la fenêtre.</li>
+        </ul>
+      </section>
+
+      <section id="vision">
+        <h2>4. Vision réelle des objets</h2>
+        <p>La case est en haut de chaque écran, sauf <strong>Aurores Boréales</strong>, où elle reste inactive. Elle est aussi dans les fenêtres de détail et de satellites. Décochée, les disques restent éclairés pour montrer le détail : phase, cartes, relief.</p>
+        <p>Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm. Mercure et Vénus deviennent un reflet : disque blanc, halo large, limbe fondu. Mars reste rosée. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers restent lisibles. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît : ce n'est pas de la lumière.</p>
+        <p>Le fond derrière chaque disque imite le ciel terrestre à 45° N. Loin du Soleil, la nuit, il est presque noir. Près du Soleil, ou en plein jour, il devient clair. Depuis une autre planète, ce ciel ne s'applique pas. La Lune reste vue de la Terre.</p>
+        <p>Sur <strong>Soleil</strong>, la Vision réelle montre un disque aveuglant dans un ciel paysage d'environ 55°, avec une bande d'horizon. Depuis la Terre ou Mars, le ciel prend une teinte diurne. Depuis les autres planètes, le fond reste sombre.</p>
+        <div class="warn"><strong>Case inactive.</strong> Un filtre solaire autre que <strong>Lumière visible</strong> désactive la Vision réelle. Elle est aussi désactivée sur <strong>Aurores Boréales</strong>.</div>
+        <div class="pair">
+          <figure>
+            <img src="captures/08-planetes.png" alt="Planètes à l'échelle, Vision réelle décochée">
+            <figcaption><b>Figure 3.</b> Vision réelle décochée : les disques restent assez clairs pour lire les cartes.</figcaption>
+          </figure>
+          <figure>
+            <img src="captures/10-planetes-vision.png" alt="Planètes à l'échelle, Vision réelle cochée">
+            <figcaption><b>Figure 4.</b> Vision réelle cochée : Vénus éblouit, Jupiter et Saturne restent très lumineux.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="horloge">
+        <h2>5. Date, heure et animation</h2>
+        <p>Le bandeau du bas est l'horloge commune de <strong>Système Solaire</strong>, <strong>Système Terre-Lune</strong>, <strong>Planètes à l'échelle</strong> et <strong>Lune</strong>. Ce que vous y réglez s'applique à ces quatre vues, et sert de départ aux tables d'<strong>Éphémérides</strong>. <strong>Soleil</strong> ne suit pas cette horloge : il reste à l'heure de l'ordinateur. <strong>Aurores Boréales</strong> ne l'utilise pas non plus.</p>
+        <h3>À droite : la date</h3>
+        <ul class="plain">
+          <li><strong>Heure</strong> de 0 à 23, <strong>Minute</strong> de 0 à 59.</li>
+          <li><strong>Maintenant</strong> revient à la date et à l'heure locales, minute tronquée.</li>
+          <li>La ligne verte rappelle l'heure locale et l'équivalent UTC.</li>
+          <li>Double-cliquez cette ligne pour ouvrir le calendrier.</li>
+        </ul>
+        <figure class="tight">
+          <img src="captures/03-calendrier-fenetre.png" alt="Calendrier de décembre 2026 ouvert depuis la ligne de date">
+          <figcaption><b>Figure 5.</b> Calendrier. Le jour courant est en vert. Les flèches changent de mois. Le champ accepte une date AAAA-MM-JJ ; <strong>OK</strong> ou <kbd>Entrée</kbd> valident.</figcaption>
+        </figure>
+        <p>Le calendrier va de l'an <strong>−100</strong> à l'an <strong>2500</strong>. Les zéros sont optionnels, une année négative est possible. Un jour invalide est ajusté automatiquement.</p>
+        <h3>À gauche : l'animation</h3>
+        <ul class="plain">
+          <li><strong>Reculer</strong> recule, <strong>− 1 fois</strong> recule d'un seul saut, <strong>Lecture</strong> avance, <strong>+ 1 fois</strong> avance d'un seul saut, <strong>Arrêt</strong> fige l'instant dès le premier clic. Le sens en cours est en vert.</li>
+          <li>Le premier pas part tout de suite, puis un pas toutes les 0,7 s, une fois l'image affichée.</li>
+          <li>Pendant la préparation, <strong>Génération en cours...</strong> s'affiche au centre. L'image précédente reste visible. Arrêt, le menu et la date restent utilisables.</li>
+          <li><strong>Saut</strong> : minutes de 1 à 60, heures de 1 à 24, jours de 1 à 365, mois de 1 à 12, années de 1 à 10. Sur <strong>Système Terre-Lune</strong>, l'unité <strong>Secondes</strong>, de 1 à 60, est aussi proposée. Le saut d'ouverture est de 1 jour.</li>
+          <li>Un saut en jours, mois ou années ne change pas l'heure ni la minute. Un 31 ramené dans un mois plus court tombe sur le dernier jour de ce mois.</li>
+          <li>La lecture s'arrête à l'an −100 et à l'an 2500.</li>
+        </ul>
+        <p>Changer d'onglet n'arrête pas la lecture. <strong>Soleil</strong>, <strong>Éphémérides</strong> et <strong>Aurores Boréales</strong> n'ont pas ce bandeau. Éphémérides reprend seulement Date, Heure, Minute et Maintenant.</p>
+      </section>
+
+      <section id="solaire">
+        <h2>6. Système Solaire</h2>
+        <p>Vue 3D à l'instant choisi : Soleil au centre, planètes texturées et éclairées, comètes avec noyau et queues, étiquettes en français, fond d'étoiles du catalogue HYG jusqu'à la magnitude 8.</p>
+        <figure>
+          <img src="captures/01-systeme-solaire.png" alt="Carte 3D du Système solaire avec orbites et étiquettes">
+          <figcaption><b>Figure 6.</b> Système Solaire. Cases d'affichage, curseurs, recherche de comète, barre d'échelle en unités astronomiques.</figcaption>
+        </figure>
+        <div class="gesture">
+          <strong>Gestes.</strong>
+          Molette : zoom.
+          Bouton droit + glisser : rotation.
+          Bouton gauche + glisser : déplacement.
+          Clic sans glisser sur une planète : fenêtre « vue depuis la Terre ».
+          Clic sur une comète : fenêtre de détail.
+          <strong>Grossissement par défaut</strong> retrouve le cadrage, le déplacement et l'orientation d'ouverture, vue polaire de l'écliptique.
+        </div>
+        <h3>Comètes</h3>
+        <p>Au démarrage, un fil d'arrière-plan charge le catalogue MPC <code>AllCometEls.txt</code>, rafraîchi s'il a plus de 7 jours. Sur cette carte, seules les comètes dont le périhélie tombe dans la fenêtre de −3 mois à +12 mois autour de la date, ou encore proches du Soleil (distance ≤ 8 UA), sont dessinées. Les fragments SOHO sont exclus. Le curseur de magnitude et la case <strong>Comète périodique</strong> filtrent encore : décochée, les périodiques restent masquées. Un bandeau jaune <strong>Traitement des comètes en cours...</strong> reste tant que le catalogue n'est pas prêt.</p>
+        <p>En haut au centre, la recherche porte sur le catalogue hors SOHO, périhélie entre les années −100 et 2500. Tapez un nom ou une désignation, triez par <strong>Nom</strong> ou par <strong>Périhélie</strong>, puis choisissez une entrée. La date passe au jour du périhélie, l'animation s'arrête, et la vue se centre sur la comète. La comète choisie reste dessinée même hors du filtre habituel.</p>
+        <figure>
+          <img src="captures/05-comete-halley.png" alt="Système Solaire centré sur la comète de Halley au périhélie de 2061">
+          <figcaption><b>Figure 7.</b> Recherche de Halley : la date passe au 13 août 2061 et la vue se centre sur la comète.</figcaption>
+        </figure>
+        <div class="pair">
+          <figure class="tight">
+            <img src="captures/04-jupiter-detail-fenetre.png" alt="Fenêtre Jupiter vue depuis la Terre">
+            <figcaption><b>Figure 8.</b> Clic sur Jupiter : distance, diamètre, phase. <kbd>Échap</kbd> ferme la fenêtre.</figcaption>
+          </figure>
+          <figure class="tight">
+            <img src="captures/05-comete-halley-fenetre.png" alt="Fenêtre de détail de la comète 1P/Halley">
+            <figcaption><b>Figure 9.</b> Détail d'une comète : éléments orbitaux, distances, magnitude estimée, rendu agrandi.</figcaption>
+          </figure>
+        </div>
+        <h3>Commandes de la carte</h3>
+        <ul class="plain">
+          <li><strong>Afficher les orbites</strong>, cochée par défaut.</li>
+          <li><strong>Afficher les comètes</strong>, cochée par défaut.</li>
+          <li><strong>Comète périodique</strong>, décochée par défaut.</li>
+          <li><strong>Luminosité Soleil</strong> règle le halo.</li>
+          <li><strong>Magnitude ≤</strong>, défaut 12 : les comètes plus faibles sont masquées.</li>
+        </ul>
+        <p>Après une recherche de comète, cliquez <strong>Maintenant</strong> pour revenir à aujourd'hui.</p>
+      </section>
+
+      <section id="terre-lune">
+        <h2>7. Système Terre-Lune</h2>
+        <p>Vue 3D géocentrique : Terre et Lune texturées, éclairées, et un nuage de satellites artificiels propagés en SGP4. Le sous-titre rappelle l'heure locale et le temps sidéral. L'ISS, NORAD 25544, est toujours gardée si elle passe le filtre courant.</p>
+        <p>Au premier passage, le logiciel télécharge les éléments CelesTrak, rafraîchis s'ils ont plus de 12 heures. Un bandeau jaune signale le téléchargement, ou les débris si le mode <strong>Catalogue</strong> est choisi. <strong>Actualiser</strong> force un nouveau téléchargement.</p>
+        <figure>
+          <img src="captures/06-terre-lune.png" alt="Système Terre-Lune en mode Actifs, vue d'ouverture">
+          <figcaption><b>Figure 10.</b> Vue d'ouverture, mode Actifs. L'orbite de la Lune est toujours tracée. L'échelle est en kilomètres.</figcaption>
+        </figure>
+        <table>
+          <thead><tr><th>Mode</th><th>Contenu</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Actifs</strong></td><td>Satellites actifs. C'est le mode d'ouverture. Le curseur commence à 2 000 objets.</td></tr>
+            <tr><td><strong>Constellation</strong></td><td>Starlink, OneWeb, GPS, GLONASS, Galileo, BeiDou ou Stations.</td></tr>
+            <tr><td><strong>Catalogue</strong></td><td>Actifs plus objets analyste : étages, débris.</td></tr>
+          </tbody>
+        </table>
+        <div class="gesture">
+          <strong>Gestes.</strong>
+          Molette : zoom, de 0,35× à 200×.
+          Bouton droit + glisser : rotation.
+          Bouton gauche + glisser : déplacement.
+          Clic sur un point : sélection. L'orbite de l'objet choisi se trace en cyan.
+          <strong>Grossissement par défaut</strong> revient à la vue polaire d'ouverture.
+        </div>
+        <figure>
+          <img src="captures/07-terre-lune-iss.png" alt="Terre zoomée avec l'ISS sélectionnée">
+          <figcaption><b>Figure 11.</b> Après un zoom, l'ISS est sélectionnée. Sa fiche est en bas à droite.</figcaption>
+        </figure>
+        <figure class="tight">
+          <img src="captures/07-iss-fiche.png" alt="Fiche de l'ISS : station, NORAD 25544, altitude, inclinaison, époque">
+          <figcaption><b>Figure 12.</b> Fiche de sélection : nom, type, NORAD, altitude, inclinaison, époque et âge des éléments.</figcaption>
+        </figure>
+        <ul class="plain">
+          <li>Recherche <strong>Nom ou NORAD</strong> : un choix centre la vue sur l'objet.</li>
+          <li>Curseur <strong>Nombre d'objets</strong>, logarithmique, minimum 50 s'il y a assez d'objets.</li>
+          <li><strong>Orbites</strong> : seulement si le nombre affiché est au plus 250. Sinon : « nuage : 250 max ».</li>
+          <li><strong>Étiquettes</strong> : seulement si le nombre affiché est au plus 80. L'objet survolé ou sélectionné garde son nom.</li>
+        </ul>
+        <p>Couleurs des points : LEO blanc, MEO jaune, GEO rouge, HEO orange. Les débris sont plus sombres. Les éléments trop anciens, époque de plus de 7 jours, sont signalés. Le bandeau de cet onglet propose aussi les secondes.</p>
+      </section>
+
+      <section id="planetes">
+        <h2>8. Planètes à l'échelle</h2>
+        <p>Toutes les planètes, de Mercure à Neptune, au même instant, sur une échelle commune en secondes d'arc. À droite, la barre d'échelle est graduée par pas de 10″.</p>
+        <figure>
+          <img src="captures/08-planetes.png" alt="Planètes à l'échelle le 12 décembre 2026, vues depuis la Terre">
+          <figcaption><b>Figure 13.</b> Mercure et Mars en haut, Vénus au centre, Jupiter, Saturne, Uranus et Neptune en bas. Sous chaque disque : nom, diamètre, pourcentage éclairé.</figcaption>
+        </figure>
+        <ul class="plain">
+          <li><strong>Nord vers le bas</strong>, décochée par défaut : le Nord est vers le haut, convention carte. Cochée : comme dans un télescope inverseur, le Nord est vers le bas. Les textes restent lisibles.</li>
+          <li><strong>Axe du pôle</strong>, décochée par défaut : le trait bleu marque l'axe nord.</li>
+          <li><strong>Vu depuis</strong> : la Terre par défaut. Une autre planète montre le ciel tel qu'on le verrait de là. Cette planète quitte l'écran et la Terre occupe sa case, avec diamètre, phase et orientation recalculés. Le même choix vaut pour l'onglet Soleil. La Lune reste vue de la Terre.</li>
+        </ul>
+        <div class="gesture"><strong>Survol.</strong> Passez la souris sur un disque : distance en UA, diamètre, pourcentage éclairé, angle de phase, latitude sous l'observateur, orientation du pôle, angle du limbe éclairé. Si les satellites sont disponibles, l'encadré rappelle <strong>Double-clic : satellites</strong>.</div>
+        <h3>Double-clic : satellites</h3>
+        <p>Seulement quand <strong>Vu depuis</strong> est la Terre. Un double-clic sur Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : le double-clic ne fait rien.</p>
+        <figure class="tight">
+          <img src="captures/09-jupiter-satellites-fenetre.png" alt="Jupiter et ses satellites galiléens vus depuis la Terre">
+          <figcaption><b>Figure 14.</b> Jupiter et ses satellites. Io, Europe, Ganymède et Callisto sont à leur place réelle. La molette zoome ; le glisser déplace. La croix ou Échap ferment la fenêtre.</figcaption>
+        </figure>
+        <table>
+          <thead><tr><th>Planète</th><th>Satellites montrés</th></tr></thead>
+          <tbody>
+            <tr><td>Mars</td><td>Phobos, Déimos</td></tr>
+            <tr><td>Jupiter</td><td>Io, Europe, Ganymède, Callisto</td></tr>
+            <tr><td>Saturne</td><td>Téthys, Dioné, Rhéa, Titan, Japet</td></tr>
+            <tr><td>Uranus</td><td>Miranda, Ariel, Umbriel, Titania, Obéron</td></tr>
+            <tr><td>Neptune</td><td>Triton ; les autres sont trop faibles</td></tr>
+          </tbody>
+        </table>
+        <p>Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. Dès qu'un satellite fait au moins trois pixels, il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé. Le fond montre les étoiles HYG jusqu'à la magnitude 8.</p>
+        <p>La fenêtre suit la date et l'animation. Elle reprend <strong>Vision réelle</strong>, <strong>Nord vers le bas</strong> et <strong>Axe du pôle</strong>, plus <strong>Noms des satellites</strong>. Changer <strong>Vu depuis</strong> la ferme aussi.</p>
+      </section>
+
+      <section id="lune">
+        <h2>9. Lune</h2>
+        <p>Même date et heure que les planètes, mais un seul disque, aussi grand que le cadre le permet. Une Lune de 35′ le remplit. Plus elle est loin, plus le disque rétrécit : plus grande près du périgée, plus petite à l'apogée. Le fond montre les étoiles HYG, alignées sur la Lune vue du site, topocentrique dès que les coordonnées sont connues.</p>
+        <figure>
+          <img src="captures/11-lune.png" alt="La Lune en croissant le 12 décembre 2026, diamètre 29,4 minutes d'arc">
+          <figcaption><b>Figure 15.</b> Lune du 12 décembre 2026, 09 h 27. Sous le disque : nom, diamètre en minutes d'arc, pourcentage éclairé. Ici 29,4′ et 11 %.</figcaption>
+        </figure>
+        <div class="gesture">
+          <strong>Grossissement.</strong>
+          Le pointeur sur l'image, la molette ou le pavé tactile agrandit le disque jusqu'à huit fois la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille. Glisser déplace l'image dans le cadre. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
+          <strong>Grossissement par défaut</strong> revient à la taille d'ouverture et recentre. Il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet.
+        </div>
+        <p>L'en-tête reprend <strong>Nord vers le bas</strong> et <strong>Axe du pôle</strong>. Le survol donne la distance en kilomètres, le diamètre, le pourcentage éclairé, la phase et la latitude sous-terrestre.</p>
+        <p>Si une carte de hauteur <code>moon_bump</code> est présente, les crêtes et pentes sont un peu plus claires ou plus sombres selon l'angle du Soleil, surtout près du terminateur. Ce n'est pas une simulation d'ombres au fond des cratères.</p>
+        <p>Depuis <strong>Éphémérides</strong>, un clic sur une occultation Lune–étoile ouvre cet onglet 5 minutes avant l'immersion, avec le nom de l'étoile et le saut d'animation en secondes, 30 s.</p>
+      </section>
+
+      <section id="soleil">
+        <h2>10. Soleil</h2>
+        <p>Cet onglet ne suit pas la date des autres vues. Il affiche toujours le Soleil pour l'heure actuelle de l'ordinateur. Il n'a pas de bandeau d'animation.</p>
+        <figure>
+          <img src="captures/12-soleil.png" alt="Soleil en lumière visible, image SDO/HMI continuum">
+          <figcaption><b>Figure 16.</b> Lumière visible : dernier cliché SDO/HMI continuum. Sous le disque : nom, diamètre en minutes d'arc, distance en unités astronomiques.</figcaption>
+        </figure>
+        <table>
+          <thead><tr><th>Filtre</th><th>Source</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Lumière visible</strong></td><td>SDO/HMI continuum, disque isolé.</td></tr>
+            <tr><td><strong>Type Hydrogène Alpha</strong></td><td>SDO AIA 304, cadre et couronne.</td></tr>
+            <tr><td><strong>Corona Hole</strong></td><td>GOES/SUVI 195, repli SDO 193.</td></tr>
+            <tr><td><strong>Magnétosphère</strong></td><td>SDO HMIBC.</td></tr>
+          </tbody>
+        </table>
+        <figure>
+          <img src="captures/13-soleil-halpha.png" alt="Soleil avec le filtre Type Hydrogène Alpha">
+          <figcaption><b>Figure 17.</b> Filtre Type Hydrogène Alpha. Vision réelle et Vu depuis sont alors désactivés : la vue est forcée depuis la Terre.</figcaption>
+        </figure>
+        <p>À chaque lancement, ou changement de filtre, le logiciel télécharge l'image et n'en garde que le disque utile. Le Soleil n'a pas de phase : le cercle est toujours entier. Hors Vision réelle, sa taille suit la vraie distance entre l'observateur et le Soleil, le Soleil vu de Mercure servant de référence : ce disque remplit le cadre, et les autres planètes sont plus petites dans le même rapport. Le texte sous le disque garde le diamètre réel. Depuis la Terre, il est un peu plus grand début janvier qu'au début juillet, environ 3 %. Depuis Neptune le disque devient très petit. La photo reste celle vue de la Terre : seule la taille change.</p>
+        <p>En Vision réelle, le cadre imite un champ paysage d'environ 55°, avec une bande de sol sous le ciel. Le Soleil est placé à environ 15° au-dessus de l'horizon. La molette rétrécit le champ et grossit le Soleil, sans dépasser trente-deux fois. Le zoom est ancré sur le Soleil : sa position reste celle de l'ouverture, et l'horizon descend. Glisser déplace le paysage. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique. La liste <strong>Vu depuis</strong> est la même que dans Planètes à l'échelle, disponible en lumière visible.</p>
+        <div class="gesture"><strong>Grossissement.</strong> Même geste que pour la Lune, et le même bouton <strong>Grossissement par défaut</strong>. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine. <strong>Nord vers le bas</strong> fait une rotation de 180° ; les textes restent lisibles.</div>
+        <p>Si le réseau manque, la dernière image enregistrée est réaffichée. Sans aucune image en réserve, un disque uni de secours prend la place, à la même échelle. En Vision réelle, la magnitude visuelle s'ajoute sous le disque.</p>
+      </section>
+
+      <section id="ephemerides">
+        <h2>11. Éphémérides</h2>
+        <p>Tables sur 365 jours à partir de l'horloge commune, pour les événements visibles depuis vos coordonnées. L'en-tête reprend Date, Heure, Minute et Maintenant. Le calcul se relance au premier accès, si le jour change, ou si la position observateur change. Changer seulement l'heure ou la minute ne le relance pas. Pendant une popup d'événement, le jour d'origine des tables reste figé.</p>
+        <p>Le calcul tourne en arrière-plan : les autres onglets restent utilisables. Un message <strong>Calcul en cours</strong> indique l'étape. Sans coordonnées, les tables restent vides.</p>
+        <figure>
+          <img src="captures/14-ephemerides.png" alt="Tables d'éphémérides sur 365 jours pour Val-d'Or">
+          <figcaption><b>Figure 18.</b> Éphémérides pour Val-d'Or. Les dates soulignées sont cliquables.</figcaption>
+        </figure>
+        <table>
+          <thead><tr><th>Rangée</th><th>Tables</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><strong>Éclipses lunaires</strong> : type, magnitude, pénombre. <strong>Éclipses solaires</strong> : type, pourcentage du Soleil, altitude.</td></tr>
+            <tr><td>2</td><td><strong>Conjonctions Planète – Planète</strong>. <strong>Occultations</strong> Lune–Planète et Planète–Planète. <strong>Comètes proches du périhélie</strong>, magnitude ≤ 5.</td></tr>
+            <tr><td>3</td><td><strong>Conjonctions Lune – Planète</strong>. <strong>Occultations Lune – Étoiles</strong>, magnitude ≤ 4. <strong>Ombres de satellites sur Jupiter</strong>.</td></tr>
+          </tbody>
+        </table>
+        <p>Les deux tables de conjonctions ont un seuil <strong>Séparation max</strong> : boutons 1°, 5° et 10°, ou une valeur de 0,5° à 15°. Défaut : 5°.</p>
+        <p>Les dates soulignées ouvrent une popup d'animation : éclipse, conjonction, occultation de planète, comète, ombre jovienne. La popup a son propre bandeau Reculer, − 1 fois, Lecture, + 1 fois, Arrêt, avec un saut en secondes, minutes ou heures, et l'heure à la seconde.</p>
+        <figure>
+          <img src="captures/15-eclipse-fenetre.png" alt="Popup d'éclipse lunaire du 20 février 2027, ombre de la Terre">
+          <figcaption><b>Figure 19.</b> Clic sur « 20 février 2027, 18 h 25 » : l'éclipse s'anime. La pénombre est le grand cercle, l'ombre le disque intérieur. La Lune est au bord, magnitude 0,90.</figcaption>
+        </figure>
+        <p>Un clic sur une occultation Lune–étoile n'ouvre pas la popup : il bascule vers l'onglet <strong>Lune</strong>, 5 minutes avant l'immersion, avec l'étoile étiquetée.</p>
+      </section>
+
+      <section id="aurores">
+        <h2>12. Aurores boréales</h2>
+        <p>Fond rouge nuit. Cet onglet suit l'heure actuelle et la position IP de l'ordinateur uniquement. Une position manuelle du menu n'est pas utilisée. La case Vision réelle est désactivée. Il n'y a pas de bandeau d'animation.</p>
+        <figure>
+          <img src="captures/16-aurores.png" alt="Écran Aurores Boréales pour Val-d'Or : jauges, Kp et historique de trois jours">
+          <figcaption><b>Figure 20.</b> Aurores pour Val-d'Or. À gauche, l'état présent et les prévisions Kp. À droite, l'historique des trois derniers jours. En bas, les liens vers les cartes en ligne.</figcaption>
+        </figure>
+        <h3>À gauche : présentement</h3>
+        <ul class="plain">
+          <li>Pourcentage d'aurore au zénith et à l'horizon.</li>
+          <li>Jauges du vent solaire, DSCOVR / RTSW : vitesse en km/s, Bz en nT (une valeur négative est favorable), densité par cm³, Bt en nT.</li>
+          <li>Indice Kp : maintenant, et dans environ 1 heure.</li>
+          <li>Prévisions Kp sur 1, 2 ou 3 jours : heure locale, Kp, type observé, estimé ou prévu.</li>
+        </ul>
+        <h3>À droite : historique</h3>
+        <p>Graphiques Bz, Bt, Kp, Hp30 du GFZ, vitesse, densité et température du plasma. Molette ou glisser dans un graphique pour zoomer et déplacer. Les données viennent de NOAA SWPC et du GFZ. Elles se rafraîchissent périodiquement.</p>
+        <p>En bas, quatre liens : <strong>AURORASPOTTER</strong>, <strong>AURORASPOTTER GLOBE</strong>, <strong>NOAA 30 Minutes Forecast</strong>, <strong>Live Aurora Map</strong>. Ils s'ouvrent dans le navigateur. Si le réseau manque, l'écran garde les dernières valeurs, ou reste en attente.</p>
+      </section>
+
+      <section id="images">
+        <h2>13. Images optionnelles</h2>
+        <p>Placez des fichiers dans <code>assets/textures</code>, à côté du programme ou du dossier de travail. Des cartes peuvent déjà s'y trouver.</p>
+        <table>
+          <thead><tr><th>Fichier</th><th>Rôle</th></tr></thead>
+          <tbody>
+            <tr><td><code>mercury.png</code>, <code>venus.png</code>, <code>mars.png</code></td><td>Planètes</td></tr>
+            <tr><td><code>jupiter.png</code>, <code>saturn.png</code>, <code>uranus.png</code>, <code>neptune.png</code></td><td>Planètes</td></tr>
+            <tr><td><code>earth.png</code></td><td>Terre, même cadrage que les autres planètes</td></tr>
+            <tr><td><code>moon.png</code></td><td>Lune, carte équatoriale, nord en haut</td></tr>
+            <tr><td><code>io.png</code>, <code>europa.png</code>, <code>ganymede.png</code>, <code>callisto.png</code></td><td>Lunes galiléennes, fenêtre satellites</td></tr>
+            <tr><td><code>mercury_horizon.png</code> … <code>neptune_horizon.png</code>, <code>earth_horizon.png</code></td><td>Bande sol / horizon, Vision réelle du Soleil</td></tr>
+            <tr><td><code>geo_map_earth.jpg</code></td><td>Carte de la fenêtre Emplacement</td></tr>
+            <tr><td><code>moon_bump.png</code> ou <code>.jpg</code></td><td>Relief lunaire, niveaux de gris, plus clair = plus haut</td></tr>
+          </tbody>
+        </table>
+        <p>Formats acceptés : PNG ou JPEG. Les planètes ont la longitude 0° à gauche de l'image. La Lune place la longitude 0° au centre. La carte d'emplacement a la longitude −180° à gauche, 0° au centre, le nord en haut.</p>
+        <p>L'horizon du Soleil est une image de sol seulement : le haut du fichier est la ligne d'horizon, sans ciel. Sans fichier, une teinte dérivée de l'albédo de la planète remplace la bande. Sans <code>moon_bump</code>, la Lune reste lisse à part le terminateur.</p>
+        <p>Après avoir ajouté ou remplacé une image, changez de minute ou cliquez dans la vue pour forcer un nouvel affichage.</p>
+      </section>
+
+      <section id="limites">
+        <h2>14. Limites</h2>
+        <ul class="plain">
+          <li>Un seul instant à la fois.</li>
+          <li>Les comètes viennent du catalogue MPC courant, éléments képlériens à deux corps, sans forces non gravitationnelles. Pas d'astéroïdes. Les satellites planétaires montrés sont les plus lumineux ; Neptune n'affiche que Triton.</li>
+          <li>Les satellites artificiels utilisent SGP4 et des éléments CelesTrak. L'erreur croît loin de l'époque. Ce n'est pas un suivi au dixième de seconde.</li>
+          <li>Leur place est celle d'un atlas amateur, environ une minute d'arc, pas une éphéméride de sonde.</li>
+          <li>Les tables d'éphémérides sont des prévisions amateurs pour un site. Une position IP n'est pas un GPS d'observatoire.</li>
+          <li>Les photos des planètes et de la Lune sont des cartes fixes, sans météo. Sur Jupiter, la Grande Tache rouge suit sa longitude Système II ; le reste de la photo ne change pas.</li>
+          <li>L'image du Soleil est le dernier cliché disponible du filtre choisi, souvent différé de quelques minutes, pas une reconstitution pour une date passée. Depuis une autre planète, cette photo ne tourne pas pour montrer l'hémisphère qui lui fait face.</li>
+          <li>Les prévisions d'aurores dépendent des flux NOAA et GFZ du moment.</li>
+          <li>L'éclairage du relief lunaire accentue les pentes ; il ne calcule pas les ombres profondes dans les cratères.</li>
+          <li>Le grossissement de la Lune et du Soleil ne descend pas sous la taille d'ouverture. Très poussé, il adoucit l'image sans ajouter de détails absents de la carte ou de la photo.</li>
+          <li>Calculs pensés pour un usage amateur, années −100 à 2500. Ce n'est pas un outil de mission spatiale.</li>
+        </ul>
+      </section>
+
+      <section id="sources">
+        <h2>15. Sources</h2>
+        <ul class="plain">
+          <li>Positions planétaires : théorie VSOP87.</li>
+          <li>Étoiles : catalogue HYG, magnitude ≤ 8.</li>
+          <li>Comètes : Minor Planet Center, <code>AllCometEls.txt</code>.</li>
+          <li>Satellites artificiels : CelesTrak, propagation SGP4.</li>
+          <li>Images du Soleil : SDO (NASA), GOES/SUVI (NOAA) selon le filtre.</li>
+          <li>Aurores : NOAA Space Weather Prediction Center et GFZ. Liens AURORASPOTTER et cartes NOAA.</li>
+          <li>Géolocalisation : adresse IP de l'ordinateur.</li>
+          <li>Longitude de la Grande Tache rouge : service JGRS de l'IMCCE, quand le réseau répond.</li>
+        </ul>
+        <p>Le texte de référence reste le <a href="../README.md">README</a> du dépôt. Ce manuel en reprend le mode d'emploi et l'illustre avec les écrans du logiciel.</p>
+      </section>
+
+      <footer class="colophon">
+        dubPlanetar 2.0.6 · manuel illustré · captures du 12 décembre 2026.<br>
+        Dépôt : <a href="https://github.com/Creations-Daniel-Dube/dubplanetar">Creations-Daniel-Dube/dubplanetar</a>.
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
