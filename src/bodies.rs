@@ -4,8 +4,9 @@
 // ***************************************************
 //! Constantes physiques et cartes optionnelles.
 //!
-//! Les photos, si elles existent, sont des cartes équirectangulaires :
-//! nord en haut, longitude 0° au bord gauche, 360° au bord droit.
+//! Les photos, si elles existent, sont des cartes équirectangulaires, nord en haut.
+//! Longitude 0° au bord gauche, sauf la Terre et la Lune : leur méridien 0° est
+//! au centre de l'image (`texture_lon_offset`).
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -101,10 +102,10 @@ impl Body {
         }
     }
 
-    /// Décalage de la carte, en tours. La Lune a sa longitude 0° au centre de l'image.
+    /// Décalage de la carte, en tours. Terre et Lune : longitude 0° au centre de l'image.
     pub fn texture_lon_offset(self) -> f64 {
         match self {
-            Body::Moon => 0.5,
+            Body::Earth | Body::Moon => 0.5,
             _ => 0.0,
         }
     }

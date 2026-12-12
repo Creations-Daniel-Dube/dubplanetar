@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "python -B .cursor/hooks/check-version-bump.py",
+        "timeout": 15,
+        "loop_limit": 1
+      }
+    ]
+  }
+}

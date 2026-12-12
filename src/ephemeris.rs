@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-12        *
 // ***************************************************
 //! Positions, tailles apparentes et orientation.
 //!
@@ -671,6 +671,23 @@ fn obliquity_of_date(t: f64) -> f64 {
 }
 
 /// Équatorial moyen de la date vers l'équatorial J2000 (précession IAU 1976).
+///
+/// `jd` est le jour julien de la date (UTC). Sert à ramener un vecteur TEME
+/// dans le même repère que [`moon_geocentric_j2000`].
+pub fn precess_of_date_to_j2000(v: Vec3, jd: f64) -> Vec3 {
+    let t = (jd - J2000_JD) / 36_525.0;
+    precess_to_j2000(v, t)
+}
+
+/// Axes IAU du globe. `to_observer` et `to_sun` sont unitaires, équatorial.
+///
+/// Pour la Terre, l'angle `W` porte la rotation sidérale du méridien origine.
+pub fn globe_orientation(body: Body, jd: f64, to_observer: Vec3, to_sun: Vec3) -> Orientation {
+    let (alpha0, delta0, w_deg) = rotational_elements(body, jd);
+    orientation_axes(alpha0, delta0, w_deg, to_observer, to_sun)
+}
+
+/// Équatorial moyen de la date vers l'équatorial J2000 (précession IAU 1976).
 fn precess_to_j2000(v: Vec3, t: f64) -> Vec3 {
     let arcsec = |seconds: f64| (seconds / 3600.0).to_radians();
     let t2 = t * t;
@@ -974,4 +991,5 @@ mod tests {
         assert!(sun.distance_au > earth.distance_au);
         assert!(sun.eq_diameter_arcsec < earth.eq_diameter_arcsec);
     }
+
 }
