@@ -7,7 +7,7 @@ alwaysApply: true
 
 À chaque modification du logiciel, incrémenter **une seule fois** `version` dans `Cargo.toml`, **avant de terminer**.
 
-Format actuel : `X.Y.ZZZ` (Z sur 3 chiffres), ex. `2.0.001`.
+Format actuel : `X.Y.Z`, sans zéro en tête (Cargo le refuse), ex. `2.0.3`.
 
 Choisir le **niveau le plus élevé** parmi les changements de la demande :
 

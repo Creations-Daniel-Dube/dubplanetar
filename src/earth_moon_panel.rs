@@ -5,19 +5,20 @@
 //! Terre, Lune et satellites artificiels, en vue géocentrique.
 //!
 //! Le catalogue entier reste en cache. Le curseur fixe combien d'objets sont
-//! propagés et dessinés, dans un seul maillage de points.
+//! propagés. Le canvas est un rendu 3D wgpu ; les étiquettes restent en egui.
 
 use std::f64::consts::FRAC_PI_2;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{Datelike, Utc};
-use image::RgbaImage;
-use rayon::prelude::*;
 
 use crate::animation;
-use crate::bodies::{self, Body};
-use crate::ephemeris::{self, Orientation, Vec3};
+use crate::bodies::Body;
+use crate::earth_moon_gpu::{
+    color32_rgba, ortho_view_proj, EarthMoonGpu, GlobeDraw, LineStrip, SatInstance, SceneFrame,
+};
+use crate::ephemeris::{self, Vec3};
 use crate::panel::Panel;
 use crate::sat_catalog::{self, Constellation, GpGroup, SatStore, Snapshot, ViewMode};
 use crate::sat_propagate::{self, OrbitBand, SatFix};
@@ -61,11 +62,9 @@ pub struct EarthMoonPanel {
     zoom: f64,
     pan_x_km: f64,
     pan_y_km: f64,
-    maps_loaded: bool,
-    earth_map: Option<Arc<RgbaImage>>,
-    moon_map: Option<Arc<RgbaImage>>,
-    earth_disc: Option<DiscCache>,
-    moon_disc: Option<DiscCache>,
+    render_state: Option<egui_wgpu::RenderState>,
+    gpu: Option<EarthMoonGpu>,
+    gpu_error: Option<String>,
     fixes: Vec<SatFix>,
     fixes_key: Option<PropKey>,
     inflight: Option<PropInflight>,
@@ -78,7 +77,7 @@ pub struct EarthMoonPanel {
 }
 
 impl EarthMoonPanel {
-    pub fn new() -> Self {
+    pub fn new(render_state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
             store: SatStore::new(),
             mode: ViewMode::Active,
@@ -95,11 +94,9 @@ impl EarthMoonPanel {
             zoom: 1.0,
             pan_x_km: 0.0,
             pan_y_km: 0.0,
-            maps_loaded: false,
-            earth_map: None,
-            moon_map: None,
-            earth_disc: None,
-            moon_disc: None,
+            render_state,
+            gpu: None,
+            gpu_error: None,
             fixes: Vec::new(),
             fixes_key: None,
             inflight: None,
@@ -232,8 +229,8 @@ impl Panel for EarthMoonPanel {
             )
         };
 
-        let earth_km = bodies::Body::Earth.radii_km().0;
-        let moon_radius_km = bodies::Body::Moon.radii_km().0;
+        let earth_km = Body::Earth.radii_km().0;
+        let moon_radius_km = Body::Moon.radii_km().0;
         let moon_km = ephemeris::moon_geocentric_j2000(jd) * ephemeris::AU_KM;
         let earth_r_px = (earth_km * px_per_km) as f32;
         let moon_r_px = (moon_radius_km * px_per_km) as f32;
@@ -241,7 +238,7 @@ impl Panel for EarthMoonPanel {
         let mut dots = Vec::with_capacity(self.fixes.len());
         let margin = room.expand(12.0);
         for fix in &self.fixes {
-            let (x, y, z) = cam.project(fix.pos_km);
+            let (x, y, _) = cam.project(fix.pos_km);
             let screen = to_screen(x, y);
             if !margin.contains(screen) {
                 continue;
@@ -249,8 +246,6 @@ impl Panel for EarthMoonPanel {
             dots.push(Dot {
                 norad: fix.norad_id,
                 screen,
-                z,
-                color: dot_color(fix),
                 px: fix.point_px,
             });
         }
@@ -265,41 +260,10 @@ impl Panel for EarthMoonPanel {
         let painter = ui.painter().clone();
         let clip = painter.with_clip_rect(room);
         clip.rect_filled(room, 0.0, egui::Color32::BLACK);
-        paint_polyline(
-            &clip,
-            &self.moon_orbit,
-            &cam,
-            &to_screen,
-            earth_km,
-            MOON_ORBIT,
-            1.2,
-            true,
-        );
-        if self.show_orbits && shown <= ORBIT_CAP {
-            for pts in &self.bulk_orbits {
-                paint_polyline(&clip, pts, &cam, &to_screen, earth_km, BULK_ORBIT, 1.0, true);
-            }
-        }
-        if let Some(id) = self.selected {
-            if self.selected_orbit_key.is_some_and(|(norad, _)| norad == id) {
-                paint_polyline(
-                    &clip,
-                    &self.selected_orbit,
-                    &cam,
-                    &to_screen,
-                    earth_km,
-                    SELECT_ORBIT,
-                    1.6,
-                    true,
-                );
-            }
-        }
 
         let moon_z = cam.project(moon_km).2;
-        let (far, mid, near) = split_dots(&dots, moon_z);
         let show_names = self.show_labels && shown <= LABEL_CAP;
         let selected = self.selected;
-        self.ensure_maps();
         let sun_km = ephemeris::ecliptic_to_equatorial(ephemeris::heliocentric_ecliptic(
             Body::Earth,
             jd,
@@ -308,64 +272,127 @@ impl Panel for EarthMoonPanel {
         let to_observer = (-cam.look).normalized();
         let to_sun_earth = sun_km.normalized();
         let to_sun_moon = (sun_km - moon_km).normalized();
-
-        if moon_z >= 0.0 {
-            paint_layer(&clip, &far, &self.fixes, selected, hover, show_names);
-            self.paint_body(
-                &clip,
-                ui.ctx(),
-                Body::Moon,
-                jd,
-                &cam,
-                to_observer,
-                to_sun_moon,
-                to_screen(cam.project(moon_km).0, cam.project(moon_km).1),
-                moon_r_px,
-                "Lune",
-            );
-            paint_layer(&clip, &mid, &self.fixes, selected, hover, show_names);
-            self.paint_body(
-                &clip,
-                ui.ctx(),
-                Body::Earth,
-                jd,
-                &cam,
-                to_observer,
-                to_sun_earth,
-                to_screen(0.0, 0.0),
-                earth_r_px,
-                "Terre",
-            );
-            paint_layer(&clip, &near, &self.fixes, selected, hover, show_names);
-        } else {
-            paint_layer(&clip, &far, &self.fixes, selected, hover, show_names);
-            self.paint_body(
-                &clip,
-                ui.ctx(),
-                Body::Earth,
-                jd,
-                &cam,
-                to_observer,
-                to_sun_earth,
-                to_screen(0.0, 0.0),
-                earth_r_px,
-                "Terre",
-            );
-            paint_layer(&clip, &mid, &self.fixes, selected, hover, show_names);
-            self.paint_body(
-                &clip,
-                ui.ctx(),
-                Body::Moon,
-                jd,
-                &cam,
-                to_observer,
-                to_sun_moon,
-                to_screen(cam.project(moon_km).0, cam.project(moon_km).1),
-                moon_r_px,
-                "Lune",
-            );
-            paint_layer(&clip, &near, &self.fixes, selected, hover, show_names);
+        let ppp = ui.ctx().pixels_per_point();
+        self.ensure_gpu();
+        if let Some(gpu) = self.gpu.as_mut() {
+            let mut lines = vec![LineStrip {
+                points: self.moon_orbit.clone(),
+                color: color32_rgba(MOON_ORBIT),
+                close: true,
+            }];
+            if self.show_orbits && shown <= ORBIT_CAP {
+                for pts in &self.bulk_orbits {
+                    lines.push(LineStrip {
+                        points: pts.clone(),
+                        color: color32_rgba(BULK_ORBIT),
+                        close: true,
+                    });
+                }
+            }
+            if let Some(id) = self.selected {
+                if self.selected_orbit_key.is_some_and(|(norad, _)| norad == id) {
+                    lines.push(LineStrip {
+                        points: self.selected_orbit.clone(),
+                        color: color32_rgba(SELECT_ORBIT),
+                        close: true,
+                    });
+                }
+            }
+            let sats = self
+                .fixes
+                .iter()
+                .map(|fix| {
+                    let color = dot_color(fix);
+                    SatInstance {
+                        pos: [
+                            fix.pos_km.x as f32,
+                            fix.pos_km.y as f32,
+                            fix.pos_km.z as f32,
+                        ],
+                        size_px: fix.point_px.max(0.8) * ppp,
+                        color: color32_rgba(color),
+                    }
+                })
+                .collect();
+            let scene = SceneFrame {
+                width_px: (room.width() * ppp).round().max(1.0) as u32,
+                height_px: (room.height() * ppp).round().max(1.0) as u32,
+                view_proj: ortho_view_proj(
+                    cam.right,
+                    cam.up,
+                    cam.look,
+                    pan_x,
+                    pan_y,
+                    px_per_km,
+                    room.width(),
+                    room.height(),
+                    ppp,
+                ),
+                earth: GlobeDraw {
+                    center_km: Vec3::new(0.0, 0.0, 0.0),
+                    radius_km: earth_km as f32,
+                    orientation: ephemeris::globe_orientation(
+                        Body::Earth,
+                        jd,
+                        to_observer,
+                        to_sun_earth,
+                    ),
+                    to_sun: to_sun_earth,
+                    lon_offset: Body::Earth.texture_lon_offset() as f32,
+                    albedo: albedo_f32(Body::Earth),
+                },
+                moon: GlobeDraw {
+                    center_km: moon_km,
+                    radius_km: moon_radius_km as f32,
+                    orientation: ephemeris::globe_orientation(
+                        Body::Moon,
+                        jd,
+                        to_observer,
+                        to_sun_moon,
+                    ),
+                    to_sun: to_sun_moon,
+                    lon_offset: Body::Moon.texture_lon_offset() as f32,
+                    albedo: albedo_f32(Body::Moon),
+                },
+                moon_farther: moon_z >= 0.0,
+                sats,
+                lines,
+            };
+            match gpu.render(&scene) {
+                Ok(tex) => {
+                    clip.image(
+                        tex,
+                        room,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+                Err(err) => self.gpu_error = Some(err),
+            }
         }
+        if let Some(err) = &self.gpu_error {
+            clip.text(
+                room.center(),
+                egui::Align2::CENTER_CENTER,
+                err,
+                egui::FontId::proportional(16.0),
+                WARN,
+            );
+        }
+
+        paint_sat_overlays(&clip, &dots, &self.fixes, selected, hover, show_names);
+        paint_body_label(
+            &clip,
+            to_screen(0.0, 0.0),
+            earth_r_px,
+            "Terre",
+        );
+        paint_body_label(
+            &clip,
+            to_screen(cam.project(moon_km).0, cam.project(moon_km).1),
+            moon_r_px,
+            "Lune",
+        );
 
         if let Some(id) = hover.or(self.selected) {
             if let Some(fix) = self.fixes.iter().find(|fix| fix.norad_id == id) {
@@ -400,19 +427,9 @@ struct PropInflight {
     done: Arc<Mutex<Option<Vec<SatFix>>>>,
 }
 
-struct DiscCache {
-    look_q: [i16; 3],
-    light_q: [i16; 3],
-    minute: i64,
-    side: u16,
-    texture: egui::TextureHandle,
-}
-
 struct Dot {
     norad: u64,
     screen: egui::Pos2,
-    z: f64,
-    color: egui::Color32,
     px: f32,
 }
 
@@ -729,100 +746,18 @@ impl EarthMoonPanel {
         self.bulk_key = Some(key);
     }
 
-    fn ensure_maps(&mut self) {
-        if self.maps_loaded {
+    fn ensure_gpu(&mut self) {
+        if self.gpu.is_some() || self.gpu_error.is_some() {
             return;
         }
-        self.maps_loaded = true;
-        self.earth_map = bodies::load_texture(Body::Earth).map(Arc::new);
-        self.moon_map = bodies::load_texture(Body::Moon).map(Arc::new);
-    }
-
-    fn paint_body(
-        &mut self,
-        painter: &egui::Painter,
-        ctx: &egui::Context,
-        body: Body,
-        jd: f64,
-        cam: &Camera,
-        to_observer: Vec3,
-        to_sun: Vec3,
-        screen: egui::Pos2,
-        radius_px: f32,
-        name: &str,
-    ) {
-        let radius_px = radius_px.max(1.5);
-        let diam = radius_px * 2.0;
-        let tex = self.disc_texture(ctx, body, jd, cam, to_observer, to_sun, diam);
-        let rect = egui::Rect::from_center_size(screen, egui::vec2(diam, diam));
-        painter.image(
-            tex.id(),
-            rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 1.0), egui::pos2(1.0, 0.0)),
-            egui::Color32::WHITE,
-        );
-        if radius_px > 5.0 {
-            painter.text(
-                screen + egui::vec2(radius_px + 4.0, -radius_px * 0.15),
-                egui::Align2::LEFT_CENTER,
-                name,
-                egui::FontId::proportional(13.0),
-                LABEL,
-            );
-        }
-    }
-
-    fn disc_texture(
-        &mut self,
-        ctx: &egui::Context,
-        body: Body,
-        jd: f64,
-        cam: &Camera,
-        to_observer: Vec3,
-        to_sun: Vec3,
-        diam_px: f32,
-    ) -> egui::TextureHandle {
-        let light = light_cam(to_sun, cam);
-        let look_q = quantize_dir(cam.look);
-        let light_q = quantize_dir(light);
-        let minute = (jd * 1_440.0).round() as i64;
-        let side = quantize_side(diam_px);
-        let map = match body {
-            Body::Moon => self.moon_map.clone(),
-            _ => self.earth_map.clone(),
+        let Some(state) = self.render_state.clone() else {
+            self.gpu_error = Some("Rendu GPU indisponible.".to_owned());
+            return;
         };
-        let cache = match body {
-            Body::Moon => &mut self.moon_disc,
-            _ => &mut self.earth_disc,
-        };
-        let fresh = cache.as_ref().is_some_and(|disc| {
-            disc.look_q == look_q
-                && disc.light_q == light_q
-                && disc.minute == minute
-                && disc.side == side
-        });
-        if !fresh {
-            let orientation = ephemeris::globe_orientation(body, jd, to_observer, to_sun);
-            let image = render_globe(body, cam, &orientation, map.as_deref(), light, side as usize);
-            let name = format!("earth-moon-{}", body.file_stem());
-            if let Some(disc) = cache.as_mut() {
-                disc.texture.set(image, egui::TextureOptions::LINEAR);
-                disc.look_q = look_q;
-                disc.light_q = light_q;
-                disc.minute = minute;
-                disc.side = side;
-            } else {
-                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-                *cache = Some(DiscCache {
-                    look_q,
-                    light_q,
-                    minute,
-                    side,
-                    texture,
-                });
-            }
+        match EarthMoonGpu::new(state) {
+            Ok(gpu) => self.gpu = Some(gpu),
+            Err(err) => self.gpu_error = Some(err),
         }
-        cache.as_ref().expect("disque").texture.clone()
     }
 }
 
@@ -973,40 +908,15 @@ fn dot_color(fix: &SatFix) -> egui::Color32 {
     }
 }
 
-fn split_dots<'a>(dots: &'a [Dot], moon_z: f64) -> (Vec<&'a Dot>, Vec<&'a Dot>, Vec<&'a Dot>) {
-    let mut far = Vec::new();
-    let mut mid = Vec::new();
-    let mut near = Vec::new();
-    for dot in dots {
-        if moon_z >= 0.0 {
-            if dot.z > moon_z {
-                far.push(dot);
-            } else if dot.z > 0.0 {
-                mid.push(dot);
-            } else {
-                near.push(dot);
-            }
-        } else if dot.z > 0.0 {
-            far.push(dot);
-        } else if dot.z > moon_z {
-            mid.push(dot);
-        } else {
-            near.push(dot);
-        }
-    }
-    (far, mid, near)
-}
-
-fn paint_layer(
+fn paint_sat_overlays(
     painter: &egui::Painter,
-    layer: &[&Dot],
+    dots: &[Dot],
     fixes: &[SatFix],
     selected: Option<u64>,
     hover: Option<u64>,
     show_names: bool,
 ) {
-    paint_dots(painter, layer);
-    for dot in layer {
+    for dot in dots {
         if selected == Some(dot.norad) {
             painter.circle_stroke(
                 dot.screen,
@@ -1030,28 +940,26 @@ fn paint_layer(
     }
 }
 
-fn paint_dots(painter: &egui::Painter, dots: &[&Dot]) {
-    if dots.is_empty() {
-        return;
+fn paint_body_label(painter: &egui::Painter, screen: egui::Pos2, radius_px: f32, name: &str) {
+    let radius_px = radius_px.max(1.5);
+    if radius_px > 5.0 {
+        painter.text(
+            screen + egui::vec2(radius_px + 4.0, -radius_px * 0.15),
+            egui::Align2::LEFT_CENTER,
+            name,
+            egui::FontId::proportional(13.0),
+            LABEL,
+        );
     }
-    let mut mesh = egui::Mesh::default();
-    mesh.vertices.reserve(dots.len() * 4);
-    for dot in dots {
-        let r = dot.px.max(0.8);
-        let i = mesh.vertices.len() as u32;
-        for pos in [
-            dot.screen + egui::vec2(-r, -r),
-            dot.screen + egui::vec2(r, -r),
-            dot.screen + egui::vec2(r, r),
-            dot.screen + egui::vec2(-r, r),
-        ] {
-            mesh.vertices
-                .push(egui::epaint::Vertex::untextured(pos, dot.color));
-        }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
-    }
-    painter.add(mesh);
+}
+
+fn albedo_f32(body: Body) -> [f32; 3] {
+    let rgb = body.albedo();
+    [
+        f32::from(rgb[0]) / 255.0,
+        f32::from(rgb[1]) / 255.0,
+        f32::from(rgb[2]) / 255.0,
+    ]
 }
 
 fn hit_dot(pos: egui::Pos2, dots: &[Dot]) -> Option<u64> {
@@ -1064,43 +972,6 @@ fn hit_dot(pos: egui::Pos2, dots: &[Dot]) -> Option<u64> {
         }
     }
     best.map(|(_, id)| id)
-}
-
-fn paint_polyline(
-    painter: &egui::Painter,
-    pts: &[Vec3],
-    cam: &Camera,
-    to_screen: &impl Fn(f64, f64) -> egui::Pos2,
-    earth_km: f64,
-    color: egui::Color32,
-    width: f32,
-    close: bool,
-) {
-    if pts.len() < 2 {
-        return;
-    }
-    let stroke = egui::Stroke::new(width, color);
-    let hidden = |p: Vec3| {
-        let (x, y, z) = cam.project(p);
-        z > 0.0 && (x * x + y * y).sqrt() < earth_km
-    };
-    let draw = |a: Vec3, b: Vec3| {
-        if hidden(a) || hidden(b) {
-            return;
-        }
-        let (ax, ay, _) = cam.project(a);
-        let (bx, by, _) = cam.project(b);
-        painter.line_segment([to_screen(ax, ay), to_screen(bx, by)], stroke);
-    };
-    for pair in pts.windows(2) {
-        draw(pair[0], pair[1]);
-    }
-    if close {
-        let gap = (pts[0] - *pts.last().unwrap()).length();
-        if gap < pts[0].length().max(1.0) * 0.2 {
-            draw(*pts.last().unwrap(), pts[0]);
-        }
-    }
 }
 
 fn paint_card(painter: &egui::Painter, room: egui::Rect, fix: &SatFix, when: chrono::DateTime<Utc>) {
@@ -1229,145 +1100,3 @@ fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_km: f64) {
     );
 }
 
-fn light_cam(to_sun: Vec3, cam: &Camera) -> Vec3 {
-    Vec3::new(
-        to_sun.dot(cam.right),
-        -to_sun.dot(cam.up),
-        -to_sun.dot(cam.look),
-    )
-    .normalized()
-}
-
-fn quantize_dir(v: Vec3) -> [i16; 3] {
-    [
-        (v.x * 32.0).round() as i16,
-        (v.y * 32.0).round() as i16,
-        (v.z * 32.0).round() as i16,
-    ]
-}
-
-fn quantize_side(display_diam_px: f32) -> u16 {
-    let needed = display_diam_px.ceil().max(48.0) as u16;
-    const STEPS: [u16; 9] = [48, 64, 96, 128, 192, 256, 384, 512, 768];
-    for step in STEPS {
-        if step >= needed {
-            return step;
-        }
-    }
-    768
-}
-
-fn render_globe(
-    body: Body,
-    cam: &Camera,
-    orientation: &Orientation,
-    map: Option<&RgbaImage>,
-    light: Vec3,
-    side: usize,
-) -> egui::ColorImage {
-    let side = side.clamp(32, 768);
-    let mut rgba = vec![0u8; side * side * 4];
-    let r_px = side as f32 * 0.5 - 0.5;
-    let albedo = body.albedo();
-    let lon_off = body.texture_lon_offset();
-    let lx = light.x as f32;
-    let ly = light.y as f32;
-    let lz = light.z as f32;
-    let toward = Vec3::new(-cam.look.x, -cam.look.y, -cam.look.z);
-    rgba.par_chunks_mut(side * 4).enumerate().for_each(|(y, row)| {
-        for x in 0..side {
-            let dx = x as f32 - r_px;
-            let dy = y as f32 - r_px;
-            let sx = dx / r_px;
-            let sy = -dy / r_px;
-            let s2 = sx * sx + sy * sy;
-            if s2 > 1.0 {
-                continue;
-            }
-            let sz = (1.0 - s2).sqrt();
-            let ndotl = (sx * lx + sy * ly + sz * lz).clamp(-1.0, 1.0);
-            let lit = 0.08 + 0.92 * ndotl.max(0.0);
-            let n_eq = cam.right * f64::from(sx) + cam.up * f64::from(-sy) + toward * f64::from(sz);
-            let [ar, ag, ab] = match map {
-                Some(tex) => sample_equatorial(tex, orientation, n_eq, lon_off),
-                None => [
-                    f32::from(albedo[0]) / 255.0,
-                    f32::from(albedo[1]) / 255.0,
-                    f32::from(albedo[2]) / 255.0,
-                ],
-            };
-            let edge = sz.clamp(0.0, 1.0);
-            let t = (edge / 0.18).clamp(0.0, 1.0);
-            let alpha = t * t * (3.0 - 2.0 * t);
-            let i = x * 4;
-            row[i] = (ar * lit * 255.0).round().clamp(0.0, 255.0) as u8;
-            row[i + 1] = (ag * lit * 255.0).round().clamp(0.0, 255.0) as u8;
-            row[i + 2] = (ab * lit * 255.0).round().clamp(0.0, 255.0) as u8;
-            row[i + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-        }
-    });
-    egui::ColorImage::from_rgba_unmultiplied([side, side], &rgba)
-}
-
-fn sample_equatorial(
-    tex: &RgbaImage,
-    orientation: &Orientation,
-    n_eq: Vec3,
-    lon_offset_turns: f64,
-) -> [f32; 3] {
-    let n = n_eq.normalized();
-    let bx = n.dot(orientation.x_axis);
-    let by = n.dot(orientation.y_axis);
-    let bz = n.dot(orientation.z_axis);
-    let lon = by.atan2(bx);
-    let lat = bz.atan2(bx.hypot(by));
-    let u = (lon / std::f64::consts::TAU + lon_offset_turns).rem_euclid(1.0);
-    let v = (std::f64::consts::FRAC_PI_2 - lat) / std::f64::consts::PI;
-    let [r, g, b] = bilinear_rgb(tex, u, v);
-    [r / 255.0, g / 255.0, b / 255.0]
-}
-
-fn bilinear_rgb(tex: &RgbaImage, u: f64, v: f64) -> [f32; 3] {
-    let w = tex.width() as f64;
-    let h = tex.height() as f64;
-    if w < 1.0 || h < 1.0 {
-        return [0.0, 0.0, 0.0];
-    }
-    let x = u.rem_euclid(1.0) * w - 0.5;
-    let y = v.clamp(0.0, 1.0) * h - 0.5;
-    let x0 = x.floor() as i32;
-    let y0 = y.floor() as i32;
-    let tx = (x - f64::from(x0)).clamp(0.0, 1.0) as f32;
-    let ty = (y - f64::from(y0)).clamp(0.0, 1.0) as f32;
-    let c00 = texel_rgb(tex, x0, y0);
-    let c10 = texel_rgb(tex, x0 + 1, y0);
-    let c01 = texel_rgb(tex, x0, y0 + 1);
-    let c11 = texel_rgb(tex, x0 + 1, y0 + 1);
-    let top = [
-        c00[0] + (c10[0] - c00[0]) * tx,
-        c00[1] + (c10[1] - c00[1]) * tx,
-        c00[2] + (c10[2] - c00[2]) * tx,
-    ];
-    let bot = [
-        c01[0] + (c11[0] - c01[0]) * tx,
-        c01[1] + (c11[1] - c01[1]) * tx,
-        c01[2] + (c11[2] - c01[2]) * tx,
-    ];
-    [
-        top[0] + (bot[0] - top[0]) * ty,
-        top[1] + (bot[1] - top[1]) * ty,
-        top[2] + (bot[2] - top[2]) * ty,
-    ]
-}
-
-fn texel_rgb(tex: &RgbaImage, x: i32, y: i32) -> [f32; 3] {
-    let w = tex.width() as i32;
-    let h = tex.height() as i32;
-    if w <= 0 || h <= 0 {
-        return [0.0, 0.0, 0.0];
-    }
-    let xx = x.rem_euclid(w) as u32;
-    let yy = y.clamp(0, h - 1) as u32;
-    let p = tex.get_pixel(xx, yy).0;
-    [f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]
-}

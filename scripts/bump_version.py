@@ -27,7 +27,8 @@ def parse_version(text: str) -> tuple[int, int, int, str]:
 
 
 def format_version(major: int, minor: int, patch: int) -> str:
-    return f"{major}.{minor}.{patch:03d}"
+    # Cargo refuse les zéros en tête : 2.0.3, pas 2.0.003.
+    return f"{major}.{minor}.{patch}"
 
 
 def lock_version(major: int, minor: int, patch: int) -> str:

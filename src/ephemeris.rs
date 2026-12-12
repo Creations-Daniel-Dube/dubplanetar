@@ -991,4 +991,5 @@ mod tests {
         assert!(sun.distance_au > earth.distance_au);
         assert!(sun.eq_diameter_arcsec < earth.eq_diameter_arcsec);
     }
+
 }
