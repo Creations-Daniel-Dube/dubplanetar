@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-10        *
+// * Dernières Modifications -->   2026-12-12        *
 // ***************************************************
 //! Bandeau d'animation et de date/heure partagé par les vues Planètes et Lune.
 
@@ -216,6 +216,15 @@ pub fn content_rect(full: egui::Rect) -> egui::Rect {
 
 /// Bandeau en bas de `full`. Le ciel utile est [`content_rect`].
 pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
+    bar_impl(ui, observation, full, false);
+}
+
+/// Comme [`bar`], avec les secondes dans le saut. Réservé à Système Terre-Lune.
+pub fn bar_with_seconds(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
+    bar_impl(ui, observation, full, true);
+}
+
+fn bar_impl(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect, with_seconds: bool) {
     let rect = egui::Rect::from_min_max(
         egui::pos2(full.left() + 12.0, full.bottom() - RESERVE_H + 6.0),
         egui::pos2(full.right() - 12.0, full.bottom() - 8.0),
@@ -285,16 +294,19 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
             .speed(0.25),
     );
     let mut unit = observation.step_unit;
-    egui::ComboBox::from_id_salt("animation-step-unit")
-        .selected_text(unit.label())
-        .width(108.0)
-        .show_ui(&mut left, |ui| {
-            ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
-            ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
-            ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
-            ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
-            ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
-        });
+        egui::ComboBox::from_id_salt("animation-step-unit")
+            .selected_text(unit.label())
+            .width(108.0)
+            .show_ui(&mut left, |ui| {
+                if with_seconds {
+                    ui.selectable_value(&mut unit, StepUnit::Seconds, StepUnit::Seconds.label());
+                }
+                ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
+                ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
+                ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
+                ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
+                ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
+            });
     if unit != observation.step_unit {
         observation.step_unit = unit;
         observation.step_amount = observation.step_amount.clamp(1, unit.max_amount());

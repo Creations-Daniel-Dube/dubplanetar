@@ -13,6 +13,7 @@ serde_json = "1.0"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 rayon = "1.10"
+sgp4 = { version = "2.4", features = ["serde"] }
 ureq = "2.12"
 vsop87 = "3.0.0"
 

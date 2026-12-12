@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-12        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -15,6 +15,7 @@ mod comet_render;
 mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
+mod earth_moon_panel;
 mod ephemerides_event_window;
 mod ephemerides_gen;
 mod ephemerides_panel;
@@ -26,6 +27,8 @@ mod panel;
 mod planet_view_window;
 mod planets_panel;
 mod raster_pump;
+mod sat_catalog;
+mod sat_propagate;
 mod satellite_window;
 mod satellites;
 mod solar_system_panel;
@@ -36,6 +39,7 @@ mod sun_image;
 mod vision;
 
 use aurora_panel::AuroraPanel;
+use earth_moon_panel::EarthMoonPanel;
 use egui::Color32;
 use ephemerides_panel::EphemeridesPanel;
 use geolocation::{GeoStatus, GeoStore};
@@ -125,6 +129,7 @@ impl DubPlanetar {
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
                 Box::new(SolarSystemPanel::new(Arc::clone(&comet_store))),
+                Box::new(EarthMoonPanel::new()),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
