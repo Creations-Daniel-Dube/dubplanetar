@@ -160,8 +160,8 @@ impl Panel for EarthMoonPanel {
         if response.hovered() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
         {
             let delta = ui.input(|i| i.pointer.delta());
-            self.yaw += f64::from(delta.x) * 0.008;
-            self.pitch = (self.pitch - f64::from(delta.y) * 0.008).clamp(-FRAC_PI_2, FRAC_PI_2);
+            self.yaw += f64::from(delta.x) * 0.005;
+            self.pitch = (self.pitch - f64::from(delta.y) * 0.005).clamp(-FRAC_PI_2, FRAC_PI_2);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.dragged_by(egui::PointerButton::Primary) {
             let side = f64::from(room.width().min(room.height()));
