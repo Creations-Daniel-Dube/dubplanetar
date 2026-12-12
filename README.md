@@ -1,8 +1,8 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 2.0.6**
+**Version 2.0.7**
 
-Manuel illustré : ouvrez [`documentation/index.html`](documentation/index.html) dans un navigateur.
+Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
 Application de bureau pour visualiser les planètes, la Lune et le Soleil telles qu'elles apparaîtraient dans un télescope, avec les vraies tailles angulaires. Les planètes et la Lune montrent aussi leur phase, à l'instant choisi. Le Soleil suit l'heure de l'ordinateur.
 
@@ -24,7 +24,7 @@ Le dépôt GitHub : [Creations-Daniel-Dube/dubplanetar](https://github.com/Creat
 
 ## Manuel de l'utilisateur (français)
 
-La version illustrée, avec captures d'écran, est dans [`documentation/index.html`](documentation/index.html). Le texte ci-dessous reste la référence complète.
+La version illustrée, avec captures d'écran, est en ligne : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). Dans le logiciel, le **?** rouge du menu ouvre cette page. Le texte ci-dessous reste la référence complète.
 
 ### Démarrage
 
@@ -45,6 +45,8 @@ Sept entrées mènent aux parties du logiciel :
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
 | **Éphémérides** | Tables de 365 jours, visibles depuis vos coordonnées. |
 | **Aurores Boréales** | Conditions et prévisions d'aurores pour le site IP. |
+
+Sous ces boutons, le **?** rouge ouvre le [manuel illustré](https://creations-daniel-dube.github.io/dubplanetar/documentation/) dans le navigateur. Il faut une connexion Internet.
 
 La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
 
@@ -378,6 +380,8 @@ You can browse the **Solar System** in 3D, inspect the **Earth–Moon system** w
 | **Soleil** | The Sun right now, on the computer's clock. |
 | **Éphémérides** | 365-day tables of events visible from your site. |
 | **Aurores Boréales** | Aurora conditions and forecasts for the IP site. |
+
+Below those buttons, the red **?** opens the [illustrated manual](https://creations-daniel-dube.github.io/dubplanetar/documentation/) in the browser. This needs an Internet connection.
 
 **Date**, **time**, and **animation** live in the bottom bar on **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle**, and **Lune**. **Éphémérides** uses the same clock as the start of its 365-day window.
 
