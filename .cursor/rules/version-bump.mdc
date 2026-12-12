@@ -1,0 +1,28 @@
+---
+description: Incrémente automatiquement la version Cargo.toml à chaque modification du logiciel
+alwaysApply: true
+---
+
+# Versionnement dubPlanetar
+
+À chaque modification du logiciel, incrémenter **une seule fois** `version` dans `Cargo.toml`, **avant de terminer**.
+
+Format actuel : `X.Y.ZZZ` (Z sur 3 chiffres), ex. `2.0.001`.
+
+Choisir le **niveau le plus élevé** parmi les changements de la demande :
+
+- **patch** (`Z = Z + 1`) : corrections, petits changements, modifications ou ajout de fonctions.
+- **minor** (`Y = Y + 1`, `Z` revient à `001`) : nouveau module, nouvel item de menu + écran, nouvel onglet/panneau autonome.
+- **major** (`X = X + 1`, `Y` revient à `0`, `Z` à `001`) : changement majeur du moteur ou du fonctionnement profond du logiciel.
+
+Commande obligatoire :
+
+```bash
+python scripts/bump_version.py patch
+python scripts/bump_version.py minor
+python scripts/bump_version.py major
+```
+
+Ne pas incrémenter pour : lecture seule, questions, exploration, ni pour la maintenance de ces règles/hooks/scripts de version.
+Ne pas éditer `version` à la main : toujours passer par le script (il met aussi à jour `Cargo.lock`).
+Le titre de fenêtre lit `CARGO_PKG_VERSION` ; le bump de `Cargo.toml` suffit pour l'affichage.
