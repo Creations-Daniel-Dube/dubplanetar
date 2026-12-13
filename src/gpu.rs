@@ -211,22 +211,6 @@ fn write_rgba_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &RgbaIm
     );
 }
 
-pub fn upload_color_image(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    image: &egui::ColorImage,
-    label: &str,
-) -> wgpu::TextureView {
-    let width = image.size[0].max(1) as u32;
-    let height = image.size[1].max(1) as u32;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for px in &image.pixels {
-        rgba.extend_from_slice(&[px.r(), px.g(), px.b(), px.a()]);
-    }
-    let raw = RgbaImage::from_raw(width, height, rgba).expect("ColorImage sized");
-    upload_rgba(device, queue, &raw, label)
-}
-
 fn write_rgba(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &RgbaImage) {
     let width = image.width().max(1);
     let height = image.height().max(1);
