@@ -150,9 +150,13 @@ pub struct SceneFrame {
     pub sun_radius_au: f32,
     pub sun_halo_px: f32,
     pub sun_brightness: f32,
+    /// 1 = Soleil lointain dessiné comme une étoile (noyau, halo, branches).
+    pub sun_star: f32,
     pub to_camera: Vec3,
     pub globes: Vec<GlobeDraw>,
     pub lines: Vec<LineStrip>,
+    /// Change quand les orbites sont reconstruites. La rotation garde la même valeur.
+    pub lines_gen: u64,
     pub comets: Vec<CometInstance>,
     pub markers: Vec<(Vec3, f32, [f32; 4])>,
 }
@@ -201,6 +205,8 @@ pub struct SolarSystemGpu {
     star_count: u32,
     line_vb: wgpu::Buffer,
     line_capacity: u32,
+    line_gen: u64,
+    line_count: u32,
     comet_vb: wgpu::Buffer,
     comet_capacity: u32,
     marker_vb: wgpu::Buffer,
@@ -574,6 +580,8 @@ impl SolarSystemGpu {
             star_count: star_instances.len() as u32,
             line_vb,
             line_capacity: 8192,
+            line_gen: u64::MAX,
+            line_count: 0,
             comet_vb,
             comet_capacity: 256,
             marker_vb,
@@ -641,7 +649,7 @@ impl SolarSystemGpu {
         ];
         let sun_halo = SunUniform {
             center_radius: sun_center,
-            halo: [scene.sun_halo_px, scene.sun_brightness, 0.0, 0.0],
+            halo: [scene.sun_halo_px, scene.sun_brightness, scene.sun_star, 0.0],
         };
         let sun_core = SunUniform {
             center_radius: sun_center,
@@ -690,12 +698,16 @@ impl SolarSystemGpu {
             }
         }
 
-        let line_verts = build_lines(&scene.lines);
-        self.ensure_line_capacity(line_verts.len() as u32);
-        if !line_verts.is_empty() {
-            self.render_state
-                .queue
-                .write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&line_verts));
+        if self.line_gen != scene.lines_gen {
+            let line_verts = build_lines(&scene.lines);
+            self.ensure_line_capacity(line_verts.len() as u32);
+            if !line_verts.is_empty() {
+                self.render_state
+                    .queue
+                    .write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&line_verts));
+            }
+            self.line_count = line_verts.len() as u32;
+            self.line_gen = scene.lines_gen;
         }
         self.ensure_comet_capacity(scene.comets.len() as u32);
         if !scene.comets.is_empty() {
@@ -766,10 +778,10 @@ impl SolarSystemGpu {
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
             pass.draw_indexed(0..6, 0, 0..1);
 
-            if !line_verts.is_empty() {
+            if self.line_count > 0 {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, self.line_vb.slice(..));
-                pass.draw(0..line_verts.len() as u32, 0..1);
+                pass.draw(0..self.line_count, 0..1);
             }
 
             pass.set_pipeline(&self.globe_pipeline);
