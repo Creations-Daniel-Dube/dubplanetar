@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.11**
+**Version 3.0.19**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -110,12 +110,14 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - **Bouton gauche** + glisser : pan.
 - **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Vision réelle / Nord / Axe du pôle). Échap ferme la fenêtre.
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
-- Case **Afficher les orbites** (cochée par défaut). Les orbites des comètes restent plus discrètes que celles des planètes, mais assez claires pour se suivre sur le fond d'étoiles.
 - Case **Afficher les comètes** (cochée par défaut).
-- Case **Comète périodique** (décochée par défaut).
-- Case **Afficher les étiquettes** (cochée par défaut) : noms du Soleil et des planètes, et nom d'une comète si sa magnitude estimée est inférieure à 4. Décochée, les objets restent visibles, sans ces noms.
-- Curseur **Luminosité Soleil** (défaut 8 ; intensité du halo, et de près sa taille).
+- Case **Orbites des planètes** (cochée par défaut). Les orbites des planètes sont gris clair. Décochée, elles disparaissent ; les planètes restent visibles.
+- Case **Étiquettes planètes** (cochée par défaut) : noms du Soleil et des planètes. Décochée, ces noms disparaissent ; les objets restent visibles.
+- Case **Orbites des comètes** (cochée par défaut). Les orbites des comètes sont bleu acier foncé. Décochée, elles disparaissent ; les comètes restent visibles. La case est inactive quand **Afficher les comètes** est décochée.
+- Case **Étiquettes comètes** (cochée par défaut) : nom d'une comète si sa magnitude estimée est inférieure ou égale à 7. Décochée, ces noms disparaissent ; les comètes restent visibles. La case est inactive quand **Afficher les comètes** est décochée.
 - Curseur **Magnitude ≤** (défaut 12 ; les comètes plus faibles que le seuil sont masquées).
+- Curseur **Luminosité Soleil** (défaut 8 ; intensité du halo, et de près sa taille).
+- Case **Comète périodique** (décochée par défaut), sur la ligne suivante, sous **Afficher les comètes**.
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
 - Barre d'échelle en UA.
 
@@ -446,12 +448,14 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Left-drag**: pan.
 - **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, Real vision / North / Pole-axis checkboxes). Escape closes it.
 - **Click** a comet: opens its detail window.
-- **Afficher les orbites** (on by default). Comet orbits stay quieter than planet orbits, but bright enough to follow on the star field.
 - **Afficher les comètes** (on by default).
-- **Comète périodique** (off by default).
-- **Afficher les étiquettes** (on by default): names of the Sun and planets, and a comet name when its estimated magnitude is below 4. Unchecked, the objects stay visible without those names.
-- **Luminosité Soleil** slider (default 8; halo intensity, and close up its size).
+- **Orbites des planètes** (on by default). Planet orbits are light gray. Unchecked, the orbits hide and the planets stay visible.
+- **Étiquettes planètes** (on by default): names of the Sun and the planets. Unchecked, those names hide and the objects stay visible.
+- **Orbites des comètes** (on by default). Comet orbits are dark steel blue. Unchecked, the orbits hide and the comets stay visible. The box is disabled while **Afficher les comètes** is unchecked.
+- **Étiquettes comètes** (on by default): a comet name when its estimated magnitude is 7 or brighter. Unchecked, those names hide and the comets stay visible. The box is disabled while **Afficher les comètes** is unchecked.
 - **Magnitude ≤** slider (default 12; fainter comets are hidden).
+- **Luminosité Soleil** slider (default 8; halo intensity, and close up its size).
+- **Comète périodique** (off by default), on the next line, under **Afficher les comètes**.
 - **Grossissement par défaut**: restores opening zoom, pan, and orientation (top-down ecliptic).
 - Scale bar in AU.
 

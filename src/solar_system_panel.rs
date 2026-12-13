@@ -42,9 +42,10 @@ const COMET_SEARCH_LIST_CAP: usize = 200;
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
-const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
-/// Plus discrète que `ORBIT`, mais encore lisible sur le fond d'étoiles.
-const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(78, 98, 120, 180);
+/// Gris de même luminosité que le cyan rgb(56, 196, 214), distinct du bleu acier des comètes.
+const ORBIT: egui::Color32 = egui::Color32::from_rgb(168, 168, 168);
+/// Bleu acier foncé : visible sur le fond d'étoiles, distinct du gris des planètes.
+const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgb(46, 58, 76);
 const COMET_LABEL: egui::Color32 = egui::Color32::from_rgb(110, 155, 175);
 const COMET_BANNER: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 const COMET_BANNER_TEXT: egui::Color32 = egui::Color32::from_rgb(20, 20, 10);
@@ -132,9 +133,12 @@ pub struct SolarSystemPanel {
     /// Objet autour duquel yaw/pitch orbitent (reste fixe à l'écran si pan = 0).
     orbit_focus: OrbitFocus,
     show_orbits: bool,
+    show_comet_orbits: bool,
     show_comets: bool,
-    /// Noms du Soleil, des planètes et des comètes, à côté des objets.
+    /// Noms du Soleil et des planètes, à côté des objets.
     show_labels: bool,
+    /// Noms des comètes, à côté des objets assez brillants.
+    show_comet_labels: bool,
     /// Afficher aussi les périodiques (P/, nP/) — décoché = moins de trafic.
     show_periodic_comets: bool,
     /// N'afficher que les comètes avec magnitude estimée ≤ cette limite (plus petit = plus brillant).
@@ -173,6 +177,7 @@ struct LineCacheKey {
     /// Minute julienne : le foyer bouge pendant l'animation, pas pendant la rotation.
     minute: i64,
     show_orbits: bool,
+    show_comet_orbits: bool,
     show_comets: bool,
     show_periodic: bool,
     mag_q: i32,
@@ -190,8 +195,10 @@ impl SolarSystemPanel {
             pitch: -FRAC_PI_2,
             orbit_focus: OrbitFocus::Sun,
             show_orbits: true,
+            show_comet_orbits: true,
             show_comets: true,
             show_labels: true,
+            show_comet_labels: true,
             show_periodic_comets: false,
             comet_mag_limit: COMET_MAG_LIMIT_DEFAULT,
             sun_brightness: SUN_BRIGHTNESS_DEFAULT,
@@ -394,22 +401,55 @@ impl Panel for SolarSystemPanel {
         ui.put(
             egui::Rect::from_min_size(
                 egui::pos2(full.left() + 16.0, full.top() + 86.0),
-                egui::vec2(168.0, 22.0),
+                egui::vec2(158.0, 22.0),
             ),
-            egui::Checkbox::new(&mut self.show_orbits, "Afficher les orbites"),
+            egui::Checkbox::new(&mut self.show_comets, "Afficher les comètes"),
         );
         ui.put(
             egui::Rect::from_min_size(
-                egui::pos2(full.left() + 196.0, full.top() + 86.0),
-                egui::vec2(168.0, 22.0),
+                egui::pos2(full.left() + 180.0, full.top() + 86.0),
+                egui::vec2(158.0, 22.0),
             ),
-            egui::Checkbox::new(&mut self.show_comets, "Afficher les comètes"),
+            egui::Checkbox::new(&mut self.show_orbits, "Orbites des planètes"),
+        );
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 344.0, full.top() + 86.0),
+                egui::vec2(152.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut self.show_labels, "Étiquettes planètes"),
         );
         ui.add_enabled_ui(self.show_comets, |ui| {
             ui.put(
                 egui::Rect::from_min_size(
-                    egui::pos2(full.left() + 376.0, full.top() + 86.0),
-                    egui::vec2(168.0, 22.0),
+                    egui::pos2(full.left() + 502.0, full.top() + 86.0),
+                    egui::vec2(160.0, 22.0),
+                ),
+                egui::Checkbox::new(&mut self.show_comet_orbits, "Orbites des comètes"),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 668.0, full.top() + 86.0),
+                    egui::vec2(156.0, 22.0),
+                ),
+                egui::Checkbox::new(&mut self.show_comet_labels, "Étiquettes comètes"),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 830.0, full.top() + 84.0),
+                    egui::vec2(230.0, 26.0),
+                ),
+                egui::Slider::new(
+                    &mut self.comet_mag_limit,
+                    COMET_MAG_LIMIT_MIN..=COMET_MAG_LIMIT_MAX,
+                )
+                .text("Magnitude ≤")
+                .fixed_decimals(0),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 16.0, full.top() + 114.0),
+                    egui::vec2(158.0, 22.0),
                 ),
                 egui::Checkbox::new(&mut self.show_periodic_comets, "Comète périodique"),
             );
@@ -430,9 +470,10 @@ impl Panel for SolarSystemPanel {
                 self.selected_comet = None;
             }
         }
+        let reset_rect = reset_zoom_rect(ui, full);
         ui.put(
             egui::Rect::from_min_size(
-                egui::pos2(full.left() + 556.0, full.top() + 84.0),
+                egui::pos2(reset_rect.left() - 12.0 - 280.0, full.top() + 84.0),
                 egui::vec2(280.0, 26.0),
             ),
             egui::Slider::new(
@@ -441,30 +482,9 @@ impl Panel for SolarSystemPanel {
             )
             .text("Luminosité Soleil"),
         );
-        ui.add_enabled_ui(self.show_comets, |ui| {
-            ui.put(
-                egui::Rect::from_min_size(
-                    egui::pos2(full.left() + 16.0, full.top() + 114.0),
-                    egui::vec2(360.0, 26.0),
-                ),
-                egui::Slider::new(
-                    &mut self.comet_mag_limit,
-                    COMET_MAG_LIMIT_MIN..=COMET_MAG_LIMIT_MAX,
-                )
-                .text("Magnitude ≤")
-                .fixed_decimals(0),
-            );
-        });
-        ui.put(
-            egui::Rect::from_min_size(
-                egui::pos2(full.left() + 392.0, full.top() + 114.0),
-                egui::vec2(180.0, 22.0),
-            ),
-            egui::Checkbox::new(&mut self.show_labels, "Afficher les étiquettes"),
-        );
         place_reset_button(
             ui,
-            reset_zoom_rect(ui, full),
+            reset_rect,
             &mut self.zoom,
             &mut self.pan_x_au,
             &mut self.pan_y_au,
@@ -524,6 +544,7 @@ impl Panel for SolarSystemPanel {
             day,
             minute: (jd * 1440.0).round() as i64,
             show_orbits: self.show_orbits,
+            show_comet_orbits: self.show_comet_orbits,
             show_comets: self.show_comets,
             show_periodic: self.show_periodic_comets,
             mag_q: (self.comet_mag_limit * 10.0).round() as i32,
@@ -548,21 +569,21 @@ impl Panel for SolarSystemPanel {
                         });
                     }
                 }
-                if self.show_comets {
-                    for comet in &self.visible_comets {
-                        if !self.comet_drawn(comet, jd, mag_limit) {
-                            continue;
-                        }
-                        if let Some(pts) = self.comet_orbits.get(&comet.designation) {
-                            lines.push(LineStrip {
-                                points: pts
-                                    .iter()
-                                    .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
-                                    .collect(),
-                                color: line_color(COMET_ORBIT),
-                                close: false,
-                            });
-                        }
+            }
+            if self.show_comet_orbits && self.show_comets {
+                for comet in &self.visible_comets {
+                    if !self.comet_drawn(comet, jd, mag_limit) {
+                        continue;
+                    }
+                    if let Some(pts) = self.comet_orbits.get(&comet.designation) {
+                        lines.push(LineStrip {
+                            points: pts
+                                .iter()
+                                .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
+                                .collect(),
+                            color: line_color(COMET_ORBIT),
+                            close: false,
+                        });
                     }
                 }
             }
@@ -650,7 +671,7 @@ impl Panel for SolarSystemPanel {
                     let p = rel(pos);
                     faint.push((p, r * ppp, [0.78, 0.92, 0.86, fade]));
                 }
-                if self.show_labels && style.show_label && mag.is_some() {
+                if self.show_comet_labels && style.show_label && mag.is_some() {
                     comet_labels.push((screen, style.hit_radius, comet.label().to_owned()));
                 }
                 comet_markers.push(CometMarker {
@@ -748,6 +769,8 @@ impl Panel for SolarSystemPanel {
                     );
                 }
             }
+        }
+        if self.show_comet_labels {
             for (screen, radius, name) in &comet_labels {
                 clip.text(
                     *screen + egui::vec2(*radius + 4.0, -4.0),
@@ -1893,17 +1916,26 @@ mod tests {
     }
 
     #[test]
-    fn comet_orbits_stay_readable_under_planet_orbits() {
+    fn comet_orbits_stay_visible_and_distinct_from_planet_orbits() {
         let planet = line_color(ORBIT);
         let comet = line_color(COMET_ORBIT);
         let luma = |c: [f32; 4]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3];
-        let planet_luma = luma(planet);
-        let comet_luma = luma(comet);
-        assert!(comet[3] > 0.65, "orbite de comète trop transparente : {}", comet[3]);
-        assert!(comet_luma > 0.22, "orbite de comète trop sombre : {comet_luma}");
+        assert!(comet[3] > 0.9, "orbite de comète trop transparente : {}", comet[3]);
+        assert!(luma(comet) > 0.16, "orbite de comète trop sombre : {}", luma(comet));
         assert!(
-            comet_luma < planet_luma * 0.88,
-            "orbite de comète trop proche de l'orbite planète : {comet_luma} / {planet_luma}"
+            (planet[0] - planet[1]).abs() < 0.01 && (planet[1] - planet[2]).abs() < 0.01,
+            "orbite planète pas grise"
+        );
+        assert!(
+            (luma(planet) - 0.657).abs() < 0.01,
+            "orbite planète pas à la luminosité du cyan : {}",
+            luma(planet)
+        );
+        assert!(
+            luma(comet) < luma(planet) * 0.55,
+            "orbite de comète pas assez foncée : {} / {}",
+            luma(comet),
+            luma(planet)
         );
     }
 }

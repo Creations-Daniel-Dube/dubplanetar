@@ -585,8 +585,8 @@ pub fn style_from_magnitude(mag: Option<f64>, size_scale: f64) -> MagStyle {
         alpha,
         glow,
         tail,
-        // Nom sur la carte seulement si la comète est plus brillante que la magnitude 4.
-        show_label: mag < 4.0,
+        // Nom sur la carte si la magnitude estimée est inférieure ou égale à 7.
+        show_label: mag <= 7.0,
         hit_radius: if tail >= 0.05 {
             head_diam * 0.65 + 6.0
         } else {
@@ -1416,8 +1416,10 @@ mod tests {
         assert!(bright.tail > 0.7);
         assert!(bright.show_label);
         assert!(style_from_magnitude(Some(3.9), 1.0).show_label);
-        assert!(!style_from_magnitude(Some(4.0), 1.0).show_label);
-        assert!(!mid.show_label);
+        assert!(style_from_magnitude(Some(4.0), 1.0).show_label);
+        assert!(style_from_magnitude(Some(7.0), 1.0).show_label);
+        assert!(!style_from_magnitude(Some(7.1), 1.0).show_label);
+        assert!(mid.show_label);
         assert!(mid.size_px < bright.size_px);
         assert!(faint.size_px >= MIN_MARKER_PX);
         assert!(faint.tail < 0.05);
