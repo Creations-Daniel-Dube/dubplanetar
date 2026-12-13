@@ -1,0 +1,32 @@
+---
+description: Met à jour README.md et documentation/index.html après chaque version et chaque fonction terminée
+alwaysApply: true
+---
+
+# Documentation utilisateur
+
+À chaque modification du logiciel, **avant de terminer**, mettre à jour :
+
+- `README.md`
+- `documentation/index.html`
+
+## Numéros de version
+
+Après `python scripts/bump_version.py`, recopier la version de `Cargo.toml` partout où elle apparaît :
+
+- `README.md` : ligne `**Version X.Y.Z**`
+- `documentation/index.html` : sommaire `Manuel · version X.Y.Z` et pied de page `dubPlanetar X.Y.Z`
+
+Les trois fichiers doivent afficher la même version.
+
+## Nouvelles fonctions
+
+Documenter uniquement ce qui est **terminé et fonctionnel** : comportement visible, gestes, menus, limites. Adapter le sommaire, le parcours de démarrage, les tableaux et les captures du manuel si l'écran change.
+
+Ne pas documenter un travail inachevé, un essai, ni une fonction qui ne marche pas encore.
+
+Le README reste la référence complète. Le manuel illustré en reprend le mode d'emploi.
+
+## Exceptions
+
+Pas de mise à jour pour : lecture seule, questions, exploration, ni pour la maintenance de ces règles/hooks/scripts.
