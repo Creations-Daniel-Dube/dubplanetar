@@ -133,6 +133,8 @@ pub struct SolarSystemPanel {
     orbit_focus: OrbitFocus,
     show_orbits: bool,
     show_comets: bool,
+    /// Noms du Soleil, des planètes et des comètes, à côté des objets.
+    show_labels: bool,
     /// Afficher aussi les périodiques (P/, nP/) — décoché = moins de trafic.
     show_periodic_comets: bool,
     /// N'afficher que les comètes avec magnitude estimée ≤ cette limite (plus petit = plus brillant).
@@ -189,6 +191,7 @@ impl SolarSystemPanel {
             orbit_focus: OrbitFocus::Sun,
             show_orbits: true,
             show_comets: true,
+            show_labels: true,
             show_periodic_comets: false,
             comet_mag_limit: COMET_MAG_LIMIT_DEFAULT,
             sun_brightness: SUN_BRIGHTNESS_DEFAULT,
@@ -452,6 +455,13 @@ impl Panel for SolarSystemPanel {
                 .fixed_decimals(0),
             );
         });
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 392.0, full.top() + 114.0),
+                egui::vec2(180.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut self.show_labels, "Afficher les étiquettes"),
+        );
         place_reset_button(
             ui,
             reset_zoom_rect(ui, full),
@@ -589,6 +599,8 @@ impl Panel for SolarSystemPanel {
         let mut comets = Vec::new();
         let mut faint = Vec::new();
         let mut comet_markers: Vec<CometMarker> = Vec::new();
+        // Dessinées après l'image GPU, sinon la carte les recouvre.
+        let mut comet_labels: Vec<(egui::Pos2, f32, String)> = Vec::new();
         if self.show_comets {
             for comet in &self.visible_comets {
                 if !self.comet_drawn(comet, jd, mag_limit) {
@@ -638,14 +650,8 @@ impl Panel for SolarSystemPanel {
                     let p = rel(pos);
                     faint.push((p, r * ppp, [0.78, 0.92, 0.86, fade]));
                 }
-                if style.show_label {
-                    clip.text(
-                        screen + egui::vec2(style.size_px * 0.6 + 4.0, -4.0),
-                        egui::Align2::LEFT_CENTER,
-                        comet.label(),
-                        egui::FontId::proportional(11.0),
-                        COMET_LABEL,
-                    );
+                if self.show_labels && style.show_label && mag.is_some() {
+                    comet_labels.push((screen, style.hit_radius, comet.label().to_owned()));
                 }
                 comet_markers.push(CometMarker {
                     designation: comet.designation.clone(),
@@ -722,22 +728,33 @@ impl Panel for SolarSystemPanel {
                 egui::Color32::from_rgb(255, 196, 64),
             );
         }
-        for m in &markers {
-            if let Some(body) = m.body {
+        if self.show_labels {
+            for m in &markers {
+                if let Some(body) = m.body {
+                    clip.text(
+                        m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                        egui::Align2::LEFT_CENTER,
+                        body.name_fr(),
+                        egui::FontId::proportional(12.0),
+                        LABEL,
+                    );
+                } else {
+                    clip.text(
+                        m.screen + egui::vec2(sun_halo_pt * 0.45 + 4.0, -6.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Soleil",
+                        egui::FontId::proportional(13.0),
+                        LABEL,
+                    );
+                }
+            }
+            for (screen, radius, name) in &comet_labels {
                 clip.text(
-                    m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                    *screen + egui::vec2(*radius + 4.0, -4.0),
                     egui::Align2::LEFT_CENTER,
-                    body.name_fr(),
-                    egui::FontId::proportional(12.0),
-                    LABEL,
-                );
-            } else {
-                clip.text(
-                    m.screen + egui::vec2(sun_halo_pt * 0.45 + 4.0, -6.0),
-                    egui::Align2::LEFT_CENTER,
-                    "Soleil",
-                    egui::FontId::proportional(13.0),
-                    LABEL,
+                    name,
+                    egui::FontId::proportional(11.0),
+                    COMET_LABEL,
                 );
             }
         }

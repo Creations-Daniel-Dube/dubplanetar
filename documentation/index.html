@@ -10,7 +10,7 @@
   <div class="wrap">
     <nav class="toc" aria-label="Sommaire">
       <a class="brand" href="#haut">dubPlanetar</a>
-      <div class="ver">Manuel · version 3.0.9</div>
+      <div class="ver">Manuel · version 3.0.11</div>
       <ol>
         <li><a href="#demarrage">1. Démarrage</a></li>
         <li><a href="#premier">2. Premier parcours</a></li>
@@ -34,7 +34,7 @@
       <header class="hero">
         <p class="kicker">Manuel de l'utilisateur</p>
         <h1>Voir le ciel tel qu'il se présente au télescope</h1>
-        <p class="lead">dubPlanetar montre les planètes, la Lune et le Soleil avec leurs vraies tailles angulaires et, pour les planètes et la Lune, leur phase à l'instant choisi. Ce manuel décrit chaque écran, les gestes de la souris et un parcours de première utilisation. Les captures ont été faites le 12 décembre 2026, depuis Val-d'Or.</p>
+        <p class="lead">dubPlanetar montre les planètes, la Lune et le Soleil avec leurs vraies tailles angulaires et, pour les planètes et la Lune, leur phase à l'instant choisi. Ce manuel décrit chaque écran, les gestes de la souris et un parcours de première utilisation. Les captures ont été faites le 12 décembre 2026, depuis Val-d'Or. Les vues du Système Solaire ont été actualisées le 13 décembre 2026.</p>
       </header>
 
       <section id="demarrage">
@@ -42,7 +42,7 @@
         <p>Lancez <strong>dubPlanetar</strong>. La fenêtre s'ouvre agrandie. Le menu occupe la colonne de gauche ; la vue occupe le reste. Au premier démarrage, l'écran <strong>Système Solaire</strong> s'affiche avec la date et l'heure actuelles, arrondies à la minute.</p>
         <p>La <strong>position observateur</strong> apparaît en bas du menu. Au lancement, le logiciel tente une géolocalisation IP, conservée dans <code>%LOCALAPPDATA%/dubPlanetar/</code> pendant 7 jours. Cette position sert aux tables d'<strong>Éphémérides</strong>, au fond d'étoiles de la <strong>Lune</strong>, et aux autres calculs liés au site. Les <strong>Aurores Boréales</strong> utilisent toujours la position IP de l'ordinateur, même si vous avez saisi des coordonnées à la main.</p>
         <figure>
-          <img src="captures/01-systeme-solaire.png" alt="Écran d'ouverture Système Solaire, 12 décembre 2026">
+          <img src="captures/01-systeme-solaire.png" alt="Écran d'ouverture Système Solaire, 13 décembre 2026">
           <figcaption><b>Figure 1.</b> Ouverture : menu à gauche, carte du Système solaire, bandeau d'animation en bas. La position observateur est sous le menu.</figcaption>
         </figure>
         <div class="note"><strong>Fenêtre.</strong> La taille minimale est d'environ 1780 × 890. Les tableaux d'éphémérides et les graphiques d'aurores demandent cette largeur pour rester lisibles.</div>
@@ -158,8 +158,8 @@
         <p>Au démarrage, un fil d'arrière-plan charge le catalogue MPC <code>AllCometEls.txt</code>, rafraîchi s'il a plus de 7 jours. Sur cette carte, seules les comètes dont le périhélie tombe dans la fenêtre de −3 mois à +12 mois autour de la date, ou encore proches du Soleil (distance ≤ 8 UA), sont dessinées. Les fragments SOHO sont exclus. Le curseur de magnitude et la case <strong>Comète périodique</strong> filtrent encore : décochée, les périodiques restent masquées. Un bandeau jaune <strong>Traitement des comètes en cours...</strong> reste tant que le catalogue n'est pas prêt.</p>
         <p>En haut au centre, la recherche porte sur le catalogue hors SOHO, périhélie entre les années −100 et 2500. Tapez un nom ou une désignation, triez par <strong>Nom</strong> ou par <strong>Périhélie</strong>, puis choisissez une entrée. La date passe au jour du périhélie, l'animation s'arrête, et la vue se centre sur la comète. La comète choisie reste dessinée même hors du filtre habituel.</p>
         <figure>
-          <img src="captures/05-comete-halley.png" alt="Système Solaire centré sur la comète de Halley au périhélie de 2061">
-          <figcaption><b>Figure 7.</b> Recherche de Halley : la date passe au 13 août 2061 et la vue se centre sur la comète.</figcaption>
+          <img src="captures/05-comete-halley.png" alt="Système Solaire centré sur 1P/Halley au périhélie de 2061, nom visible à côté de la comète">
+          <figcaption><b>Figure 7.</b> Recherche de Halley : la date passe au 13 août 2061 et la vue se centre sur la comète. Magnitude estimée 2,2 : le nom 1P/Halley apparaît à côté.</figcaption>
         </figure>
         <div class="pair">
           <figure class="tight">
@@ -176,6 +176,7 @@
           <li><strong>Afficher les orbites</strong>, cochée par défaut. Les orbites des comètes sont plus discrètes que celles des planètes, sans disparaître dans le fond d'étoiles.</li>
           <li><strong>Afficher les comètes</strong>, cochée par défaut.</li>
           <li><strong>Comète périodique</strong>, décochée par défaut.</li>
+          <li><strong>Afficher les étiquettes</strong>, cochée par défaut. Les noms du Soleil et des planètes restent à côté des objets. Une comète garde son nom si sa magnitude estimée est inférieure à 4, comme Halley au périhélie de 2061. Décochée, les objets restent visibles, sans ces noms.</li>
           <li><strong>Luminosité Soleil</strong> part de 8. Il règle l'intensité du halo, et de près sa taille.</li>
           <li><strong>Magnitude ≤</strong>, défaut 12 : les comètes plus faibles sont masquées.</li>
         </ul>
@@ -397,7 +398,7 @@
       </section>
 
       <footer class="colophon">
-        dubPlanetar 3.0.9 · manuel illustré · captures du 12 décembre 2026.<br>
+        dubPlanetar 3.0.11 · manuel illustré · captures du 12 décembre 2026, vues Système Solaire actualisées le 13 décembre 2026.<br>
         Dépôt : <a href="https://github.com/Creations-Daniel-Dube/dubplanetar">Creations-Daniel-Dube/dubplanetar</a>.
       </footer>
     </main>

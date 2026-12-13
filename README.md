@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.9**
+**Version 3.0.11**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -113,6 +113,7 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - Case **Afficher les orbites** (cochée par défaut). Les orbites des comètes restent plus discrètes que celles des planètes, mais assez claires pour se suivre sur le fond d'étoiles.
 - Case **Afficher les comètes** (cochée par défaut).
 - Case **Comète périodique** (décochée par défaut).
+- Case **Afficher les étiquettes** (cochée par défaut) : noms du Soleil et des planètes, et nom d'une comète si sa magnitude estimée est inférieure à 4. Décochée, les objets restent visibles, sans ces noms.
 - Curseur **Luminosité Soleil** (défaut 8 ; intensité du halo, et de près sa taille).
 - Curseur **Magnitude ≤** (défaut 12 ; les comètes plus faibles que le seuil sont masquées).
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
@@ -448,6 +449,7 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Afficher les orbites** (on by default). Comet orbits stay quieter than planet orbits, but bright enough to follow on the star field.
 - **Afficher les comètes** (on by default).
 - **Comète périodique** (off by default).
+- **Afficher les étiquettes** (on by default): names of the Sun and planets, and a comet name when its estimated magnitude is below 4. Unchecked, the objects stay visible without those names.
 - **Luminosité Soleil** slider (default 8; halo intensity, and close up its size).
 - **Magnitude ≤** slider (default 12; fainter comets are hidden).
 - **Grossissement par défaut**: restores opening zoom, pan, and orientation (top-down ecliptic).
