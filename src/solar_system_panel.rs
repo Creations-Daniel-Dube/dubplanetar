@@ -2,8 +2,8 @@
 // * Créations Daniel Dubé            Daniel Dubé    *
 // * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
-//! Système solaire en vue 3D projetée (egui), à la date partagée.
-//! Soleil = étoile lumineuse ; planètes = disques texturés éclairés par le Soleil.
+//! Système solaire en vue 3D GPU, à la date partagée.
+//! Le Soleil est une source de lumière ; les étiquettes restent en egui.
 //! Comètes MPC (noyau + queues) filtrées autour de la date d'observation.
 
 use std::collections::HashMap;
@@ -21,9 +21,13 @@ use crate::comet_ephemeris;
 use crate::comet_render;
 use crate::comet_view_window::CometViewWindow;
 use crate::ephemeris::{self, Orientation, Vec3};
+use crate::gpu;
+use crate::solar_system_gpu::{
+    ecliptic_orientation, ortho_view_proj, CometInstance, GlobeDraw, LineStrip, SceneFrame,
+    SolarSystemGpu,
+};
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
-use crate::star_catalog;
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
 use crate::vision;
 
@@ -67,7 +71,14 @@ const SUN_STAR_CORE: usize = 14;
 /// Distance de référence à luminosité = 1 (échelle Terre).
 const SUN_STAR_DIST_AU: f64 = 1.0;
 /// Défaut du curseur « Luminosité Soleil » — à ajuster selon vos préférences.
-const SUN_BRIGHTNESS_DEFAULT: f32 = 5.0;
+const SUN_BRIGHTNESS_DEFAULT: f32 = 1.30;
+/// Halo max, en fraction d'UA à l'écran, dès que l'orbite terrestre est assez large.
+const SUN_HALO_MAX_AU: f32 = 0.28;
+/// De loin, le Soleil reste une étoile brillante (ordre de la magnitude −5).
+const SUN_STAR_HALO_PX: f32 = 16.0;
+const SUN_STAR_CORE_PX: f32 = 3.4;
+/// Comète assez brillante pour le sprite coma + queues. Au-delà : petit point.
+const COMET_LUMINOUS_MAG: f64 = 5.0;
 const SUN_BRIGHTNESS_MIN: f32 = 0.2;
 const SUN_BRIGHTNESS_MAX: f32 = 8.0;
 
@@ -152,6 +163,26 @@ pub struct SolarSystemPanel {
     comet_search_cache: Vec<CometSearchEntry>,
     /// Clé du dernier rebuild : (query, sort, taille catalogue Ready).
     comet_search_cache_key: Option<(String, CometSearchSort, usize)>,
+    render_state: Option<egui_wgpu::RenderState>,
+    gpu: Option<SolarSystemGpu>,
+    gpu_error: Option<String>,
+    /// Orbites déjà converties. La rotation ne fait que changer la caméra.
+    line_cache: Vec<LineStrip>,
+    line_key: Option<LineCacheKey>,
+    line_gen: u64,
+}
+
+#[derive(Clone, PartialEq)]
+struct LineCacheKey {
+    day: i64,
+    /// Minute julienne : le foyer bouge pendant l'animation, pas pendant la rotation.
+    minute: i64,
+    show_orbits: bool,
+    show_comets: bool,
+    show_periodic: bool,
+    mag_q: i32,
+    focus: OrbitFocus,
+    selected: Option<String>,
 }
 
 struct CachedSun {
@@ -179,7 +210,7 @@ struct CachedDisc {
 }
 
 impl SolarSystemPanel {
-    pub fn new(catalog: CometStore) -> Self {
+    pub fn new(catalog: CometStore, render_state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
             zoom: 1.0,
             pan_x_au: 0.0,
@@ -211,6 +242,26 @@ impl SolarSystemPanel {
             comet_search_sort: CometSearchSort::Perihelion,
             comet_search_cache: Vec::new(),
             comet_search_cache_key: None,
+            render_state,
+            gpu: None,
+            gpu_error: None,
+            line_cache: Vec::new(),
+            line_key: None,
+            line_gen: 0,
+        }
+    }
+
+    fn ensure_gpu(&mut self) {
+        if self.gpu.is_some() || self.gpu_error.is_some() {
+            return;
+        }
+        let Some(state) = self.render_state.clone() else {
+            self.gpu_error = Some("Rendu GPU indisponible.".to_owned());
+            return;
+        };
+        match SolarSystemGpu::new(state) {
+            Ok(gpu) => self.gpu = Some(gpu),
+            Err(err) => self.gpu_error = Some(err),
         }
     }
 }
@@ -226,6 +277,46 @@ fn quantize_dir(v: Vec3) -> [i16; 3] {
 /// Le halo grossit avec la luminosité (racine pour rester lisible aux fortes valeurs).
 fn sun_display_px(brightness: f32) -> f32 {
     (SUN_DISPLAY_PX * brightness.sqrt()).clamp(SUN_DISPLAY_MIN_PX, SUN_DISPLAY_MAX_PX)
+}
+
+/// Rayons écran du noyau et du halo, en pixels physiques.
+///
+/// De près, la taille suit le curseur. Dès que les orbites intérieures sont
+/// lisibles, le halo reste dedans. De très loin, le Soleil garde l'éclat
+/// d'une étoile de magnitude −5.
+fn sun_screen_px(brightness: f32, px_per_au: f64, ppp: f32) -> (f32, f32) {
+    let ppp = ppp.max(0.5);
+    let close_diam = sun_display_px(brightness) * ppp;
+    let close_halo = close_diam * 0.55;
+    let close_core = close_diam * 0.10;
+    let star_halo = SUN_STAR_HALO_PX * ppp * brightness.sqrt().clamp(0.7, 1.6);
+    let star_core = SUN_STAR_CORE_PX * ppp;
+    let orbit_halo = (px_per_au as f32) * ppp * SUN_HALO_MAX_AU;
+    let capped = close_halo.min(orbit_halo.max(star_halo));
+    let halo = capped.max(star_halo);
+    let star = sun_star_amount(brightness, px_per_au, ppp);
+    let disk_core = close_core.min(halo * 0.42).max(star_core.min(halo * 0.42));
+    let star_core_px = (1.5 * ppp).min(halo * 0.18);
+    let core = disk_core + (star_core_px - disk_core) * star;
+    (core, halo)
+}
+
+/// 1 = étoile lointaine, 0 = disque de près. La transition s'étale sur plusieurs crans de molette.
+fn sun_star_amount(brightness: f32, px_per_au: f64, ppp: f32) -> f32 {
+    let ppp = ppp.max(0.5);
+    let close_halo = sun_display_px(brightness) * ppp * 0.55;
+    let orbit_halo = (px_per_au as f32) * ppp * SUN_HALO_MAX_AU;
+    let ratio = orbit_halo / close_halo.max(1.0);
+    let t = ((ratio - 0.42) / (1.45 - 0.42)).clamp(0.0, 1.0);
+    let disk = t * t * (3.0 - 2.0 * t);
+    1.0 - disk
+}
+
+/// Rayon d'un point de comète faible, en pixels. Visible, et plus petit si la magnitude baisse.
+fn faint_comet_radius_px(mag: f64) -> f32 {
+    let m = mag.clamp(COMET_LUMINOUS_MAG, 20.0);
+    let t = ((20.0 - m) / (20.0 - COMET_LUMINOUS_MAG)) as f32;
+    (2.1 + 2.4 * t).clamp(2.1, 4.5)
 }
 
 /// Direction L (surface → Soleil) en espace caméra.
@@ -523,7 +614,6 @@ impl Panel for SolarSystemPanel {
             &mut self.orbit_focus,
         );
 
-        self.ensure_sun(ui.ctx());
         self.ensure_maps();
         self.ensure_orbits(jd, day);
         let comet_status = self.sync_comets(jd, day, ui.ctx());
@@ -542,43 +632,24 @@ impl Panel for SolarSystemPanel {
 
         let clip = painter.with_clip_rect(room);
         clip.rect_filled(room, 0.0, egui::Color32::BLACK);
-        // Skybox : à l'intérieur de la sphère céleste, regard = cam.look (yaw/pitch).
         let right_eq = ephemeris::ecliptic_to_equatorial(cam.right);
         let up_eq = ephemeris::ecliptic_to_equatorial(cam.up);
         let look_eq = ephemeris::ecliptic_to_equatorial(cam.look);
-        star_catalog::paint_sky_sphere(&clip, room, right_eq, up_eq, look_eq, 8.0);
-
         let mag_limit = f64::from(self.comet_mag_limit);
-        if self.show_orbits {
-            for body in PLANETS {
-                if let Some(pts) = self.orbits.get(&body) {
-                    paint_orbit(&clip, pts, &cam, focus, &to_screen, ORBIT);
-                }
-            }
-            if self.show_comets {
-                for comet in &self.visible_comets {
-                    if !self.comet_drawn(comet, jd, mag_limit) {
-                        continue;
-                    }
-                    if let Some(pts) = self.comet_orbits.get(&comet.designation) {
-                        paint_orbit(&clip, pts, &cam, focus, &to_screen, COMET_ORBIT);
-                    }
-                }
-            }
-        }
+        let ppp = ui.ctx().pixels_per_point();
+        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
+        let (sun_core_px, sun_halo_px) = sun_screen_px(self.sun_brightness, px_per_au, ppp);
+        let sun_halo_pt = sun_halo_px / ppp.max(0.5);
+        let rel = |p: Vec3| p - focus;
 
-        // Soleil + planètes triés par profondeur (loin → près).
         let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 1);
-        let sun_diam = sun_display_px(self.sun_brightness);
         let (sx, sy, sz) = cam.project_about(Vec3::new(0.0, 0.0, 0.0), focus);
         markers.push(Marker {
             body: None,
             screen: to_screen(sx, sy),
             depth: sz,
-            radius: sun_diam * 0.5,
+            radius: sun_halo_pt,
         });
-        // Au fort zoom les disques grossissent encore (sinon « orbite » autour d'un point fixe).
-        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
         for body in PLANETS {
             let pos = ephemeris::heliocentric_ecliptic(body, jd);
             let (x, y, z) = cam.project_about(pos, focus);
@@ -590,56 +661,85 @@ impl Panel for SolarSystemPanel {
                 radius: r,
             });
         }
-        // depth = p·look : plus grand = plus loin le long de la vue → peindre loin d'abord.
-        markers.sort_by(|a, b| {
-            b.depth
-                .partial_cmp(&a.depth)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
 
-        for m in &markers {
-            if let Some(body) = m.body {
-                let pos = ephemeris::heliocentric_ecliptic(body, jd);
-                let diam = m.radius * 2.0;
-                let tex = self.lit_disc(ui.ctx(), body, jd, day, pos, &cam, diam);
-                let rect = egui::Rect::from_center_size(m.screen, egui::vec2(diam, diam));
-                // UV Y inversé : compense le signe Y de `light_dir_cam`.
-                clip.image(
-                    tex.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 1.0), egui::pos2(1.0, 0.0)),
-                    egui::Color32::WHITE,
-                );
-                clip.text(
-                    m.screen + egui::vec2(m.radius + 4.0, -4.0),
-                    egui::Align2::LEFT_CENTER,
-                    body.name_fr(),
-                    egui::FontId::proportional(12.0),
-                    LABEL,
-                );
-            } else if let Some(sun) = &self.sun {
-                let diam = sun_diam;
-                let rect = egui::Rect::from_center_size(m.screen, egui::vec2(diam, diam));
-                clip.image(
-                    sun.texture.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
-                );
-                clip.text(
-                    m.screen + egui::vec2(diam * 0.22 + 4.0, -6.0),
-                    egui::Align2::LEFT_CENTER,
-                    "Soleil",
-                    egui::FontId::proportional(13.0),
-                    LABEL,
-                );
+        let line_key = LineCacheKey {
+            day,
+            minute: (jd * 1440.0).round() as i64,
+            show_orbits: self.show_orbits,
+            show_comets: self.show_comets,
+            show_periodic: self.show_periodic_comets,
+            mag_q: (self.comet_mag_limit * 10.0).round() as i32,
+            focus: self.orbit_focus.clone(),
+            selected: self
+                .selected_comet
+                .as_ref()
+                .map(|c| c.designation.clone()),
+        };
+        if self.line_key.as_ref() != Some(&line_key) {
+            let mut lines = Vec::new();
+            if self.show_orbits {
+                for body in PLANETS {
+                    if let Some(pts) = self.orbits.get(&body) {
+                        lines.push(LineStrip {
+                            points: pts
+                                .iter()
+                                .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
+                                .collect(),
+                            color: gpu::color32_rgba(ORBIT),
+                            close: true,
+                        });
+                    }
+                }
+                if self.show_comets {
+                    for comet in &self.visible_comets {
+                        if !self.comet_drawn(comet, jd, mag_limit) {
+                            continue;
+                        }
+                        if let Some(pts) = self.comet_orbits.get(&comet.designation) {
+                            lines.push(LineStrip {
+                                points: pts
+                                    .iter()
+                                    .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
+                                    .collect(),
+                                color: gpu::color32_rgba(COMET_ORBIT),
+                                close: false,
+                            });
+                        }
+                    }
+                }
             }
+            self.line_cache = lines;
+            self.line_key = Some(line_key);
+            self.line_gen = self.line_gen.wrapping_add(1);
         }
 
-        if self.show_comets && self.comet_sprites.is_none() {
-            self.comet_sprites = Some(comet_render::CometSpriteAtlas::build(ui.ctx()));
+        let mut globes = Vec::new();
+        for body in PLANETS {
+            let pos = ephemeris::heliocentric_ecliptic(body, jd);
+            let display_r = planet_visual_radius_px(body, size_scale);
+            let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
+            let globe_r_px = display_r / extent;
+            let orientation = ecliptic_orientation(ephemeris::map_disc_orientation(
+                body, jd, pos, cam.look,
+            ));
+            let albedo = body.albedo();
+            globes.push(GlobeDraw {
+                body,
+                center: rel(pos),
+                radius_au: (globe_r_px / px_per_au as f32).max(1.0e-6),
+                orientation,
+                to_sun: (-pos).normalized(),
+                lon_offset: body.texture_lon_offset() as f32,
+                albedo: [
+                    f32::from(albedo[0]) / 255.0,
+                    f32::from(albedo[1]) / 255.0,
+                    f32::from(albedo[2]) / 255.0,
+                ],
+            });
         }
 
+        let mut comets = Vec::new();
+        let mut faint = Vec::new();
         let mut comet_markers: Vec<CometMarker> = Vec::new();
         if self.show_comets {
             for comet in &self.visible_comets {
@@ -652,11 +752,44 @@ impl Panel for SolarSystemPanel {
                 let mag = comet_ephemeris::predicted_magnitude(comet, jd);
                 let style = comet_render::style_from_magnitude(mag, size_scale);
                 let dir = comet_render::anti_sun_cam(pos, cam.right, cam.up);
-                let sprite = self
-                    .comet_sprites
-                    .as_ref()
-                    .and_then(|atlas| atlas.pick(style, &comet.designation));
-                comet_render::paint_comet(&clip, screen, dir, style, sprite);
+                let to_sun = (-pos).normalized();
+                let sun_dir = [
+                    to_sun.dot(cam.right) as f32,
+                    to_sun.dot(cam.up) as f32,
+                ];
+                let mag_v = mag.unwrap_or(12.0);
+                let luminous = mag_v <= COMET_LUMINOUS_MAG;
+                if luminous
+                    && let (Some(tier), Some((tx, ty))) =
+                        (comet_render::sprite_tier_of(style), dir)
+                {
+                    let (width, height) = comet_render::billboard_size_px(style);
+                    let layer = (tier * comet_render::N_VARIANTS
+                        + comet_render::variant_for(&comet.designation))
+                        as f32;
+                    comets.push(CometInstance {
+                        pos: {
+                            let p = rel(pos);
+                            [p.x as f32, p.y as f32, p.z as f32]
+                        },
+                        tail: [tx, ty],
+                        size: [width * ppp, height * ppp],
+                        layer_alpha: [layer, style.alpha],
+                        sun_dir: {
+                            let len = (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1]).sqrt();
+                            if len < 1.0e-4 {
+                                [1.0, 0.0]
+                            } else {
+                                [sun_dir[0] / len, sun_dir[1] / len]
+                            }
+                        },
+                    });
+                } else {
+                    let r = faint_comet_radius_px(mag_v);
+                    let fade = ((14.0 - mag_v) / 10.0).clamp(0.55, 1.0) as f32;
+                    let p = rel(pos);
+                    faint.push((p, r * ppp, [0.78, 0.92, 0.86, fade]));
+                }
                 if style.show_label {
                     clip.text(
                         screen + egui::vec2(style.size_px * 0.6 + 4.0, -4.0),
@@ -672,6 +805,92 @@ impl Panel for SolarSystemPanel {
                     depth: z,
                     radius: style.hit_radius,
                 });
+            }
+        }
+
+        self.ensure_gpu();
+        let mut render_err = None;
+        if let Some(gpu_scene) = self.gpu.as_mut() {
+            let half_fov = (70.0_f32.to_radians() * 0.5).tan();
+            let focal_px = (room.height() * ppp * 0.5) / half_fov;
+            let scene = SceneFrame {
+                width_px: (room.width() * ppp).round().max(1.0) as u32,
+                height_px: (room.height() * ppp).round().max(1.0) as u32,
+                view_proj: ortho_view_proj(
+                    cam.right,
+                    cam.up,
+                    cam.look,
+                    pan_x,
+                    pan_y,
+                    px_per_au,
+                    room.width(),
+                    room.height(),
+                    ppp,
+                ),
+                sky_right: right_eq,
+                sky_up: up_eq,
+                sky_look: look_eq,
+                focal_px,
+                sun_center: rel(Vec3::new(0.0, 0.0, 0.0)),
+                sun_radius_au: (sun_core_px / (px_per_au as f32 * ppp.max(0.5))).max(1.0e-5),
+                sun_halo_px: {
+                    let star = sun_star_amount(self.sun_brightness, px_per_au, ppp);
+                    sun_halo_px * (1.0 + 1.3 * star)
+                },
+                sun_star: sun_star_amount(self.sun_brightness, px_per_au, ppp),
+                lines_gen: self.line_gen,
+                sun_brightness: self.sun_brightness,
+                to_camera: (-cam.look).normalized(),
+                globes,
+                lines: Vec::new(),
+                comets,
+                markers: faint,
+            };
+            let lines = std::mem::take(&mut self.line_cache);
+            let mut scene = scene;
+            scene.lines = lines;
+            match gpu_scene.render(&scene) {
+                Ok(tex) => {
+                    clip.image(
+                        tex,
+                        room,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+                Err(err) => render_err = Some(err),
+            }
+            self.line_cache = scene.lines;
+        }
+        if let Some(err) = render_err {
+            self.gpu_error = Some(err);
+        }
+        if let Some(err) = &self.gpu_error {
+            clip.text(
+                room.center(),
+                egui::Align2::CENTER_CENTER,
+                err,
+                egui::FontId::proportional(16.0),
+                egui::Color32::from_rgb(255, 196, 64),
+            );
+        }
+        for m in &markers {
+            if let Some(body) = m.body {
+                clip.text(
+                    m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                    egui::Align2::LEFT_CENTER,
+                    body.name_fr(),
+                    egui::FontId::proportional(12.0),
+                    LABEL,
+                );
+            } else {
+                clip.text(
+                    m.screen + egui::vec2(sun_halo_pt * 0.45 + 4.0, -6.0),
+                    egui::Align2::LEFT_CENTER,
+                    "Soleil",
+                    egui::FontId::proportional(13.0),
+                    LABEL,
+                );
             }
         }
 
@@ -1015,13 +1234,10 @@ impl SolarSystemPanel {
     }
 
     fn sync_comets(&mut self, jd: f64, day: i64, ctx: &egui::Context) -> CatalogStatus {
-        let status = self
-            .catalog
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| CatalogStatus::Failed("verrou catalogue".into()));
-
-        let loading = matches!(status, CatalogStatus::Loading);
+        let Ok(guard) = self.catalog.lock() else {
+            return CatalogStatus::Failed("verrou catalogue".into());
+        };
+        let loading = matches!(*guard, CatalogStatus::Loading);
         if loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         } else if self.was_loading_comets {
@@ -1029,21 +1245,29 @@ impl SolarSystemPanel {
         }
         self.was_loading_comets = loading;
 
-        if let CatalogStatus::Ready(ref all) = status {
-            if self.visible_day != Some(day) {
-                self.visible_comets = comet_ephemeris::filter_visible(all, jd);
-                self.comet_orbits.clear();
-                for c in &self.visible_comets {
-                    self.comet_orbits.insert(
-                        c.designation.clone(),
-                        comet_ephemeris::sample_orbit(c, COMET_ORBIT_SAMPLES),
-                    );
+        let status = match &*guard {
+            CatalogStatus::Loading => CatalogStatus::Loading,
+            CatalogStatus::Failed(err) => CatalogStatus::Failed(err.clone()),
+            CatalogStatus::Ready(all) => {
+                if self.visible_day != Some(day) {
+                    self.visible_comets = comet_ephemeris::filter_visible(all, jd);
+                    self.comet_orbits.clear();
+                    for c in &self.visible_comets {
+                        self.comet_orbits.insert(
+                            c.designation.clone(),
+                            comet_ephemeris::sample_orbit(c, COMET_ORBIT_SAMPLES),
+                        );
+                    }
+                    self.visible_day = Some(day);
+                    self.line_key = None;
                 }
-                self.visible_day = Some(day);
+                CatalogStatus::Ready(Vec::new())
             }
+        };
+        drop(guard);
+        if matches!(status, CatalogStatus::Ready(_)) {
             self.ensure_selected_comet_on_map();
         }
-
         status
     }
 
@@ -1917,5 +2141,33 @@ mod tests {
             day > night + 25,
             "anneaux: jour {day} vs ombre {night} (d={d})"
         );
+    }
+
+    #[test]
+    fn far_sun_stays_inside_inner_orbits() {
+        // Vue large : le Soleil reste une étoile brillante, pas un disque géant.
+        let (far_core, far_halo) = sun_screen_px(1.3, 10.0, 1.0);
+        assert!(far_core >= 1.2 && far_core <= 2.2, "noyau d'étoile : {far_core}");
+        assert!(far_halo >= 14.0 && far_halo <= 22.0, "halo étoile : {far_halo}");
+        // Orbites intérieures lisibles : le halo reste dans l'orbite terrestre.
+        let (_mid_core, mid_halo) = sun_screen_px(1.3, 90.0, 1.0);
+        assert!(mid_halo < 90.0 * SUN_HALO_MAX_AU + 0.01, "halo {mid_halo}");
+        let (close_core, close_halo) = sun_screen_px(1.3, 2_000.0, 1.0);
+        let close_diam = sun_display_px(1.3);
+        assert!((close_halo - close_diam * 0.55).abs() < 0.01);
+        assert!((close_core - close_diam * 0.10).abs() < 0.01);
+        assert!(sun_star_amount(1.3, 10.0, 1.0) > 0.95);
+        assert!(sun_star_amount(1.3, 2_000.0, 1.0) < 0.05);
+        let mid = sun_star_amount(1.3, 400.0, 1.0);
+        assert!(mid > 0.15 && mid < 0.85, "transition trop brusque : {mid}");
+    }
+
+    #[test]
+    fn faint_comet_points_shrink_with_magnitude() {
+        let brightish = faint_comet_radius_px(6.0);
+        let faint = faint_comet_radius_px(14.0);
+        assert!(brightish <= 4.5 && brightish >= 2.1);
+        assert!(faint < brightish);
+        assert!(faint_comet_radius_px(20.0) >= 2.0);
     }
 }
