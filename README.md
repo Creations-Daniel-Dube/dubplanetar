@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.7**
+**Version 3.0.9**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -95,7 +95,7 @@ Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Systè
 
 ### Système Solaire
 
-Vue **3D** du Système solaire à l'instant choisi, dessinée par le moteur graphique GPU. Le Soleil est une source de lumière au centre. De très loin, il se lit comme une étoile très brillante, de l'ordre de la magnitude −5 : noyau serré, halo court et quatre branches de diffraction, plus lumineuse que Vénus. Ce n'est plus un disque blanc. Dès que les orbites de la Terre et de Mars sont lisibles, le halo reste à l'intérieur. En zoomant, l'étoile se fond progressivement dans le disque solaire : les branches s'effacent et le noyau grandit sur plusieurs crans de molette. Le curseur **Luminosité Soleil** part de 1,30. Une planète qui passe devant le cache. Les planètes texturées, les anneaux et les comètes sont éclairés par cette lumière. Les comètes assez brillantes (magnitude ≤ 5) ont un noyau et des queues ; les plus faibles sont de petits points visibles, d'autant plus petits que la magnitude est faible. Étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
+Vue **3D** du Système solaire à l'instant choisi, dessinée par le moteur graphique GPU. Le Soleil est une source de lumière au centre. De très loin, il se lit comme une étoile très brillante, de l'ordre de la magnitude −5 : noyau serré, halo court et quatre branches de diffraction, plus lumineuse que Vénus. Ce n'est plus un disque blanc. Dès que les orbites de la Terre et de Mars sont lisibles, le halo reste à l'intérieur. En zoomant, l'étoile se fond progressivement dans le disque solaire : les branches s'effacent et le noyau grandit sur plusieurs crans de molette. Le curseur **Luminosité Soleil** part de 8. Une planète qui passe devant le cache. Les planètes texturées, les anneaux et les comètes sont éclairés par cette lumière. Les comètes assez brillantes (magnitude ≤ 5) ont un noyau et des queues ; les plus faibles sont de petits points visibles, d'autant plus petits que la magnitude est faible. Étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
 
 **Comètes**
 
@@ -110,10 +110,10 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - **Bouton gauche** + glisser : pan.
 - **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Vision réelle / Nord / Axe du pôle). Échap ferme la fenêtre.
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
-- Case **Afficher les orbites** (cochée par défaut).
+- Case **Afficher les orbites** (cochée par défaut). Les orbites des comètes restent plus discrètes que celles des planètes, mais assez claires pour se suivre sur le fond d'étoiles.
 - Case **Afficher les comètes** (cochée par défaut).
 - Case **Comète périodique** (décochée par défaut).
-- Curseur **Luminosité Soleil** (défaut 1,30 ; intensité du halo, et de près sa taille).
+- Curseur **Luminosité Soleil** (défaut 8 ; intensité du halo, et de près sa taille).
 - Curseur **Magnitude ≤** (défaut 12 ; les comètes plus faibles que le seuil sont masquées).
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
 - Barre d'échelle en UA.
@@ -430,7 +430,7 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Système Terr
 
 ### Solar System
 
-**3D** view of the Solar System at the chosen instant, drawn by the GPU graphics engine. The Sun is a light source at the centre. From far away it reads as a very bright star, around magnitude −5: tight core, short halo, and four diffraction spikes, brighter than Venus. It is no longer a white disk. Once the orbits of Earth and Mars are readable, the halo stays inside them. Zooming in melts the star gradually into the solar disk: the spikes fade and the core grows over several wheel notches. The **Luminosité Soleil** slider starts at 1.30. A planet passing in front hides it. Textured planets, rings, and comets are lit by that light. Bright enough comets (magnitude ≤ 5) show a nucleus and tails; fainter ones are small visible points, smaller as the magnitude fades. French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
+**3D** view of the Solar System at the chosen instant, drawn by the GPU graphics engine. The Sun is a light source at the centre. From far away it reads as a very bright star, around magnitude −5: tight core, short halo, and four diffraction spikes, brighter than Venus. It is no longer a white disk. Once the orbits of Earth and Mars are readable, the halo stays inside them. Zooming in melts the star gradually into the solar disk: the spikes fade and the core grows over several wheel notches. The **Luminosité Soleil** slider starts at 8. A planet passing in front hides it. Textured planets, rings, and comets are lit by that light. Bright enough comets (magnitude ≤ 5) show a nucleus and tails; fainter ones are small visible points, smaller as the magnitude fades. French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
 
 **Comets**
 
@@ -445,10 +445,10 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Left-drag**: pan.
 - **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, Real vision / North / Pole-axis checkboxes). Escape closes it.
 - **Click** a comet: opens its detail window.
-- **Afficher les orbites** (on by default).
+- **Afficher les orbites** (on by default). Comet orbits stay quieter than planet orbits, but bright enough to follow on the star field.
 - **Afficher les comètes** (on by default).
 - **Comète périodique** (off by default).
-- **Luminosité Soleil** slider (default 1.30; halo intensity, and close up its size).
+- **Luminosité Soleil** slider (default 8; halo intensity, and close up its size).
 - **Magnitude ≤** slider (default 12; fainter comets are hidden).
 - **Grossissement par défaut**: restores opening zoom, pan, and orientation (top-down ecliptic).
 - Scale bar in AU.

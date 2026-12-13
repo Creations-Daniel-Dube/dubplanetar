@@ -8,8 +8,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
-use std::sync::Arc;
-
+#[cfg(test)]
 use image::RgbaImage;
 
 use crate::animation;
@@ -20,8 +19,9 @@ use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
 use crate::comet_ephemeris;
 use crate::comet_render;
 use crate::comet_view_window::CometViewWindow;
-use crate::ephemeris::{self, Orientation, Vec3};
-use crate::gpu;
+use crate::ephemeris::{self, Vec3};
+#[cfg(test)]
+use crate::ephemeris::Orientation;
 use crate::solar_system_gpu::{
     ecliptic_orientation, ortho_view_proj, CometInstance, GlobeDraw, LineStrip, SceneFrame,
     SolarSystemGpu,
@@ -29,7 +29,6 @@ use crate::solar_system_gpu::{
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
-use crate::vision;
 
 const HEADER_H: f32 = 148.0;
 /// Seuil par défaut : n'afficher que les comètes avec m estimée ≤ cette valeur.
@@ -44,8 +43,8 @@ const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
-/// Plus sombre / transparent que `ORBIT` : le faisceau de comètes ne doit pas masquer les planètes.
-const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(48, 72, 95, 70);
+/// Plus discrète que `ORBIT`, mais encore lisible sur le fond d'étoiles.
+const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(78, 98, 120, 180);
 const COMET_LABEL: egui::Color32 = egui::Color32::from_rgb(110, 155, 175);
 const COMET_BANNER: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 const COMET_BANNER_TEXT: egui::Color32 = egui::Color32::from_rgb(20, 20, 10);
@@ -65,13 +64,8 @@ const DAYS_PER_YEAR: f64 = 365.25;
 const SUN_DISPLAY_PX: f32 = 200.0;
 const SUN_DISPLAY_MIN_PX: f32 = 90.0;
 const SUN_DISPLAY_MAX_PX: f32 = 720.0;
-/// Champ large + noyau un peu plus gros : reste rond même à forte échelle.
-const SUN_STAR_FIELD: usize = 320;
-const SUN_STAR_CORE: usize = 14;
-/// Distance de référence à luminosité = 1 (échelle Terre).
-const SUN_STAR_DIST_AU: f64 = 1.0;
-/// Défaut du curseur « Luminosité Soleil » — à ajuster selon vos préférences.
-const SUN_BRIGHTNESS_DEFAULT: f32 = 1.30;
+/// Défaut du curseur « Luminosité Soleil ». 8 est le maximum du curseur.
+const SUN_BRIGHTNESS_DEFAULT: f32 = 8.0;
 /// Halo max, en fraction d'UA à l'écran, dès que l'orbite terrestre est assez large.
 const SUN_HALO_MAX_AU: f32 = 0.28;
 /// De loin, le Soleil reste une étoile brillante (ordre de la magnitude −5).
@@ -82,11 +76,14 @@ const COMET_LUMINOUS_MAG: f64 = 5.0;
 const SUN_BRIGHTNESS_MIN: f32 = 0.2;
 const SUN_BRIGHTNESS_MAX: f32 = 8.0;
 
-/// Résolution globe de base (loin / petit à l'écran).
+/// Résolution globe de base (loin / petit à l'écran). Conservée pour les tests du disque CPU.
+#[cfg(test)]
 const DISC_RASTER_MIN: usize = 64;
 /// Plafond au zoom max : 1:1 avec le diamètre affiché (jusqu'à ~1024 px).
 const DISC_RASTER_MAX: usize = 1024;
+#[cfg(test)]
 const DISC_BLUR: i32 = 2;
+#[cfg(test)]
 const RING_RGB: [f32; 3] = [230.0 / 255.0, 206.0 / 255.0, 150.0 / 255.0];
 
 const PLANETS: [Body; 8] = [
@@ -142,9 +139,6 @@ pub struct SolarSystemPanel {
     comet_mag_limit: f32,
     /// Curseur de luminosité du Soleil (1 = référence).
     sun_brightness: f32,
-    sun: Option<CachedSun>,
-    maps: HashMap<Body, StoredMap>,
-    discs: HashMap<Body, CachedDisc>,
     orbits: HashMap<Body, Vec<[f64; 3]>>,
     orbits_day: Option<i64>,
     selected: Option<Body>,
@@ -156,7 +150,6 @@ pub struct SolarSystemPanel {
     selected_comet: Option<CometElements>,
     comet_view: CometViewWindow,
     was_loading_comets: bool,
-    comet_sprites: Option<comet_render::CometSpriteAtlas>,
     /// Filtre texte (nom / désignation) pour aller au périhélie.
     comet_search_query: String,
     comet_search_sort: CometSearchSort,
@@ -185,30 +178,6 @@ struct LineCacheKey {
     selected: Option<String>,
 }
 
-struct CachedSun {
-    brightness_q: i32,
-    texture: egui::TextureHandle,
-}
-
-struct StoredMap {
-    stamp: Option<(u64, u64)>,
-    image: Option<Arc<RgbaImage>>,
-}
-
-struct CachedDisc {
-    look_q: [i16; 3],
-    light_q: [i16; 3],
-    day: i64,
-    /// Minute affichée. Seul Jupiter s'en sert : sa tache tourne dans la journée.
-    minute: i64,
-    /// Génération JGRS. Change quand la longitude du jour arrive.
-    grs_gen: u64,
-    stamp: Option<(u64, u64)>,
-    /// Côté raster quantifié (réduit les rebuilds pendant le zoom continu).
-    side_q: u16,
-    texture: egui::TextureHandle,
-}
-
 impl SolarSystemPanel {
     pub fn new(catalog: CometStore, render_state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
@@ -223,9 +192,6 @@ impl SolarSystemPanel {
             show_periodic_comets: false,
             comet_mag_limit: COMET_MAG_LIMIT_DEFAULT,
             sun_brightness: SUN_BRIGHTNESS_DEFAULT,
-            sun: None,
-            maps: HashMap::new(),
-            discs: HashMap::new(),
             orbits: HashMap::new(),
             orbits_day: None,
             selected: None,
@@ -237,7 +203,6 @@ impl SolarSystemPanel {
             selected_comet: None,
             comet_view: CometViewWindow::new(),
             was_loading_comets: true,
-            comet_sprites: None,
             comet_search_query: String::new(),
             comet_search_sort: CometSearchSort::Perihelion,
             comet_search_cache: Vec::new(),
@@ -264,14 +229,6 @@ impl SolarSystemPanel {
             Err(err) => self.gpu_error = Some(err),
         }
     }
-}
-
-fn quantize_dir(v: Vec3) -> [i16; 3] {
-    [
-        (v.x * 32.0).round() as i16,
-        (v.y * 32.0).round() as i16,
-        (v.z * 32.0).round() as i16,
-    ]
 }
 
 /// Le halo grossit avec la luminosité (racine pour rester lisible aux fortes valeurs).
@@ -312,6 +269,17 @@ fn sun_star_amount(brightness: f32, px_per_au: f64, ppp: f32) -> f32 {
     1.0 - disk
 }
 
+/// Couleur de trait pour le GPU : RVB non prémultiplié, car le mélange multiplie déjà par l'alpha.
+fn line_color(color: egui::Color32) -> [f32; 4] {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    [
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    ]
+}
+
 /// Rayon d'un point de comète faible, en pixels. Visible, et plus petit si la magnitude baisse.
 fn faint_comet_radius_px(mag: f64) -> f32 {
     let m = mag.clamp(COMET_LUMINOUS_MAG, 20.0);
@@ -319,6 +287,7 @@ fn faint_comet_radius_px(mag: f64) -> f32 {
     (2.1 + 2.4 * t).clamp(2.1, 4.5)
 }
 
+#[cfg(test)]
 /// Direction L (surface → Soleil) en espace caméra.
 ///
 /// Le signe de Y est choisi avec l'UV Y inversé à l'affichage pour que le
@@ -331,126 +300,6 @@ fn light_dir_cam(pos_ecl: Vec3, cam: &Camera) -> Vec3 {
         -to_sun.dot(cam.look),
     )
     .normalized()
-}
-
-/// Étoile pour la carte : bloom circulaire uniquement (sans spikes de diffraction).
-fn map_sun_star(field_side: usize, core_side: usize, distance_au: f64) -> egui::ColorImage {
-    let field_side = field_side.max(16);
-    let core_side = core_side.clamp(4, field_side.saturating_sub(2).max(4));
-    let mut image = egui::ColorImage::filled([field_side, field_side], egui::Color32::TRANSPARENT);
-    let mag = vision::sun_magnitude(distance_au);
-    let glare = vision::sun_glare_scale(mag);
-    let core_r = (core_side as f32 * 0.5 - 0.5).max(1.0);
-    let field_r = (field_side as f32 * 0.5 - 0.5).max(core_r);
-    let cx = (field_side as f32 - 1.0) * 0.5;
-    let cy = cx;
-
-    let w_core = (1.25 * glare).clamp(0.55, 1.85);
-    let w_near = (1.45 * glare).clamp(0.50, 2.2);
-    let w_far = (1.15 * glare).clamp(0.35, 1.7);
-    let w_wing = (1.05 * glare).clamp(0.28, 1.4);
-
-    for y in 0..field_side {
-        for x in 0..field_side {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let r = (dx * dx + dy * dy).sqrt();
-            let u = r / core_r;
-            let t = r / field_r;
-
-            // Noyau bien rond (transition douce), puis bloom radial.
-            let core = w_core * (1.0 - smoothstep_sun(0.55, 1.15, u));
-            let bloom = w_near / (1.0 + u * u)
-                + w_far / (1.0 + (u * 0.55).powi(2)).powf(1.35)
-                + w_wing * (-t / (0.55 + 0.12 * glare)).exp();
-            let energy = core + bloom;
-            let lum = (energy / (1.0 + 0.35 * energy)).clamp(0.0, 1.0);
-            if lum < 1.5e-4 {
-                continue;
-            }
-
-            let wing = (bloom / (core + bloom + 1e-4)).clamp(0.0, 1.0);
-            let wing = wing * wing;
-            // Blanc chaud → crème sur les ailes (constants proches de vision::sun_star).
-            let mut rgb = [
-                1.0 * (1.0 - wing) + 1.0 * wing,
-                1.0 * (1.0 - wing) + 0.95 * wing,
-                0.99 * (1.0 - wing) + 0.88 * wing,
-            ];
-            for c in &mut rgb {
-                *c = (*c * lum).min(1.0);
-            }
-            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-            let a = (peak * 255.0).round().clamp(0.0, 255.0) as u8;
-            if a == 0 {
-                continue;
-            }
-            let alpha = if core > 0.85 { 255 } else { a };
-            image.pixels[y * field_side + x] = egui::Color32::from_rgba_unmultiplied(
-                (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
-                (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
-                (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
-                alpha,
-            );
-        }
-    }
-    image
-}
-
-fn smoothstep_sun(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Coupe le halo en disque et force un dégradé jusqu'à transparence totale
-/// (évite le rectangle gris visible sur fond noir).
-fn circular_sun_fade(image: &mut egui::ColorImage) {
-    let [w, h] = image.size;
-    if w == 0 || h == 0 {
-        return;
-    }
-    let cx = (w as f32 - 1.0) * 0.5;
-    let cy = (h as f32 - 1.0) * 0.5;
-    let r_max = cx.min(cy);
-    // Début du fondu assez tôt pour que le noir du fond soit atteint avant le bord.
-    let r0 = r_max * 0.38;
-    let r1 = r_max * 0.96;
-    for y in 0..h {
-        for x in 0..w {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let r = (dx * dx + dy * dy).sqrt();
-            let fade = if r >= r1 {
-                0.0
-            } else if r <= r0 {
-                1.0
-            } else {
-                let t = ((r - r0) / (r1 - r0)).clamp(0.0, 1.0);
-                let s = t * t * (3.0 - 2.0 * t);
-                (1.0 - s).powi(2)
-            };
-            let i = y * w + x;
-            if fade <= 1.0e-4 {
-                image.pixels[i] = egui::Color32::TRANSPARENT;
-                continue;
-            }
-            let px = image.pixels[i];
-            if px.a() == 0 {
-                continue;
-            }
-            let a = (f32::from(px.a()) * fade).round().clamp(0.0, 255.0) as u8;
-            if a == 0 {
-                image.pixels[i] = egui::Color32::TRANSPARENT;
-            } else {
-                image.pixels[i] = egui::Color32::from_rgba_unmultiplied(
-                    (f32::from(px.r()) * fade).round().clamp(0.0, 255.0) as u8,
-                    (f32::from(px.g()) * fade).round().clamp(0.0, 255.0) as u8,
-                    (f32::from(px.b()) * fade).round().clamp(0.0, 255.0) as u8,
-                    a,
-                );
-            }
-        }
-    }
 }
 
 struct Camera {
@@ -614,7 +463,6 @@ impl Panel for SolarSystemPanel {
             &mut self.orbit_focus,
         );
 
-        self.ensure_maps();
         self.ensure_orbits(jd, day);
         let comet_status = self.sync_comets(jd, day, ui.ctx());
 
@@ -685,7 +533,7 @@ impl Panel for SolarSystemPanel {
                                 .iter()
                                 .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
                                 .collect(),
-                            color: gpu::color32_rgba(ORBIT),
+                            color: line_color(ORBIT),
                             close: true,
                         });
                     }
@@ -701,7 +549,7 @@ impl Panel for SolarSystemPanel {
                                     .iter()
                                     .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
                                     .collect(),
-                                color: gpu::color32_rgba(COMET_ORBIT),
+                                color: line_color(COMET_ORBIT),
                                 close: false,
                             });
                         }
@@ -1271,119 +1119,6 @@ impl SolarSystemPanel {
         status
     }
 
-    fn ensure_sun(&mut self, ctx: &egui::Context) {
-        let brightness_q = (self.sun_brightness * 100.0).round() as i32;
-        if self
-            .sun
-            .as_ref()
-            .is_some_and(|s| s.brightness_q == brightness_q)
-        {
-            return;
-        }
-        // Plus la luminosité est haute, plus la distance effective est faible → glare ↑.
-        // Halo radial seulement (pas de croix/streak → pas de losange à fort zoom).
-        let dist = (SUN_STAR_DIST_AU / f64::from(self.sun_brightness).max(0.15)).clamp(0.15, 80.0);
-        let mut image = map_sun_star(SUN_STAR_FIELD, SUN_STAR_CORE, dist);
-        circular_sun_fade(&mut image);
-        if let Some(sun) = &mut self.sun {
-            sun.texture.set(image, egui::TextureOptions::LINEAR);
-            sun.brightness_q = brightness_q;
-        } else {
-            let texture = ctx.load_texture("solar-sun-star", image, egui::TextureOptions::LINEAR);
-            self.sun = Some(CachedSun {
-                brightness_q,
-                texture,
-            });
-        }
-    }
-
-    fn ensure_maps(&mut self) {
-        for body in PLANETS {
-            let stamp = bodies::texture_stamp(body);
-            let need = match self.maps.get(&body) {
-                None => true,
-                Some(m) => m.stamp != stamp,
-            };
-            if !need {
-                continue;
-            }
-            let image = stamp.and_then(|_| bodies::load_texture(body)).map(Arc::new);
-            self.maps.insert(body, StoredMap { stamp, image });
-        }
-    }
-
-    fn lit_disc(
-        &mut self,
-        ctx: &egui::Context,
-        body: Body,
-        jd: f64,
-        day: i64,
-        pos_ecl: Vec3,
-        cam: &Camera,
-        display_diam_px: f32,
-    ) -> &egui::TextureHandle {
-        let light_cam = light_dir_cam(pos_ecl, cam);
-        let light_q = quantize_dir(light_cam);
-        let look_q = quantize_dir(cam.look);
-        let stamp = self.maps.get(&body).and_then(|m| m.stamp);
-        let extent = bodies::outer_radius(body.ring_zones()).max(1.0);
-        let side_q = quantize_disc_side(display_diam_px, extent);
-        let (minute, grs_gen) = if body == Body::Jupiter {
-            ((jd * 1440.0).round() as i64, crate::jgrs::generation())
-        } else {
-            (0, 0)
-        };
-        let need = match self.discs.get(&body) {
-            None => true,
-            Some(c) => {
-                c.light_q != light_q
-                    || c.look_q != look_q
-                    || c.day != day
-                    || c.minute != minute
-                    || c.grs_gen != grs_gen
-                    || c.stamp != stamp
-                    || c.side_q != side_q
-            }
-        };
-        if need {
-            let orientation = ephemeris::map_disc_orientation(body, jd, pos_ecl, cam.look);
-            let map = self
-                .maps
-                .get(&body)
-                .and_then(|m| m.image.as_ref())
-                .map(|a| a.as_ref());
-            // Éclairage en espace caméra : le croissant fait face au Soleil sur la carte.
-            let image = render_map_disc(body, light_cam, cam, &orientation, map, side_q as usize);
-            let name = format!("solar-disc-lit-{}", body.file_stem());
-            if let Some(cached) = self.discs.get_mut(&body) {
-                cached.texture.set(image, egui::TextureOptions::LINEAR);
-                cached.light_q = light_q;
-                cached.look_q = look_q;
-                cached.day = day;
-                cached.minute = minute;
-                cached.grs_gen = grs_gen;
-                cached.stamp = stamp;
-                cached.side_q = side_q;
-            } else {
-                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-                self.discs.insert(
-                    body,
-                    CachedDisc {
-                        look_q,
-                        light_q,
-                        day,
-                        minute,
-                        grs_gen,
-                        stamp,
-                        side_q,
-                        texture,
-                    },
-                );
-            }
-        }
-        &self.discs.get(&body).expect("disque planétaire").texture
-    }
-
     fn ensure_orbits(&mut self, jd: f64, day: i64) {
         if self.orbits_day == Some(day) && self.orbits.len() == PLANETS.len() {
             return;
@@ -1396,26 +1131,9 @@ impl SolarSystemPanel {
     }
 }
 
-/// Côté texture ≈ diamètre affiché (quantifié) pour rester net au zoom.
-fn quantize_disc_side(display_diam_px: f32, extent: f64) -> u16 {
-    // `render_map_disc` utilise `side ≈ globe_raster * extent` ; le diamètre
-    // affiché couvre tout le disque (globe + anneaux) → side ≈ display_diam.
-    let needed = display_diam_px.ceil().max(DISC_RASTER_MIN as f32);
-    let side = (needed as usize).clamp(DISC_RASTER_MIN, DISC_RASTER_MAX);
-    // Paliers pour éviter un rebuild à chaque cran de molette.
-    const STEPS: [u16; 11] = [64, 96, 128, 160, 192, 256, 384, 512, 640, 768, 1024];
-    let mut best = STEPS[0];
-    for s in STEPS {
-        best = s;
-        if s as usize >= side {
-            break;
-        }
-    }
-    let _ = extent;
-    best
-}
-
+#[cfg(test)]
 /// Disque billboard : Lambert vers le Soleil + texture + anneaux si présents.
+#[cfg(test)]
 fn render_map_disc(
     body: Body,
     light_cam: Vec3,
@@ -1555,7 +1273,9 @@ fn render_map_disc(
     egui::ColorImage::from_rgba_unmultiplied([full, full], &rgba)
 }
 
+#[cfg(test)]
 /// Ombre cylindrique du globe (rayon 1) sur un point d'anneau, espace caméra/lumière.
+#[cfg(test)]
 fn ring_point_in_shadow(px: f32, py: f32, pz: f32, lx: f32, ly: f32, lz: f32) -> bool {
     // Rayon point → Soleil : P + t L. Intersection avec la sphère unité.
     let a = lx * lx + ly * ly + lz * lz;
@@ -1572,6 +1292,7 @@ fn ring_point_in_shadow(px: f32, py: f32, pz: f32, lx: f32, ly: f32, lz: f32) ->
     t_far > 1e-3
 }
 
+#[cfg(test)]
 fn sample_map_texture(
     tex: &RgbaImage,
     orientation: &Orientation,
@@ -1590,6 +1311,7 @@ fn sample_map_texture(
     [r / 255.0, g / 255.0, b / 255.0]
 }
 
+#[cfg(test)]
 fn bilinear_rgb(tex: &RgbaImage, u: f64, v: f64) -> [f32; 3] {
     let w = tex.width() as f64;
     let h = tex.height() as f64;
@@ -1623,6 +1345,7 @@ fn bilinear_rgb(tex: &RgbaImage, u: f64, v: f64) -> [f32; 3] {
     ]
 }
 
+#[cfg(test)]
 fn texel_rgb(tex: &RgbaImage, x: i32, y: i32) -> [f32; 3] {
     let w = tex.width() as i32;
     let h = tex.height() as i32;
@@ -1635,6 +1358,7 @@ fn texel_rgb(tex: &RgbaImage, x: i32, y: i32) -> [f32; 3] {
     [f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]
 }
 
+#[cfg(test)]
 fn box_blur_plane(buf: &mut [f32], w: usize, h: usize, radius: i32, channels: usize) {
     if radius <= 0 {
         return;
@@ -1712,6 +1436,7 @@ fn box_blur_plane(buf: &mut [f32], w: usize, h: usize, radius: i32, channels: us
     }
 }
 
+#[cfg(test)]
 fn box_blur_mono(buf: &mut [f32], w: usize, h: usize, radius: i32) {
     box_blur_plane(buf, w, h, radius, 1);
 }
@@ -1848,27 +1573,6 @@ fn sidereal_period_years(body: Body) -> f64 {
         Body::Uranus => 84.016_846,
         Body::Neptune => 164.791_32,
         Body::Moon => 0.074_8,
-    }
-}
-
-fn paint_orbit(
-    painter: &egui::Painter,
-    pts: &[[f64; 3]],
-    cam: &Camera,
-    focus: Vec3,
-    to_screen: &dyn Fn(f64, f64) -> egui::Pos2,
-    color: egui::Color32,
-) {
-    if pts.len() < 2 {
-        return;
-    }
-    let stroke = egui::Stroke::new(1.0, color);
-    for window in pts.windows(2) {
-        let a = Vec3::new(window[0][0], window[0][1], window[0][2]);
-        let b = Vec3::new(window[1][0], window[1][1], window[1][2]);
-        let (ax, ay, _) = cam.project_about(a, focus);
-        let (bx, by, _) = cam.project_about(b, focus);
-        painter.line_segment([to_screen(ax, ay), to_screen(bx, by)], stroke);
     }
 }
 
@@ -2169,5 +1873,20 @@ mod tests {
         assert!(brightish <= 4.5 && brightish >= 2.1);
         assert!(faint < brightish);
         assert!(faint_comet_radius_px(20.0) >= 2.0);
+    }
+
+    #[test]
+    fn comet_orbits_stay_readable_under_planet_orbits() {
+        let planet = line_color(ORBIT);
+        let comet = line_color(COMET_ORBIT);
+        let luma = |c: [f32; 4]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3];
+        let planet_luma = luma(planet);
+        let comet_luma = luma(comet);
+        assert!(comet[3] > 0.65, "orbite de comète trop transparente : {}", comet[3]);
+        assert!(comet_luma > 0.22, "orbite de comète trop sombre : {comet_luma}");
+        assert!(
+            comet_luma < planet_luma * 0.88,
+            "orbite de comète trop proche de l'orbite planète : {comet_luma} / {planet_luma}"
+        );
     }
 }

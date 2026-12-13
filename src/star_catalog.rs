@@ -14,10 +14,6 @@ const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
 const MAG_LIMIT_DEFAULT: f32 = 8.0;
 /// Gain relatif de luminosité des étoiles de champ (1 = formule de base).
 const STAR_BRIGHTNESS: f32 = 1.5;
-/// Champ vertical du fond céleste (vue « depuis l'intérieur » de la sphère).
-/// ~70° : moins d'étirement sur les bords qu'à 90°.
-const SKY_FOV_V_DEG: f64 = 70.0;
-
 static CATALOG: LazyLock<Vec<Star>> = LazyLock::new(load_embedded);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -219,6 +215,7 @@ pub fn half_field_from_rect(
     half_w.hypot(half_h) + pan_east_arcsec.hypot(pan_north_arcsec) + 30.0
 }
 
+#[cfg(test)]
 /// Projection perspective depuis l'intérieur de la sphère céleste.
 ///
 /// Retourne `(x/z, y/z)` dans le plan image (tan d'angle), ou `None` derrière la caméra.
@@ -229,51 +226,6 @@ pub fn project_sky_dir(dir: Vec3, right: Vec3, up: Vec3, look: Vec3) -> Option<(
         return None;
     }
     Some((dir.dot(right) / depth, dir.dot(up) / depth))
-}
-
-/// Fond d'étoiles (skybox) : on est *dans* la sphère, regard dans la direction `look`.
-/// Suit yaw/pitch ; ignore pan/zoom UA. Remplit tout le rectangle (FOV vertical fixe).
-pub fn paint_sky_sphere(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    right_eq: Vec3,
-    up_eq: Vec3,
-    look_eq: Vec3,
-    mag_limit: f32,
-) {
-    let w = rect.width();
-    let h = rect.height();
-    if w < 2.0 || h < 2.0 {
-        return;
-    }
-    let center = rect.center();
-    let half_fov = (SKY_FOV_V_DEG.to_radians() * 0.5).tan();
-    // Focale commune : hauteur d'écran ↔ FOV vertical.
-    let focal = (h * 0.5) / half_fov as f32;
-    let margin = 4.0;
-    let x_lim = ((w * 0.5 + margin) / focal) as f64;
-    let y_lim = ((h * 0.5 + margin) / focal) as f64;
-
-    for star in stars() {
-        if star.mag > mag_limit {
-            continue;
-        }
-        let dir = ra_dec_unit(star.ra, star.dec);
-        let Some((x, y)) = project_sky_dir(dir, right_eq, up_eq, look_eq) else {
-            continue;
-        };
-        if x.abs() > x_lim || y.abs() > y_lim {
-            continue;
-        }
-        let (radius, alpha) = style_for_mag(star.mag);
-        let mut color = color_for_bv(star.bv);
-        color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
-        let pos = egui::pos2(
-            center.x + (x as f32) * focal,
-            center.y - (y as f32) * focal,
-        );
-        painter.circle_filled(pos, radius, color);
-    }
 }
 
 #[cfg(test)]
