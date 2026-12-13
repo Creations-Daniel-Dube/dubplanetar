@@ -565,6 +565,29 @@ impl CometSpriteAtlas {
     }
 }
 
+/// Palier d'atlas (0..N_TIERS) si la comète a une queue visible.
+pub fn sprite_tier_of(style: MagStyle) -> Option<usize> {
+    sprite_tier(style)
+}
+
+/// Billboard d'atlas pour le rendu GPU (même générateur que l'atlas egui).
+pub fn atlas_image(tier: usize, variant: usize) -> egui::ColorImage {
+    let traits = atlas_traits(variant.min(N_VARIANTS - 1));
+    let tail = TIER_TAIL[tier.min(N_TIERS - 1)];
+    billboard_image(
+        ATLAS_W,
+        ATLAS_H,
+        BillboardParams {
+            tail,
+            coma: ATLAS_COMA,
+            alpha: 1.0,
+            traits,
+            activity: 1.0,
+            config: CometRenderConfig::default(),
+        },
+    )
+}
+
 /// Poids de taille 1 à mag −4 → ~0 à mag ≥ 30.
 pub fn brightness_weight(mag: f64) -> f64 {
     let m = mag.clamp(MAG_SPECTACULAR, 30.0);
@@ -610,6 +633,15 @@ pub fn style_from_magnitude(mag: Option<f64>, size_scale: f64) -> MagStyle {
             (size_px * 0.35).clamp(6.0, 80.0)
         },
     }
+}
+
+/// Taille du billboard carte : largeur, hauteur, en pixels.
+pub fn billboard_size_px(style: MagStyle) -> (f32, f32) {
+    let head_diam = head_diameter_px(style.size_px, style.glow);
+    let height = head_diam / HEAD_TEX_FRAC;
+    let length_k = 0.78 + 0.55 * style.tail;
+    let width = height * ATLAS_ASPECT * length_k;
+    (width, height)
 }
 
 /// Diamètre de tête (coma+halo) à l'écran — suit zoom + glow (monotone avec mag).

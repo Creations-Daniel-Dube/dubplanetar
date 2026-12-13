@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 2.0.7**
+**Version 3.0.1**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -95,7 +95,7 @@ Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Systè
 
 ### Système Solaire
 
-Vue **3D** du Système solaire à l'instant choisi : Soleil lumineux au centre, planètes texturées éclairées, comètes (noyau + queues), étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
+Vue **3D** du Système solaire à l'instant choisi, dessinée par le moteur graphique GPU. Le Soleil est une source de lumière au centre : noyau lumineux et halo, occulté si une planète passe devant. Les planètes texturées, les anneaux et les comètes sont éclairés par cette lumière ; le halo déborde un peu sur le ciel proche. Comètes (noyau + queues), étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
 
 **Comètes**
 
@@ -113,7 +113,7 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - Case **Afficher les orbites** (cochée par défaut).
 - Case **Afficher les comètes** (cochée par défaut).
 - Case **Comète périodique** (décochée par défaut).
-- Curseur **Luminosité Soleil** (réglage du halo).
+- Curseur **Luminosité Soleil** (intensité du halo de la source de lumière).
 - Curseur **Magnitude ≤** (défaut 12 ; les comètes plus faibles que le seuil sont masquées).
 - **Grossissement par défaut** : revient au cadrage, pan et orientation d'ouverture (vue polaire écliptique).
 - Barre d'échelle en UA.
@@ -430,7 +430,7 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Système Terr
 
 ### Solar System
 
-**3D** view of the Solar System at the chosen instant: bright Sun at the centre, lit textured planets, luminous comets, French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
+**3D** view of the Solar System at the chosen instant, drawn by the GPU graphics engine. The Sun is a light source at the centre: bright core and halo, hidden if a planet passes in front. Textured planets, rings, and comets are lit by that light; the halo spills a little onto the nearby sky. Comets (nucleus + tails), French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
 
 **Comets**
 
@@ -448,7 +448,7 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Afficher les orbites** (on by default).
 - **Afficher les comètes** (on by default).
 - **Comète périodique** (off by default).
-- **Luminosité Soleil** slider (halo brightness).
+- **Luminosité Soleil** slider (light-source halo intensity).
 - **Magnitude ≤** slider (default 12; fainter comets are hidden).
 - **Grossissement par défaut**: restores opening zoom, pan, and orientation (top-down ecliptic).
 - Scale bar in AU.

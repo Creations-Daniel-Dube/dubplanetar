@@ -16,6 +16,7 @@ mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
 mod earth_moon_gpu;
+mod gpu;
 mod earth_moon_panel;
 mod ephemerides_event_window;
 mod ephemerides_gen;
@@ -32,6 +33,7 @@ mod sat_catalog;
 mod sat_propagate;
 mod satellite_window;
 mod satellites;
+mod solar_system_gpu;
 mod solar_system_panel;
 mod soleil_panel;
 mod star_catalog;
@@ -132,7 +134,10 @@ impl DubPlanetar {
             observation: Observation::new(),
             // Un onglet de plus : implémenter `Panel` et l'ajouter ici.
             panels: vec![
-                Box::new(SolarSystemPanel::new(Arc::clone(&comet_store))),
+                Box::new(SolarSystemPanel::new(
+                    Arc::clone(&comet_store),
+                    cc.wgpu_render_state.clone(),
+                )),
                 Box::new(EarthMoonPanel::new(cc.wgpu_render_state.clone())),
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::new(Arc::clone(&geo))),

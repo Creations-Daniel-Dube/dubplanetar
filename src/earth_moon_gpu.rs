@@ -5,14 +5,14 @@
 //! Rendu 3D wgpu du système Terre-Lune : globes, satellites, orbites.
 
 use bytemuck::{Pod, Zeroable};
-use image::{RgbaImage, imageops::FilterType};
+use image::RgbaImage;
 use wgpu::util::DeviceExt;
 
 use crate::bodies::{self, Body};
 use crate::ephemeris::{Orientation, Vec3};
-
-const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+use crate::gpu::{
+    self, Offscreen, COLOR_FORMAT, DEPTH_FORMAT,
+};
 const SPHERE_SLICES: u32 = 64;
 const SPHERE_STACKS: u32 = 32;
 const DEPTH_KM: f32 = 8_000_000.0;
@@ -89,14 +89,6 @@ pub struct SceneFrame {
     pub moon_farther: bool,
     pub sats: Vec<SatInstance>,
     pub lines: Vec<LineStrip>,
-}
-
-struct Offscreen {
-    width: u32,
-    height: u32,
-    color_view: wgpu::TextureView,
-    depth_view: wgpu::TextureView,
-    texture_id: egui::TextureId,
 }
 
 struct GlobeGpu {
@@ -191,18 +183,11 @@ impl EarthMoonGpu {
             }],
         });
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("earth-moon-map"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = gpu::linear_sampler(device, "earth-moon-map");
 
         let max_dim = device.limits().max_texture_dimension_2d;
-        let earth_map = prepare_map(bodies::load_texture(Body::Earth), max_dim);
-        let moon_map = prepare_map(bodies::load_texture(Body::Moon), max_dim);
+        let earth_map = gpu::prepare_map(bodies::load_texture(Body::Earth), max_dim);
+        let moon_map = gpu::prepare_map(bodies::load_texture(Body::Moon), max_dim);
         let earth = make_globe(device, queue, &globe_layout, &sampler, earth_map.as_ref(), "earth");
         let moon = make_globe(device, queue, &globe_layout, &sampler, moon_map.as_ref(), "moon");
 
@@ -357,7 +342,11 @@ impl EarthMoonGpu {
             cache: None,
         });
 
-        let (sphere_verts, sphere_idx) = uv_sphere(SPHERE_SLICES, SPHERE_STACKS);
+        let (sphere_pos, sphere_idx) = gpu::uv_sphere(SPHERE_SLICES, SPHERE_STACKS);
+        let sphere_verts: Vec<GlobeVertex> = sphere_pos
+            .into_iter()
+            .map(|pos| GlobeVertex { pos })
+            .collect();
         let sphere_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("earth-moon-sphere-vb"),
             contents: bytemuck::cast_slice(&sphere_verts),
@@ -427,7 +416,13 @@ impl EarthMoonGpu {
     pub fn render(&mut self, scene: &SceneFrame) -> Result<egui::TextureId, String> {
         let width = scene.width_px.max(1);
         let height = scene.height_px.max(1);
-        self.ensure_target(width, height)?;
+        Offscreen::ensure(
+            &mut self.target,
+            &self.render_state,
+            width,
+            height,
+            "earth-moon",
+        )?;
 
         let frame = FrameUniform {
             view_proj: scene.view_proj,
@@ -530,69 +525,6 @@ impl EarthMoonGpu {
         Ok(target.texture_id)
     }
 
-    fn ensure_target(&mut self, width: u32, height: u32) -> Result<(), String> {
-        if self
-            .target
-            .as_ref()
-            .is_some_and(|target| target.width == width && target.height == height)
-        {
-            return Ok(());
-        }
-        let device = &self.render_state.device;
-        let color = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("earth-moon-color"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let depth = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("earth-moon-depth"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
-        let texture_id = {
-            let mut renderer = self.render_state.renderer.write();
-            if let Some(existing) = self.target.as_ref().map(|t| t.texture_id) {
-                renderer.update_egui_texture_from_wgpu_texture(
-                    device,
-                    &color_view,
-                    wgpu::FilterMode::Linear,
-                    existing,
-                );
-                existing
-            } else {
-                renderer.register_native_texture(device, &color_view, wgpu::FilterMode::Linear)
-            }
-        };
-        self.target = Some(Offscreen {
-            width,
-            height,
-            color_view,
-            depth_view,
-            texture_id,
-        });
-        Ok(())
-    }
-
     fn ensure_sat_capacity(&mut self, needed: u32) {
         if needed <= self.sat_capacity {
             return;
@@ -666,25 +598,7 @@ pub fn ortho_view_proj(
 }
 
 pub fn color32_rgba(color: egui::Color32) -> [f32; 4] {
-    [
-        f32::from(color.r()) / 255.0,
-        f32::from(color.g()) / 255.0,
-        f32::from(color.b()) / 255.0,
-        f32::from(color.a()) / 255.0,
-    ]
-}
-
-fn prepare_map(image: Option<RgbaImage>, max_dim: u32) -> Option<RgbaImage> {
-    let image = image?;
-    let w = image.width();
-    let h = image.height();
-    if w <= max_dim && h <= max_dim {
-        return Some(image);
-    }
-    let scale = (max_dim as f32 / w as f32).min(max_dim as f32 / h as f32);
-    let nw = ((w as f32) * scale).round().max(1.0) as u32;
-    let nh = ((h as f32) * scale).round().max(1.0) as u32;
-    Some(image::imageops::resize(&image, nw, nh, FilterType::Triangle))
+    gpu::color32_rgba(color)
 }
 
 fn make_globe(
@@ -702,8 +616,19 @@ fn make_globe(
         mapped_at_creation: false,
     });
     let (view, has_texture) = match map {
-        Some(image) => (upload_map(device, queue, image, label), true),
-        None => (upload_map(device, queue, &solid_pixel(), label), false),
+        Some(image) => (
+            gpu::upload_rgba(device, queue, image, &format!("earth-moon-{label}-map")),
+            true,
+        ),
+        None => (
+            gpu::upload_rgba(
+                device,
+                queue,
+                &gpu::solid_pixel(),
+                &format!("earth-moon-{label}-map"),
+            ),
+            false,
+        ),
     };
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(&format!("earth-moon-{label}-bind")),
@@ -728,64 +653,6 @@ fn make_globe(
         bind,
         has_texture,
     }
-}
-
-fn solid_pixel() -> RgbaImage {
-    RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 255]))
-}
-
-fn upload_map(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    image: &RgbaImage,
-    label: &str,
-) -> wgpu::TextureView {
-    let width = image.width().max(1);
-    let height = image.height().max(1);
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(&format!("earth-moon-{label}-map")),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let unpadded = width * 4;
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded = unpadded.div_ceil(align) * align;
-    let mut bytes = vec![0u8; (padded * height) as usize];
-    for y in 0..height {
-        let src = (y * unpadded) as usize;
-        let dst = (y * padded) as usize;
-        bytes[dst..dst + unpadded as usize]
-            .copy_from_slice(&image.as_raw()[src..src + unpadded as usize]);
-    }
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(padded),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 fn write_globe(queue: &wgpu::Queue, buffer: &wgpu::Buffer, draw: &GlobeDraw, has_texture: bool) {
@@ -835,36 +702,6 @@ fn write_globe(queue: &wgpu::Queue, buffer: &wgpu::Buffer, draw: &GlobeDraw, has
         flags: [if has_texture { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
     };
     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
-}
-
-fn uv_sphere(slices: u32, stacks: u32) -> (Vec<GlobeVertex>, Vec<u32>) {
-    let mut verts = Vec::new();
-    for stack in 0..=stacks {
-        let v = stack as f32 / stacks as f32;
-        let phi = v * std::f32::consts::PI;
-        let y = phi.cos();
-        let r = phi.sin();
-        for slice in 0..=slices {
-            let u = slice as f32 / slices as f32;
-            let theta = u * std::f32::consts::TAU;
-            verts.push(GlobeVertex {
-                pos: [r * theta.cos(), y, r * theta.sin()],
-            });
-        }
-    }
-    let stride = slices + 1;
-    let mut idx = Vec::new();
-    for stack in 0..stacks {
-        for slice in 0..slices {
-            let i0 = stack * stride + slice;
-            let i1 = i0 + 1;
-            let i2 = i0 + stride;
-            let i3 = i2 + 1;
-            // Enroulement antihoraire vu de l'extérieur : le cull Back garde l'hémisphère face caméra.
-            idx.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
-        }
-    }
-    (verts, idx)
 }
 
 fn build_lines(strips: &[LineStrip]) -> Vec<LineVertex> {
