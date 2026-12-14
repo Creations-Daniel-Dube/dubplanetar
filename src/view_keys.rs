@@ -58,15 +58,10 @@ impl ViewKeys {
         factor
     }
 
-    /// Déplacement caméra horizontal, en points écran.
+    /// Pan ralenti quand le zoom rapproche l'objet.
     ///
     /// `x > 0` : la caméra va à gauche (même sens qu'un glisser souris vers la droite).
     /// Le pan vertical reste à la souris : R / F tournent la vue.
-    pub fn pan_px(self) -> egui::Vec2 {
-        self.pan_px_at(1.0)
-    }
-
-    /// Pan ralenti quand le zoom rapproche l'objet.
     pub fn pan_px_at(self, zoom: f64) -> egui::Vec2 {
         let step = PAN_PX_PER_SEC * self.dt * motion_scale(zoom);
         let mut delta = egui::Vec2::ZERO;
@@ -80,10 +75,6 @@ impl ViewKeys {
     }
 
     /// Variation de lacet : E (horaire en vue polaire) augmente `yaw`.
-    pub fn yaw_delta(self) -> f64 {
-        self.yaw_delta_at(1.0)
-    }
-
     pub fn yaw_delta_at(self, zoom: f64) -> f64 {
         let step = YAW_RAD_PER_SEC * f64::from(self.dt) * f64::from(motion_scale(zoom));
         let mut yaw = 0.0;
@@ -97,10 +88,6 @@ impl ViewKeys {
     }
 
     /// Variation de tangage : R bascule vers le haut, comme un glisser droit vers le haut.
-    pub fn pitch_delta(self) -> f64 {
-        self.pitch_delta_at(1.0)
-    }
-
     pub fn pitch_delta_at(self, zoom: f64) -> f64 {
         let step = PITCH_RAD_PER_SEC * f64::from(self.dt) * f64::from(motion_scale(zoom));
         let mut pitch = 0.0;
@@ -201,8 +188,8 @@ mod tests {
             left: true,
             ..ViewKeys::default()
         };
-        assert!(keys.pan_px().x > 0.0);
-        assert_eq!(keys.pan_px().y, 0.0);
+        assert!(keys.pan_px_at(1.0).x > 0.0);
+        assert_eq!(keys.pan_px_at(1.0).y, 0.0);
     }
 
     #[test]
@@ -212,7 +199,7 @@ mod tests {
             yaw_cw: true,
             ..ViewKeys::default()
         };
-        assert!(keys.yaw_delta() > 0.0);
+        assert!(keys.yaw_delta_at(1.0) > 0.0);
     }
 
     #[test]
@@ -222,8 +209,8 @@ mod tests {
             up: true,
             ..ViewKeys::default()
         };
-        assert!(keys.pitch_delta() > 0.0);
-        assert_eq!(keys.pan_px(), egui::Vec2::ZERO);
+        assert!(keys.pitch_delta_at(1.0) > 0.0);
+        assert_eq!(keys.pan_px_at(1.0), egui::Vec2::ZERO);
     }
 
     #[test]
