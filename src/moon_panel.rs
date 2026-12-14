@@ -90,12 +90,6 @@ impl MoonPanel {
 struct Cached {
     key: RasterKey,
     north_down: bool,
-    /// −1 : rendu détaillé. Sinon gain réel quantifié.
-    grade_q: i32,
-    /// Marge HDR appliquée (Vision réelle). −1 hors réel.
-    glare_pad: i32,
-    /// Intensité HDR quantifiée (magnitude × phase).
-    glare_q: i32,
     north_up: RgbaImage,
     texture: egui::TextureHandle,
 }
@@ -188,35 +182,18 @@ impl Panel for MoonPanel {
             self.zoom
         };
 
-        let real = observation.real_vision;
-
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let ppp_f = ui.ctx().pixels_per_point();
         let side_px = f64::from(room.width().min(room.height())) * ppp;
         let base_radius = moon_radius_px(side_px, app.eq_diameter_arcsec);
         let radius_px = zoomed_radius_px(side_px, app.eq_diameter_arcsec, raster_zoom);
         let minute = (jd * 1440.0).round() as i64;
-        let grade = if real {
-            Some(vision::gain_for(Body::Moon, &app, jd))
-        } else {
-            None
-        };
-        let magnitude = real.then(|| vision::magnitude_of(Body::Moon, &app, jd));
-        let illuminated = app.illuminated;
-        let field_pts = room.width().max(room.height());
-        let raster_desired = f64::from(base_radius) * raster_zoom;
-        let content_pts = moon_content_pts(raster_desired, radius_px, ppp_f, real);
         let busy = self.sync(
             ui.ctx(),
             &app,
             minute,
             radius_px,
             observation.north_down,
-            grade,
-            magnitude,
-            illuminated,
-            field_pts,
-            content_pts,
             observation.show_pole_axis,
         );
         if busy {
@@ -235,29 +212,13 @@ impl Panel for MoonPanel {
             }
         }
         let desired = f64::from(base_radius) * self.shown_zoom;
-        let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
-        // Échelle angulaire = limbe réellement affiché (plus petit en vision réelle à cause du halo).
-        let limb_pts = preview_limb_pts(
-            real,
-            base_radius,
-            self.shown_zoom,
-            side_px,
-            app.eq_diameter_arcsec,
-            field_pts,
-            ppp,
-            ppp_f,
-            glare,
-        );
+        let limb_pts = disk_radius_pts(base_radius, self.shown_zoom, ppp);
         let px_per_as = 2.0 * f64::from(limb_pts) / app.eq_diameter_arcsec.max(0.01);
         let display = self.raster.as_ref().map(|cached| {
             let [w, h] = cached.texture.size();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
             let factor = (desired / cached_radius) as f32;
-            if real {
-                egui::vec2(field_pts * factor, field_pts * factor)
-            } else {
-                egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor)
-            }
+            egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor)
         });
         if let Some(size) = display {
             self.pan = clamp_pan(room, size, self.pan);
@@ -322,17 +283,7 @@ impl Panel for MoonPanel {
             );
         }
         if (self.zoom - self.shown_zoom).abs() > 1.0e-3 {
-            let radius = preview_limb_pts(
-                real,
-                base_radius,
-                self.zoom,
-                side_px,
-                app.eq_diameter_arcsec,
-                field_pts,
-                ppp,
-                ppp_f,
-                glare,
-            );
+            let radius = disk_radius_pts(base_radius, self.zoom, ppp);
             paint_zoom_ring(ui.painter(), room, room.center() + self.pan, radius);
         }
         paint_labels(&painter, content, &app);
@@ -352,11 +303,6 @@ impl MoonPanel {
         minute: i64,
         radius_px: i32,
         north_down: bool,
-        grade: Option<f64>,
-        magnitude: Option<f64>,
-        illuminated: f64,
-        field_pts: f32,
-        content_pts: f32,
         show_axis: bool,
     ) -> bool {
         for done in self.pump.poll() {
@@ -370,29 +316,12 @@ impl MoonPanel {
                 self.bump = done.loaded_bump.clone();
                 self.bump_stamp = key.bump;
                 self.bump_loaded = true;
-                self.install(
-                    ctx,
-                    key,
-                    north_down,
-                    grade,
-                    magnitude,
-                    illuminated,
-                    field_pts,
-                    content_pts,
-                    done.image,
-                );
+                self.install(ctx, key, north_down, done.image);
             }
         }
 
         let stamp = bodies::texture_stamp(Body::Moon);
         let bump_stamp = bodies::bump_stamp(Body::Moon);
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = moon_glare_q(magnitude, illuminated, grade.is_some());
-        let pad_q = if grade.is_some() {
-            moon_field_pad_q(content_pts, field_pts, glare_q)
-        } else {
-            -1
-        };
         let key = RasterKey {
             minute,
             radius_px,
@@ -404,25 +333,10 @@ impl MoonPanel {
             if cached.key == key {
                 self.zoom_dirty_at = None;
                 self.pending_radius = None;
-                if cached.north_down != north_down
-                    || cached.grade_q != grade_q
-                    || cached.glare_pad != pad_q
-                    || cached.glare_q != glare_q
-                {
-                    let color = finish_moon(
-                        &cached.north_up,
-                        north_down,
-                        grade,
-                        magnitude,
-                        illuminated,
-                        field_pts,
-                        content_pts,
-                    );
+                if cached.north_down != north_down {
+                    let color = finish_moon(&cached.north_up, north_down);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
-                    cached.grade_q = grade_q;
-                    cached.glare_pad = pad_q;
-                    cached.glare_q = glare_q;
                 }
                 return false;
             }
@@ -506,45 +420,19 @@ impl MoonPanel {
         ctx: &egui::Context,
         key: RasterKey,
         north_down: bool,
-        grade: Option<f64>,
-        magnitude: Option<f64>,
-        illuminated: f64,
-        field_pts: f32,
-        content_pts: f32,
         north_up: RgbaImage,
     ) {
-        let color = finish_moon(
-            &north_up,
-            north_down,
-            grade,
-            magnitude,
-            illuminated,
-            field_pts,
-            content_pts,
-        );
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = moon_glare_q(magnitude, illuminated, grade.is_some());
-        let pad_q = if grade.is_some() {
-            moon_field_pad_q(content_pts, field_pts, glare_q)
-        } else {
-            -1
-        };
+        let color = finish_moon(&north_up, north_down);
         if let Some(cached) = &mut self.raster {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_down = north_down;
-            cached.grade_q = grade_q;
-            cached.glare_pad = pad_q;
-            cached.glare_q = glare_q;
             cached.north_up = north_up;
         } else {
             let texture = ctx.load_texture("moon-disk", color, egui::TextureOptions::LINEAR);
             self.raster = Some(Cached {
                 key,
                 north_down,
-                grade_q,
-                glare_pad: pad_q,
-                glare_q,
                 north_up,
                 texture,
             });
@@ -552,59 +440,10 @@ impl MoonPanel {
     }
 }
 
-fn finish_moon(
-    north_up: &RgbaImage,
-    north_down: bool,
-    grade: Option<f64>,
-    magnitude: Option<f64>,
-    illuminated: f64,
-    field_pts: f32,
-    content_pts: f32,
-) -> egui::ColorImage {
-    let mut color = vision::present_disk(
-        north_up,
-        north_down,
-        None,
-        vision::Cast::Neutral,
-        vision::Glare::None,
-    );
-    if grade.is_some() {
-        let disk_side = color.size[0].max(1);
-        vision::moon_eyepiece(&mut color);
-        let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
-        let core = color.size[0].max(1) as f32;
-        let pad = moon_glare_pad_px(core, content_pts, field_pts, glare);
-        vision::apply_disk_glare(&mut color, glare, Some(pad), Some(disk_side));
-    } else {
-        vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
-    }
+fn finish_moon(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
     color
-}
-
-fn moon_glare_pad_px(core_px: f32, content_pts: f32, field_pts: f32, glare: f32) -> usize {
-    let g = glare.clamp(0.0, 1.0);
-    // Halo mesuré : pas de plein viewport (évite le blaze qui noie le disque).
-    let fill = if content_pts > 1.0 && field_pts > content_pts * 1.02 && g > 0.10 {
-        let span = (core_px * (field_pts / content_pts - 1.0) * 0.5).ceil();
-        span * (0.12 + 0.40 * (g / 0.58).clamp(0.0, 1.0))
-    } else {
-        0.0
-    };
-    let base = vision::disk_glare_pad(core_px as usize, glare) as f32;
-    fill.max(base).clamp(12.0, 720.0) as usize
-}
-
-fn moon_glare_q(magnitude: Option<f64>, illuminated: f64, real: bool) -> i32 {
-    if !real {
-        return -1;
-    }
-    let glare = vision::moon_hdr_glare(magnitude.unwrap_or(-12.0), illuminated);
-    (glare * 100.0).round().clamp(0.0, 200.0) as i32
-}
-
-fn moon_field_pad_q(content_pts: f32, field_pts: f32, glare_q: i32) -> i32 {
-    let ratio = (field_pts / content_pts.max(1.0) * 20.0).round() as i32;
-    (ratio + glare_q).clamp(0, 700)
 }
 
 fn moon_radius_px(room_side_px: f64, diameter_arcsec: f64) -> i32 {
@@ -674,65 +513,7 @@ fn wheel_gesture_active(last_wheel: Option<Instant>, now: Instant) -> bool {
     last_wheel.is_some_and(|t| now.saturating_duration_since(t) < WHEEL_SETTLE)
 }
 
-/// Taille à l'écran du raster Affinity (noyau + marge `moon_eyepiece` en vue réelle).
-fn moon_content_pts(desired_px: f64, radius_px: i32, pixels_per_point: f32, real: bool) -> f32 {
-    let extent = Body::Moon.canvas_extent();
-    let ppp = f64::from(pixels_per_point).max(0.25);
-    let base = (2.0 * desired_px * extent / ppp) as f32;
-    if !real {
-        return base;
-    }
-    let disk_px = (2.0 * f64::from(radius_px) * extent).ceil() as usize;
-    let affinity = 2.0 * vision::glow_pad(disk_px.max(1)) as f32 / pixels_per_point.max(0.25)
-        * (desired_px / f64::from(radius_px).max(1.0)) as f32;
-    base + affinity
-}
-
-/// Côté du raster disque et rayon équatorial réellement dessiné, comme `render_disk`.
-fn raster_canvas(radius_px: i32) -> (f64, i32) {
-    let extent = Body::Moon.canvas_extent();
-    let mut eq = f64::from(radius_px).max(0.75);
-    let mut half = (eq * extent).ceil() as i32 + 1;
-    let mut size = half * 2 + 1;
-    if size > MAX_SIDE {
-        eq *= f64::from(MAX_SIDE) / f64::from(size);
-        half = (eq * extent).ceil() as i32 + 1;
-        size = half * 2 + 1;
-    }
-    (eq, size)
-}
-
-/// Rayon du limbe à l'écran, en points. En vue normale c'est le disque géométrique.
-/// En vue réelle, le même disque est une fraction de la texture (glow + halo)
-/// étirée sur le champ.
-fn preview_limb_pts(
-    real: bool,
-    base_radius_px: i32,
-    zoom: f64,
-    room_side_px: f64,
-    diameter_arcsec: f64,
-    field_pts: f32,
-    pixels_per_point: f64,
-    pixels_per_point_f: f32,
-    glare: f32,
-) -> f32 {
-    if !real {
-        return disk_radius_pts(base_radius_px, zoom, pixels_per_point);
-    }
-    let radius_px = zoomed_radius_px(room_side_px, diameter_arcsec, zoom);
-    let desired = f64::from(base_radius_px) * zoom;
-    let content = moon_content_pts(desired, radius_px, pixels_per_point_f, true);
-    let (eq, side) = raster_canvas(radius_px);
-    let glow = vision::glow_pad(side.max(1) as usize) as i32;
-    let core = side + glow * 2;
-    let pad = moon_glare_pad_px(core as f32, content, field_pts, glare) as i32;
-    let finished = core + pad * 2;
-    let factor = desired / f64::from(radius_px).max(1.0);
-    let display = f64::from(field_pts) * factor;
-    (display * eq / f64::from(finished).max(1.0)) as f32
-}
-
-/// Rayon du limbe à l'écran, en points, pour le zoom `zoom` (vue normale).
+/// Rayon du limbe à l'écran, en points, pour le zoom `zoom`.
 fn disk_radius_pts(base_radius_px: i32, zoom: f64, pixels_per_point: f64) -> f32 {
     (f64::from(base_radius_px).max(1.0) * zoom / pixels_per_point.max(0.25)) as f32
 }
@@ -1040,24 +821,6 @@ mod tests {
         assert!((disk_radius_pts(100, 1.0, 1.0) - 100.0).abs() < 1e-3);
         assert!((disk_radius_pts(100, 2.5, 1.0) - 250.0).abs() < 1e-3);
         assert!((disk_radius_pts(100, 2.0, 2.0) - 100.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn real_preview_sits_on_the_limb_inside_the_halo() {
-        let room = 1_000.0;
-        let diam = FRAME_ARCSEC;
-        let base = moon_radius_px(room, diam);
-        let field = 900.0_f32;
-        let glare = 0.4_f32;
-        let at = |zoom: f64| preview_limb_pts(true, base, zoom, room, diam, field, 1.0, 1.0, glare);
-        let normal = disk_radius_pts(base, 1.0, 1.0);
-        let real = at(1.0);
-        assert!(real > 8.0, "{real}");
-        assert!(
-            real < normal * 0.85,
-            "le halo rétrécit le limbe à l'écran : réel {real} normal {normal}"
-        );
-        assert!(at(2.0) > real * 1.3, "zoom 2 : {} contre {real}", at(2.0));
     }
 
     #[test]

@@ -219,7 +219,7 @@ pub fn bar(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     bar_impl(ui, observation, full, false);
 }
 
-/// Comme [`bar`], avec les secondes dans le saut. Réservé à Système Terre-Lune.
+/// Comme [`bar`], avec les secondes dans le saut. Réservé à Suivi Satellites (Terre).
 pub fn bar_with_seconds(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect) {
     bar_impl(ui, observation, full, true);
 }

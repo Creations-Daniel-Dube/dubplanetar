@@ -117,7 +117,7 @@ impl Panel for EarthMoonPanel {
     }
 
     fn label(&self) -> &'static str {
-        "Système Terre-Lune"
+        "Suivi Satellites (Terre)"
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, observation: &mut Observation) {
@@ -858,7 +858,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 8.0),
         egui::Align2::LEFT_TOP,
-        "Système Terre-Lune",
+        "Suivi Satellites (Terre)",
         egui::FontId::proportional(22.0),
         SKY_GREEN,
     );

@@ -62,10 +62,6 @@ struct StoredMap {
 struct Cached {
     key: RasterKey,
     north_down: bool,
-    /// −1 : rendu détaillé. Sinon gain réel quantifié.
-    grade_q: i32,
-    /// Intensité HDR quantifiée (−1 hors réel).
-    glare_q: i32,
     north_up: RgbaImage,
     texture: egui::TextureHandle,
 }
@@ -152,7 +148,6 @@ impl Panel for PlanetsPanel {
         );
         viewpoint_picker(ui, observation, full.left() + 340.0, full.top() + 84.0);
 
-        let real = observation.real_vision;
         let minute = (jd * 1440.0).round() as i64;
         let mut specs = Vec::new();
         for (slot, (body, app)) in slots.iter().zip(views.iter()) {
@@ -168,7 +163,6 @@ impl Panel for PlanetsPanel {
             jd,
             observation.north_down,
             observation.viewpoint,
-            real,
             observation.show_pole_axis,
         );
         if busy {
@@ -231,7 +225,6 @@ impl PlanetsPanel {
         jd: f64,
         north_down: bool,
         viewpoint: Viewpoint,
-        real: bool,
         show_axis: bool,
     ) -> bool {
         let ready = self.pump.poll();
@@ -251,14 +244,7 @@ impl PlanetsPanel {
             if key.axis != show_axis {
                 continue;
             }
-            let grade = grade_of(real, body, specs, jd);
-            let mag = mag_of(real, body, specs, jd);
-            let lit = specs
-                .iter()
-                .find(|(candidate, _, _, _)| *candidate == body)
-                .map(|(_, app, _, _)| app.illuminated)
-                .unwrap_or(1.0);
-            self.install(ctx, body, key, north_down, grade, mag, lit, done.image);
+            self.install(ctx, body, key, north_down, done.image);
         }
 
         let mut missing = Vec::new();
@@ -276,34 +262,12 @@ impl PlanetsPanel {
                     0
                 },
             };
-            let grade = if real {
-                Some(vision::gain_for(*body, app, jd))
-            } else {
-                None
-            };
-            let mag = real.then(|| vision::magnitude_of(*body, app, jd));
-            let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-            let glare_q = mag
-                .map(|m| (vision::planet_hdr_glare(m, app.illuminated) * 100.0).round() as i32)
-                .unwrap_or(-1);
             if let Some(cached) = self.cache.get_mut(body) {
                 if cached.key == key {
-                    if cached.north_down != north_down
-                        || cached.grade_q != grade_q
-                        || cached.glare_q != glare_q
-                    {
-                        let color = finish_planet(
-                            &cached.north_up,
-                            north_down,
-                            grade,
-                            *body,
-                            mag,
-                            app.illuminated,
-                        );
+                    if cached.north_down != north_down {
+                        let color = finish_planet(&cached.north_up, north_down);
                         cached.texture.set(color, egui::TextureOptions::LINEAR);
                         cached.north_down = north_down;
-                        cached.grade_q = grade_q;
-                        cached.glare_q = glare_q;
                     }
                     continue;
                 }
@@ -370,22 +334,13 @@ impl PlanetsPanel {
         body: Body,
         key: RasterKey,
         north_down: bool,
-        grade: Option<f64>,
-        magnitude: Option<f64>,
-        illuminated: f64,
         north_up: RgbaImage,
     ) {
-        let color = finish_planet(&north_up, north_down, grade, body, magnitude, illuminated);
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = magnitude
-            .map(|m| (vision::planet_hdr_glare(m, illuminated) * 100.0).round() as i32)
-            .unwrap_or(-1);
+        let color = finish_planet(&north_up, north_down);
         if let Some(cached) = self.cache.get_mut(&body) {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_down = north_down;
-            cached.grade_q = grade_q;
-            cached.glare_q = glare_q;
             cached.north_up = north_up;
         } else {
             let texture = ctx.load_texture(
@@ -398,8 +353,6 @@ impl PlanetsPanel {
                 Cached {
                     key,
                     north_down,
-                    grade_q,
-                    glare_q,
                     north_up,
                     texture,
                 },
@@ -408,65 +361,9 @@ impl PlanetsPanel {
     }
 }
 
-fn grade_of(
-    real: bool,
-    body: Body,
-    specs: &[(Body, Appearance, i32, &Slot)],
-    jd: f64,
-) -> Option<f64> {
-    if !real {
-        return None;
-    }
-    specs
-        .iter()
-        .find(|(candidate, _, _, _)| *candidate == body)
-        .map(|(_, app, _, _)| vision::gain_for(body, app, jd))
-}
-
-fn mag_of(
-    real: bool,
-    body: Body,
-    specs: &[(Body, Appearance, i32, &Slot)],
-    jd: f64,
-) -> Option<f64> {
-    if !real {
-        return None;
-    }
-    specs
-        .iter()
-        .find(|(candidate, _, _, _)| *candidate == body)
-        .map(|(_, app, _, _)| vision::magnitude_of(body, app, jd))
-}
-
-fn finish_planet(
-    north_up: &RgbaImage,
-    north_down: bool,
-    grade: Option<f64>,
-    body: Body,
-    magnitude: Option<f64>,
-    illuminated: f64,
-) -> egui::ColorImage {
-    let mut color = vision::present_disk(
-        north_up,
-        north_down,
-        grade,
-        vision::cast_of(body),
-        vision::Glare::None,
-    );
-    if grade.is_some() {
-        vision::eyepiece(&mut color);
-        if let Some(mag) = magnitude {
-            vision::apply_disk_glare(
-                &mut color,
-                vision::planet_hdr_glare(mag, illuminated) * vision::REAL_PLANET_HALO,
-                None,
-                None,
-            );
-        }
-        vision::scale_disk_solid(&mut color, vision::REAL_PLANET_DISK);
-    } else {
-        vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
-    }
+fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
     color
 }
 

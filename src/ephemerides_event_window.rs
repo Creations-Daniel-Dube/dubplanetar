@@ -166,21 +166,8 @@ impl LunarMoonRaster {
                 self.bump_stamp = pending.bump;
                 self.bump_loaded = true;
             }
-            let mut color = vision::present_disk(
-                &done.image,
-                north_down,
-                None,
-                vision::cast_of(Body::Moon),
-                vision::Glare::None,
-            );
-            // Fini Affinity + halo HDR.
-            vision::moon_eyepiece(&mut color);
-            let jd = pending.minute as f64 / 1440.0;
-            let app = ephemeris::appearance(Body::Moon, jd);
-            let mag = vision::magnitude_of(Body::Moon, &app, jd);
-            let glare = vision::moon_hdr_glare(mag, app.illuminated).max(0.40);
-            let disk_side = done.image.width().min(done.image.height()) as usize;
-            vision::apply_disk_glare(&mut color, glare, None, Some(disk_side));
+            let mut color = vision::present_disk(&done.image, north_down);
+            vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
@@ -410,20 +397,8 @@ impl PairPlanetRaster {
                 self.map_body = Some(pending.body);
                 self.map_stamp = pending.stamp;
             }
-            let mut color = vision::present_disk(
-                &done.image,
-                north_down,
-                None,
-                vision::cast_of(pending.body),
-                vision::Glare::None,
-            );
-            // Niveaux oculaire + halo HDR.
-            vision::eyepiece(&mut color);
-            let jd = pending.minute as f64 / 1440.0;
-            let app = ephemeris::appearance(pending.body, jd);
-            let mag = vision::magnitude_of(pending.body, &app, jd);
-            let glare = vision::planet_hdr_glare(mag, app.illuminated).max(0.12);
-            vision::apply_disk_glare(&mut color, glare, None, None);
+            let mut color = vision::present_disk(&done.image, north_down);
+            vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;

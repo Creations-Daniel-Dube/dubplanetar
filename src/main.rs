@@ -504,9 +504,7 @@ impl eframe::App for DubPlanetar {
 
         view_keys::set_blocked(ui.ctx(), self.location_window_open);
         self.observation.waiting_for_image = false;
-        let lock_view = self.panels[self.current].locks_shared_view();
-        if lock_view {
-            self.observation.real_vision = false;
+        if self.panels[self.current].locks_shared_view() {
             self.observation.viewpoint = Viewpoint::Earth;
         }
         let id = self.panels[self.current].id();
@@ -519,13 +517,6 @@ impl eframe::App for DubPlanetar {
             .frame(egui::Frame::central_panel(ui.style()).fill(sky))
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                ui.add_enabled_ui(!lock_view, |ui| {
-                    ui.checkbox(
-                        &mut self.observation.real_vision,
-                        "Vision réelle des objets",
-                    );
-                });
-                ui.add_space(2.0);
                 self.panels[self.current].ui(ui, &mut self.observation);
             });
 

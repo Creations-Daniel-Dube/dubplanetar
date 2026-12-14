@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.27**
+**Version 3.1.2**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -9,7 +9,7 @@ Application de bureau pour visualiser les planètes, la Lune et le Soleil telles
 On peut en outre :
 
 - parcourir le **Système Solaire** en vue 3D (orbites, zoom, rotation, pan), voir les **comètes** proches du périhélie, et ouvrir le détail d'une planète ou d'une comète d'un clic ;
-- regarder le **Système Terre-Lune** en 3D, avec les satellites artificiels (SGP4) à leur place géocentrique ;
+- regarder le **Suivi Satellites (Terre)** en 3D, avec les satellites artificiels (SGP4) à leur place géocentrique ;
 - regarder les planètes et le Soleil **depuis une autre planète** que la Terre (la Lune reste vue de la Terre) ;
 - ouvrir, par un double-clic, les **satellites** de Mars, Jupiter, Saturne, Uranus et Neptune, quand la vue est depuis la Terre ;
 - consulter les **Éphémérides** (365 jours, visibles depuis vos coordonnées) : éclipses, conjonctions, occultations, comètes brillantes, ombres sur Jupiter ;
@@ -39,7 +39,7 @@ Sept entrées mènent aux parties du logiciel :
 | Bouton | Rôle |
 |--------|------|
 | **Système Solaire** | Carte 3D du Système solaire (Soleil, planètes et comètes). |
-| **Système Terre-Lune** | Terre, Lune et satellites artificiels, vue géocentrique 3D. |
+| **Suivi Satellites (Terre)** | Terre, Lune et satellites artificiels, vue géocentrique 3D. |
 | **Planètes à l'échelle** | Mercure à Neptune sur une même échelle en secondes d'arc. |
 | **Lune** | La Lune seule, en grand sur tout l'écran, avec le fond d'étoiles. |
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
@@ -48,7 +48,7 @@ Sept entrées mènent aux parties du logiciel :
 
 Sous ces boutons, le **?** rouge ouvre le [manuel illustré](https://creations-daniel-dube.github.io/dubplanetar/documentation/) dans le navigateur. Il faut une connexion Internet.
 
-La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
+La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
 
 En bas du menu, **Position observateur** affiche la ville (ou « Position manuelle ») et les coordonnées. **Modifier…** ouvre la fenêtre **Emplacement**.
 
@@ -61,21 +61,11 @@ En bas du menu, **Position observateur** affiche la ville (ou « Position manuel
 - Champs **Latitude** (−90°…+90°) et **Longitude** (−180°…+180°), 4 décimales.
 - **Appliquer** enregistre la position manuelle (cache local). **Géolocalisation IP** relance une recherche réseau. La croix ou **Échap** ferment la fenêtre.
 
-### Vision réelle des objets
-
-Case en haut de chaque écran (sauf **Aurores Boréales**, où elle est figée), et dans les fenêtres de détail / satellites. Décochée par défaut : les disques restent éclairés pour montrer le détail (phase, cartes, relief). Hors Vision réelle, les planètes sont nettement plus claires, et la Lune encore davantage. La fenêtre des satellites suit le même réglage.
-
-Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : le côté jour sature, le halo suit le croissant et ne dessine pas un cercle autour du côté nuit. Les disques et le halo des planètes sont nettement retenus. La Lune en Vision réelle garde son rendu actuel. Sa régénération ne recalcule plus le halo pixel par pixel sur toute l'image agrandie. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît s'il est affiché : ce n'est pas de la lumière.
-
-Le fond juste derrière chaque disque imite le ciel terrestre à 45° N, avec la longitude du fuseau horaire de l'ordinateur. Loin du Soleil, la nuit, il est presque noir (Saturne à l'opposition). Près du Soleil, ou en plein jour, il devient clair (Mercure au crépuscule, Lune de jour). Depuis une autre planète, ce ciel ne s'applique pas : la Lune, elle, reste vue de la Terre.
-
-Sur l'onglet **Soleil**, la Vision réelle montre un disque aveuglant dans un **ciel paysage** (~55°) avec bande d'horizon, le Soleil à ~15° au-dessus du sol. Depuis la **Terre** ou **Mars**, le ciel prend une teinte diurne et un halo atmosphérique. Depuis les autres planètes, le fond reste sombre.
-
-Avec un filtre solaire autre que **Lumière visible**, et sur **Aurores Boréales**, la Vision réelle est désactivée.
+Les disques restent éclairés pour montrer le détail : phase, cartes, relief. Les planètes sont nettement plus claires, et la Lune encore davantage.
 
 ### Date, heure et animation
 
-Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle** et **Lune**. Tout ce que vous réglez ici s'applique en même temps à ces vues, et sert aussi de point de départ aux tables de l'onglet **Éphémérides** (fenêtre de 365 jours). L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur. **Aurores Boréales** n'utilise pas cette horloge.
+Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle** et **Lune**. Tout ce que vous réglez ici s'applique en même temps à ces vues, et sert aussi de point de départ aux tables de l'onglet **Éphémérides** (fenêtre de 365 jours). L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur. **Aurores Boréales** n'utilise pas cette horloge.
 
 **À droite — Date**
 
@@ -88,7 +78,7 @@ Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Systè
 
 - **Reculer** recule, **− 1 fois** recule d'un seul saut, **Lecture** avance, **+ 1 fois** avance d'un seul saut, **Arrêt** fige l'instant dès le premier clic. Le sens en cours est en vert. Le premier pas part tout de suite, puis un pas toutes les 0,7 s, une fois l'image affichée.
 - Pendant la préparation, **Génération en cours...** s'affiche au centre. L'image précédente reste visible, et Arrêt, le menu et la date restent utilisables.
-- **Saut** : un nombre et une unité. Minutes de 1 à 60, heures de 1 à 24, jours de 1 à 365, mois de 1 à 12, années de 1 à 10. Sur **Système Terre-Lune**, l'unité **Secondes** (1 à 60) est aussi proposée, pour suivre les satellites. Le saut d'ouverture est de **1 jour**.
+- **Saut** : un nombre et une unité. Minutes de 1 à 60, heures de 1 à 24, jours de 1 à 365, mois de 1 à 12, années de 1 à 10. Sur **Suivi Satellites (Terre)**, l'unité **Secondes** (1 à 60) est aussi proposée, pour suivre les satellites. Le saut d'ouverture est de **1 jour**.
 - L'heure et la minute ne changent pas pendant un saut en jours, mois ou années. Un 31 ramené dans un mois plus court tombe sur le dernier jour de ce mois.
 - La lecture s'arrête à l'an **−100** et à l'an **2500**.
 - Les onglets **Soleil**, **Éphémérides** et **Aurores Boréales** n'ont pas ce bandeau. Changer d'onglet n'arrête pas la lecture.
@@ -109,7 +99,7 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - **Bouton droit** + glisser : rotation (yaw / pitch). **Q** : rotation antihoraire. **E** : rotation horaire. **R** : rotation vers le haut. **F** : rotation vers le bas.
 - **Bouton gauche** + glisser : pan. **A** / **D** : vers la gauche / vers la droite.
 - Les touches restent enfoncées pour un mouvement continu. Le déplacement **A** / **D** et les rotations **Q** / **E** / **R** / **F** ralentissent quand le zoom rapproche un objet. Pendant la recherche de comète, les lettres restent dans le champ.
-- **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Vision réelle / Nord / Axe du pôle). Échap ferme la fenêtre.
+- **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Nord / Axe du pôle). Échap ferme la fenêtre.
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
 - Case **Afficher les comètes** (cochée par défaut).
 - Case **Orbites des planètes** (cochée par défaut). Les orbites des planètes sont gris clair. Décochée, elles disparaissent ; les planètes restent visibles.
@@ -124,7 +114,7 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 
 Cette vue suit la date et l'animation du bandeau.
 
-### Système Terre-Lune
+### Suivi Satellites (Terre)
 
 Vue **3D géocentrique** : Terre et Lune texturées, éclairées, et un nuage de satellites artificiels propagés en SGP4 (repère J2000). Le sous-titre rappelle l'heure locale et le temps sidéral. L'ISS (NORAD 25544) est toujours gardée si elle passe le filtre courant.
 
@@ -216,7 +206,7 @@ La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si de
 
 Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite fait au moins trois pixels (surtout les lunes de Jupiter, et Titan), il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
 
-La fenêtre suit la date et l'animation. Elle reprend les cases **Vision réelle des objets**, **Nord vers le bas** et **Axe du pôle**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
+La fenêtre suit la date et l'animation. Elle reprend les cases **Nord vers le bas**, **Axe du pôle** et **Noms des satellites**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
 
 ### Lune
 
@@ -224,9 +214,9 @@ Même date et heure que les planètes, mais **un seul disque**, aussi grand que 
 
 **En-tête** : titre, date, cases **Nord vers le bas** et **Axe du pôle**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
 
-**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face. Hors Vision réelle, le disque est nettement plus clair. La Vision réelle de la Lune garde le même rendu, et le disque se reconstruit sans l'attente du halo plein format.
+**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face. Le disque est nettement plus clair.
 
-**Grossissement** : la molette, le pavé tactile (pointeur sur l'image) ou **W** / **S** agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** ou **A** / **D** déplace l'image dans le cadre. Le glisser garde aussi le déplacement vertical. Le cercle vert suit aussi le zoom clavier ; l'image détaillée n'est recalculée qu'à l'arrêt. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet. En Vision réelle, le zoom reste stable (plus de « coches » / sauts).
+**Grossissement** : la molette, le pavé tactile (pointeur sur l'image) ou **W** / **S** agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** ou **A** / **D** déplace l'image dans le cadre. Le glisser garde aussi le déplacement vertical. Le cercle vert suit aussi le zoom clavier ; l'image détaillée n'est recalculée qu'à l'arrêt. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet.
 
 **Relief (optionnel)** : si une carte de hauteur `moon_bump` est présente (voir ci-dessous), les crêtes et pentes sont un peu plus claires ou plus sombres selon l'angle du Soleil — surtout près du **terminateur**. Ce n'est pas une simulation d'ombres portées au fond des cratères.
 
@@ -249,25 +239,15 @@ Liste **Filtre** :
 | **Corona Hole** | GOES/SUVI 195 (repli SDO 193) |
 | **Magnétosphère** | SDO HMIBC |
 
-Avec un filtre autre que **Lumière visible**, la **Vision réelle** et **Vu depuis** sont désactivés : la vue est forcée depuis la Terre.
-
-**Hors Vision réelle**
+Avec un filtre autre que **Lumière visible**, **Vu depuis** est désactivé : la vue est forcée depuis la Terre.
 
 À chaque lancement (ou changement de filtre), le logiciel télécharge l'image correspondante et n'en garde que le disque utile. Le Soleil n'a pas de phase : le cercle est toujours entier. Sa taille à l'écran suit la **vraie distance entre l'observateur et le Soleil**, avec le Soleil vu de **Mercure** comme référence : ce disque remplit le cadre, et les autres planètes sont plus petites dans le même rapport. Le texte sous le disque garde le diamètre réel en minutes d'arc. Depuis la Terre, il est un peu plus grand début janvier, au périhélie, qu'au début juillet, à l'aphélie (environ 3 %). Depuis Neptune le disque devient très petit. La photo reste celle vue de la Terre : seule la taille change.
 
-**Vision réelle**
-
-L'échelle change : le cadre imite un **champ paysage d'environ 55°**, avec une bande de sol / horizon sous le ciel (fichier optionnel `{planète}_horizon`, sinon une teinte unie). Le Soleil (rendu aveuglant) est placé à **environ 15° au-dessus de l'horizon**, assez haut pour que même vu de Mercure le disque reste entièrement au-dessus. Sa taille suit alors `largeur × (diamètre angulaire / FOV)`, ce qui rend visible la différence Mercure / Terre / planètes lointaines « dans le ciel ».
-
-La molette, ou **W** / **S**, **rétrécit le champ** (55° / zoom) et grossit le Soleil dans le paysage, sans dépasser **trente-deux fois**. Le zoom est **ancré sur le Soleil** : sa position à l'écran reste celle de l'ouverture ; c'est l'horizon qui descend quand on grossit (il ne sort plus du cadre). **Glisser** ou **A** / **D** déplace le paysage. Le glisser garde aussi le déplacement vertical. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique.
-
-La liste **Vu depuis** est la même que dans **Planètes à l'échelle** (disponible en lumière visible).
-
-**Grossissement** : même geste que pour la Lune (molette, **W** / **S**, glisser, **A** / **D**), et le même bouton **Grossissement par défaut** (zoom + pan). Hors Vision réelle, la taille d'ouverture est celle du paragraphe Mercure. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine.
+**Grossissement** : même geste que pour la Lune (molette, **W** / **S**, glisser, **A** / **D**), et le même bouton **Grossissement par défaut** (zoom + pan). La taille d'ouverture est celle du paragraphe Mercure. Le zoom agrandit la photo SDO, il n'en fabrique pas une plus fine.
 
 **En-tête** : titre, heure de l'ordinateur, origine de l'image, case **Nord vers le bas** (rotation de 180°, les textes restent lisibles). Le sous-titre rappelle : molette ou **W** / **S** pour zoomer, glisser ou **A** / **D** pour déplacer.
 
-**Sous le disque** : nom, diamètre en **minutes d'arc** (′), distance en unités astronomiques ; en Vision réelle, la magnitude visuelle aussi.
+**Sous le disque** : nom, diamètre en **minutes d'arc** (′), distance en unités astronomiques.
 
 Si le réseau manque, la dernière image enregistrée est réaffichée. Sans aucune image en réserve, un disque uni de secours prend la place, à la même échelle.
 
@@ -293,7 +273,7 @@ Un clic sur une **occultation Lune – étoile** n'ouvre pas la popup : il bascu
 
 ### Aurores Boréales
 
-Fond rouge nuit. Cet onglet suit l'**heure actuelle** et la **position IP de l'ordinateur uniquement** (une position manuelle du menu n'est pas utilisée). La case **Vision réelle** est désactivée. Pas de bandeau d'animation.
+Fond rouge nuit. Cet onglet suit l'**heure actuelle** et la **position IP de l'ordinateur uniquement** (une position manuelle du menu n'est pas utilisée). Pas de bandeau d'animation.
 
 **À gauche — Présentement**
 
@@ -319,12 +299,9 @@ Vous pouvez enrichir l'affichage en plaçant des fichiers image dans le dossier 
 | `earth.png` | Terre (même cadrage que les autres planètes) |
 | `moon.png` | Lune (carte équatoriale, nord en haut) |
 | `io.png`, `europa.png`, `ganymede.png`, `callisto.png` | Lunes galiléennes (fenêtre satellites) |
-| `mercury_horizon.png` … `neptune_horizon.png`, `earth_horizon.png` | Bande sol / horizon (Vision réelle Soleil) |
 | `geo_map_earth.jpg` | Carte de la fenêtre **Emplacement** |
 
 Formats acceptés : **PNG** ou **JPEG**. Les planètes utilisent la longitude 0° **à gauche** de l'image ; la Lune place la longitude 0° **au centre** (face principale au milieu). La carte d'emplacement : longitude −180° à gauche, 0° au centre, nord en haut.
-
-**Horizon Soleil (optionnel)** : image de **sol seulement**, le **haut** de l'image = ligne d'horizon (pas de ciel dans le fichier). Utilisée uniquement en Vision réelle sur l'onglet Soleil ; sans fichier, une teinte dérivée de l'albédo de la planète remplace la bande.
 
 **Relief lunaire (optionnel)** : `moon_bump.png` (ou `.jpg`), en **niveaux de gris**, **plus clair = plus haut**, même cadrage que `moon.png`. Sans ce fichier, la Lune reste lisse à part le terminateur.
 
@@ -348,7 +325,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 
 1. Réglez **Position observateur** si besoin (**Modifier…**).
 2. Ouvrez **Système Solaire** pour la carte 3D ; cliquez une planète pour son détail depuis la Terre.
-3. Ouvrez **Système Terre-Lune** pour la Terre, la Lune et les satellites artificiels.
+3. Ouvrez **Suivi Satellites (Terre)** pour la Terre, la Lune et les satellites artificiels.
 4. Réglez la **Date** / **Heure** dans le bandeau (ou **Maintenant**), ou double-cliquez pour le calendrier.
 5. Ouvrez **Planètes à l'échelle** pour comparer les tailles et phases.
 6. Ouvrez **Lune** pour le détail lunaire et le fond d'étoiles.
@@ -356,10 +333,9 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 8. Ouvrez **Éphémérides** et cliquez une date pour animer l'événement.
 9. Ouvrez **Aurores Boréales** pour Kp, vent solaire et prévisions du site IP.
 10. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
-11. Cochez **Vision réelle des objets** pour une luminosité et un ciel proches de l'oculaire.
-12. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
-13. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Système Terre-Lune**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas.
-14. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
+11. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
+12. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Suivi Satellites (Terre)**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas.
+13. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
 
 ---
 
@@ -371,14 +347,14 @@ Open **dubPlanetar**. The window has a left-hand menu and a main sky view. On fi
 
 **Position observateur** (*observer site*) sits at the bottom of the menu. At launch the app tries IP geolocation (cached under `%LOCALAPPDATA%/dubPlanetar/`, valid 7 days). That site is used for **Éphémérides** tables, the topocentric star field on **Lune**, and other site-based calculations. **Aurores Boréales** always uses the computer's IP location, even if you typed coordinates by hand.
 
-You can browse the **Solar System** in 3D, inspect the **Earth–Moon system** with artificial satellites, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, and pick a **solar filter** on the Soleil tab. **Grossissement par défaut** restores the opening framing.
+You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, and pick a **solar filter** on the Soleil tab. **Grossissement par défaut** restores the opening framing.
 
 ### Left menu
 
 | Button | Purpose |
 |--------|---------|
 | **Système Solaire** | 3D map of the Solar System (Sun, planets, and comets). |
-| **Système Terre-Lune** | Earth, Moon, and artificial satellites, geocentric 3D. |
+| **Suivi Satellites (Terre)** | Earth, Moon, and artificial satellites, geocentric 3D. |
 | **Planètes à l'échelle** | Mercury through Neptune on one arcsecond scale. |
 | **Lune** | The Moon alone, large on screen, with the star field. |
 | **Soleil** | The Sun right now, on the computer's clock. |
@@ -387,7 +363,7 @@ You can browse the **Solar System** in 3D, inspect the **Earth–Moon system** w
 
 Below those buttons, the red **?** opens the [illustrated manual](https://creations-daniel-dube.github.io/dubplanetar/documentation/) in the browser. This needs an Internet connection.
 
-**Date**, **time**, and **animation** live in the bottom bar on **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle**, and **Lune**. **Éphémérides** uses the same clock as the start of its 365-day window.
+**Date**, **time**, and **animation** live in the bottom bar on **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, and **Lune**. **Éphémérides** uses the same clock as the start of its 365-day window.
 
 At the bottom of the menu, **Position observateur** shows the city (or “Position manuelle”) and the coordinates. **Modifier…** opens **Emplacement**.
 
@@ -400,21 +376,11 @@ At the bottom of the menu, **Position observateur** shows the city (or “Positi
 - **Latitude** (−90°…+90°) and **Longitude** (−180°…+180°), four decimals.
 - **Appliquer** saves a manual site (local cache). **Géolocalisation IP** runs a fresh network lookup. The close box or **Escape** dismisses the window.
 
-### Real view of objects
-
-Checkbox at the top of every screen except **Aurores Boréales** (locked there), and in the detail / satellite windows. Unchecked by default: disks stay exposed so phase, maps, and relief remain visible. Outside Real vision, planets are clearly brighter, and the Moon brighter still. The satellite window uses the same setting.
-
-Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Mercury and Venus become a glare: the day side saturates, and the halo follows the crescent instead of drawing a circle around the night side. Planet disks and their halo are clearly restrained. The Moon in Real vision keeps its current look, and the disk rebuilds without the full-size halo wait. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden when shown: it is not light.
-
-The patch behind each disk imitates the terrestrial sky at 45° N, using the longitude of the computer's time zone. Far from the Sun at night it is nearly black (Saturn at opposition). Close to the Sun, or in daytime, it turns bright (Mercury in twilight, the Moon by day). From another planet that sky is not applied; the Moon stays as seen from Earth.
-
-On the **Soleil** tab, Vision réelle shows a blinding disk in a **landscape sky** (~55°) with a horizon strip, the Sun about 15° above the ground. From **Earth** or **Mars**, the sky takes a daytime tint and an atmospheric haze. From other planets the background stays dark.
-
-With any solar filter other than **Lumière visible**, and on **Aurores Boréales**, Real vision is disabled.
+Disks stay lit so phase, maps, and relief remain visible. Planets are clearly brighter, and the Moon brighter still.
 
 ### Date, time, and animation
 
-The bottom bar is the **shared clock** for **Système Solaire**, **Système Terre-Lune**, **Planètes à l'échelle**, and **Lune**. Whatever you set here applies at once to those views, and is also the start of the **Éphémérides** 365-day tables. The **Soleil** tab ignores it and stays on the computer's current date and time. **Aurores Boréales** does not use this clock.
+The bottom bar is the **shared clock** for **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, and **Lune**. Whatever you set here applies at once to those views, and is also the start of the **Éphémérides** 365-day tables. The **Soleil** tab ignores it and stays on the computer's current date and time. **Aurores Boréales** does not use this clock.
 
 **Right — Date**
 
@@ -427,7 +393,7 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Système Terr
 
 - **Reculer** plays backward, **− 1 fois** steps backward once, **Lecture** plays forward, **+ 1 fois** steps forward once, **Arrêt** stops on the first click. The active direction is green. The first step is immediate, then one step every 0.7 s once the picture is on screen.
 - While a picture is prepared, **Génération en cours...** appears in the center. The previous picture stays up, and Stop, the menu, and the date stay usable.
-- **Saut**: a count and a unit. Minutes 1–60, hours 1–24, days 1–365, months 1–12, years 1–10. On **Système Terre-Lune**, **Secondes** (1–60) is also offered, to follow satellites. The opening step is **1 day**.
+- **Saut**: a count and a unit. Minutes 1–60, hours 1–24, days 1–365, months 1–12, years 1–10. On **Suivi Satellites (Terre)**, **Secondes** (1–60) is also offered, to follow satellites. The opening step is **1 day**.
 - Hour and minute stay put during a day, month, or year step. A day that does not exist in the target month lands on the last day of that month.
 - Playback stops at year **−100** and year **2500**.
 - **Soleil**, **Éphémérides**, and **Aurores Boréales** have no bar. Switching tabs does not stop playback.
@@ -448,7 +414,7 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Right-drag**: rotate (yaw / pitch). **Q**: counterclockwise. **E**: clockwise. **R**: rotate up. **F**: rotate down.
 - **Left-drag**: pan. **A** / **D**: left / right.
 - Hold a key for continuous motion. Pan **A** / **D** and rotations **Q** / **E** / **R** / **F** slow down as zoom brings an object closer. While the comet search field is focused, letters stay in that field.
-- **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, Real vision / North / Pole-axis checkboxes). Escape closes it.
+- **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, North / Pole-axis checkboxes). Escape closes it.
 - **Click** a comet: opens its detail window.
 - **Afficher les comètes** (on by default).
 - **Orbites des planètes** (on by default). Planet orbits are light gray. Unchecked, the orbits hide and the planets stay visible.
@@ -463,7 +429,7 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 
 This view follows the shared date and animation bar.
 
-### Earth–Moon system
+### Satellite tracking (Earth)
 
 **Geocentric 3D** view: textured, lit Earth and Moon, plus a cloud of artificial satellites propagated with SGP4 (J2000 frame). The subtitle shows local time and sidereal time. The ISS (NORAD 25544) is always kept if it passes the current filter.
 
@@ -555,7 +521,7 @@ The planet is drawn as on the grid (phase, map, rings, axis if requested). The f
 
 The opening field contains the widest orbit, so the moons are points ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon is at least three pixels across (mainly Jupiter's moons, and Titan), it is drawn as a small disk with its phase. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
 
-The window follows the date and the animation. It uses **Vision réelle des objets**, **Nord vers le bas**, and **Axe du pôle**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
+The window follows the date and the animation. It uses **Nord vers le bas**, **Axe du pôle**, and **Noms des satellites**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
 
 ### Moon
 
@@ -565,7 +531,7 @@ Same date and time as the planets, with a **single disk** as large as the frame 
 
 **Labels**: name, diameter in **arcminutes** (′), illuminated %.
 
-**Magnification**: with the pointer over the picture, the scroll wheel or trackpad, or **W** / **S**, enlarges the disk up to **eight times** the opening size. It cannot be drawn smaller than that size. **Drag** or **A** / **D** pans within the frame. Drag still pans vertically. The green circle also follows keyboard zoom; the detailed image is rebuilt only when the gesture stops. **Grossissement par défaut** returns to that size and recenters; it is inactive when you are already there. The magnification is kept if you switch tabs. In Vision réelle, zoom stays stable (no stuttering jumps).
+**Magnification**: with the pointer over the picture, the scroll wheel or trackpad, or **W** / **S**, enlarges the disk up to **eight times** the opening size. It cannot be drawn smaller than that size. **Drag** or **A** / **D** pans within the frame. Drag still pans vertically. The green circle also follows keyboard zoom; the detailed image is rebuilt only when the gesture stops. **Grossissement par défaut** returns to that size and recenters; it is inactive when you are already there. The magnification is kept if you switch tabs.
 
 **Optional relief**: with a grayscale height map `moon_bump` (see below), slopes catch sunlight near the **terminator** more strongly. This is slope shading, not ray-traced crater shadows.
 
@@ -588,25 +554,15 @@ This tab **does not follow** the date used by the other views. It always shows t
 | **Corona Hole** | GOES/SUVI 195 (SDO 193 fallback) |
 | **Magnétosphère** | SDO HMIBC |
 
-With any filter other than **Lumière visible**, **Vision réelle** and **Vu depuis** are disabled and the viewpoint is forced to Earth.
-
-**Outside Vision réelle**
+With any filter other than **Lumière visible**, **Vu depuis** is disabled and the viewpoint is forced to Earth.
 
 On each launch (or filter change) the app downloads the matching image and keeps the useful disk. The Sun has no phase, so the circle is always full. Its on-screen size follows the **true distance from the chosen planet to the Sun**, with the Sun as seen from **Mercury** as the reference: that disk fills the frame, and the other planets are smaller in the same ratio. The caption under the disk keeps the real diameter in arcminutes. From Earth it is slightly larger in early January, at perihelion, than in early July, at aphelion (about 3%). From Neptune the disk becomes very small. The photo stays the one taken from Earth: only the size changes.
 
-**Vision réelle**
-
-The scale switches to a **~55° landscape field**, with an optional ground / horizon strip under the sky (`{planet}_horizon`, or a solid tint). The blinding Sun sits about **15° above the horizon**, high enough that even from Mercury the disk stays fully above it. Size is then `width × (angular diameter / FOV)`, so Mercury vs Earth vs the outer planets reads as “Sun in the sky”.
-
-The wheel, or **W** / **S**, **narrows the field** (55° / zoom) and enlarges the Sun in the landscape, up to **thirty-two times**. Zoom is **anchored on the Sun**: its screen position stays the opening one; the horizon drops as you magnify (the Sun no longer leaves the frame). **Drag** or **A** / **D** pans the landscape. Drag still pans vertically. From Earth or Mars: daytime tinted sky and atmospheric haze.
-
-The **Vu depuis** list is the same one as on **Planètes à l'échelle** (available in visible light).
-
-**Magnification**: the same gesture as on the Moon (wheel, **W** / **S**, drag, **A** / **D**), and the same **Grossissement par défaut** button (zoom + pan). Outside Vision réelle, the opening size is the Mercury-fills-frame scale above. The SDO photo is used only outside Vision réelle: zoom makes it larger, it does not invent a sharper one.
+**Magnification**: the same gesture as on the Moon (wheel, **W** / **S**, drag, **A** / **D**), and the same **Grossissement par défaut** button (zoom + pan). The opening size is the Mercury-fills-frame scale above. Zoom makes the SDO photo larger; it does not invent a sharper one.
 
 **Header**: title, computer time, image source, and the **Nord vers le bas** checkbox (a 180° turn; labels stay upright). The subtitle reminds you: use the wheel or **W** / **S** to zoom, drag or **A** / **D** to pan.
 
-**Under the disk**: name, diameter in **arcminutes** (′), distance in astronomical units; in Vision réelle, visual magnitude as well.
+**Under the disk**: name, diameter in **arcminutes** (′), distance in astronomical units.
 
 If the network is down, the last saved image is shown again. With no saved image, a plain fallback disk is drawn at the same scale.
 
@@ -630,7 +586,7 @@ A click on a **Moon–star occultation** does not open the popup: it switches to
 
 ### Aurora borealis
 
-Night-red background. This tab follows **current time** and the **computer IP location only** (a manual menu site is not used). The **Vision réelle** checkbox is disabled. There is no animation bar.
+Night-red background. This tab follows **current time** and the **computer IP location only** (a manual menu site is not used). There is no animation bar.
 
 **Left — Present**
 
@@ -655,12 +611,9 @@ Place files in **`assets/textures`** next to the program (or your usual working 
 | `earth.png` | Earth (same framing as the other planets) |
 | `moon.png` | Moon (equirectangular, north up) |
 | `io.png`, `europa.png`, `ganymede.png`, `callisto.png` | Galilean moons (satellite window) |
-| `mercury_horizon.png` … `neptune_horizon.png`, `earth_horizon.png` | Ground / horizon strip (Sun Vision réelle) |
 | `geo_map_earth.jpg` | Map in the **Emplacement** window |
 
 **PNG** or **JPEG**. Planets: longitude 0° at the **left** edge of the map. Moon: longitude 0° at the **center** (near side centered). Site map: longitude −180° on the left, 0° at the centre, north up.
-
-**Optional Sun horizon**: **ground only**, **top of the image** = horizon line (no sky in the file). Used only with Vision réelle on the Soleil tab; without a file, a tint from the planet albedo fills the band.
 
 **Optional Moon relief**: `moon_bump.png` or `.jpg`, grayscale, **brighter = higher**, same framing as `moon.png`. Without it, the Moon uses smooth lighting only.
 
@@ -684,7 +637,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 
 1. Set **Position observateur** if needed (**Modifier…**).
 2. Open **Système Solaire** for the 3D map; click a planet for its Earth-based detail.
-3. Open **Système Terre-Lune** for Earth, Moon, and artificial satellites.
+3. Open **Suivi Satellites (Terre)** for Earth, Moon, and artificial satellites.
 4. Set **Date** / **Heure** in the bottom bar (or **Maintenant**), or double-click for the calendar.
 5. Open **Planètes à l'échelle** to compare sizes and phases.
 6. Open **Lune** for the Moon and the star field.
@@ -692,10 +645,9 @@ After adding or changing a file, **change the time by one minute or click the vi
 8. Open **Éphémérides** and click a date to animate the event.
 9. Open **Aurores Boréales** for Kp, solar wind, and IP-site forecasts.
 10. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
-11. Check **Vision réelle des objets** for eyepiece-like brightness and sky.
-12. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
-13. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Système Terre-Lune**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down.
-14. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
+11. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
+12. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Suivi Satellites (Terre)**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down.
+13. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
 
 ---
 
