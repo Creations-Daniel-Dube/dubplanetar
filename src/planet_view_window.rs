@@ -376,11 +376,14 @@ fn finish_planet(
         if let Some(mag) = magnitude {
             vision::apply_disk_glare(
                 &mut color,
-                vision::planet_hdr_glare(mag, illuminated),
+                vision::planet_hdr_glare(mag, illuminated) * vision::REAL_PLANET_HALO,
                 None,
                 None,
             );
         }
+        vision::scale_disk_solid(&mut color, vision::REAL_PLANET_DISK);
+    } else {
+        vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
     }
     color
 }

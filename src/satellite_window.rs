@@ -515,14 +515,17 @@ fn grade_disk(
         if let Some(mag) = magnitude {
             vision::apply_disk_glare(
                 &mut color,
-                vision::planet_hdr_glare(mag, illuminated),
+                vision::planet_hdr_glare(mag, illuminated) * vision::REAL_PLANET_HALO,
                 None,
                 None,
             );
         }
+        vision::scale_disk_solid(&mut color, vision::REAL_PLANET_DISK);
         color
     } else {
-        colorize(src, gain, north_down)
+        let mut color = colorize(src, gain, north_down);
+        vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+        color
     }
 }
 
@@ -739,19 +742,23 @@ impl SatelliteWindow {
             96,
         );
         let color = if real {
-            vision::present_disk(
+            let mut graded = vision::present_disk(
                 &image,
                 false,
                 Some(gain),
                 vision::Cast::Neutral,
                 vision::Glare::None,
-            )
+            );
+            vision::scale_disk(&mut graded, vision::REAL_PLANET_DISK);
+            graded
         } else {
             let tinted = tint_disk(&image, gain);
-            egui::ColorImage::from_rgba_unmultiplied(
+            let mut plain = egui::ColorImage::from_rgba_unmultiplied(
                 [tinted.width() as usize, tinted.height() as usize],
                 tinted.as_raw(),
-            )
+            );
+            vision::scale_disk(&mut plain, vision::NORMAL_PLANET_LIGHT);
+            plain
         };
         if let Some(found) = self.moon_tex.iter_mut().find(|tex| tex.name == moon.name) {
             found.texture.set(color, egui::TextureOptions::LINEAR);

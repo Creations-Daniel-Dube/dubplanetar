@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.25**
+**Version 3.0.27**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -63,9 +63,9 @@ En bas du menu, **Position observateur** affiche la ville (ou « Position manuel
 
 ### Vision réelle des objets
 
-Case en haut de chaque écran (sauf **Aurores Boréales**, où elle est figée), et dans les fenêtres de détail / satellites. Décochée par défaut : les disques restent éclairés pour montrer le détail (phase, cartes, relief).
+Case en haut de chaque écran (sauf **Aurores Boréales**, où elle est figée), et dans les fenêtres de détail / satellites. Décochée par défaut : les disques restent éclairés pour montrer le détail (phase, cartes, relief). Hors Vision réelle, les planètes sont nettement plus claires, et la Lune encore davantage. La fenêtre des satellites suit le même réglage.
 
-Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : le côté jour sature, le halo suit le croissant et ne dessine pas un cercle autour du côté nuit. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît s'il est affiché : ce n'est pas de la lumière.
+Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : le côté jour sature, le halo suit le croissant et ne dessine pas un cercle autour du côté nuit. Les disques et le halo des planètes sont nettement retenus. La Lune en Vision réelle garde son rendu actuel. Sa régénération ne recalcule plus le halo pixel par pixel sur toute l'image agrandie. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît s'il est affiché : ce n'est pas de la lumière.
 
 Le fond juste derrière chaque disque imite le ciel terrestre à 45° N, avec la longitude du fuseau horaire de l'ordinateur. Loin du Soleil, la nuit, il est presque noir (Saturne à l'opposition). Près du Soleil, ou en plein jour, il devient clair (Mercure au crépuscule, Lune de jour). Depuis une autre planète, ce ciel ne s'applique pas : la Lune, elle, reste vue de la Terre.
 
@@ -224,7 +224,7 @@ Même date et heure que les planètes, mais **un seul disque**, aussi grand que 
 
 **En-tête** : titre, date, cases **Nord vers le bas** et **Axe du pôle**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
 
-**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face.
+**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face. Hors Vision réelle, le disque est nettement plus clair. La Vision réelle de la Lune garde le même rendu, et le disque se reconstruit sans l'attente du halo plein format.
 
 **Grossissement** : la molette, le pavé tactile (pointeur sur l'image) ou **W** / **S** agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** ou **A** / **D** déplace l'image dans le cadre. Le glisser garde aussi le déplacement vertical. Le cercle vert suit aussi le zoom clavier ; l'image détaillée n'est recalculée qu'à l'arrêt. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet. En Vision réelle, le zoom reste stable (plus de « coches » / sauts).
 
@@ -402,9 +402,9 @@ At the bottom of the menu, **Position observateur** shows the city (or “Positi
 
 ### Real view of objects
 
-Checkbox at the top of every screen except **Aurores Boréales** (locked there), and in the detail / satellite windows. Unchecked by default: disks stay exposed so phase, maps, and relief remain visible.
+Checkbox at the top of every screen except **Aurores Boréales** (locked there), and in the detail / satellite windows. Unchecked by default: disks stay exposed so phase, maps, and relief remain visible. Outside Real vision, planets are clearly brighter, and the Moon brighter still. The satellite window uses the same setting.
 
-Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Mercury and Venus become a glare: the day side saturates, and the halo follows the crescent instead of drawing a circle around the night side. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden when shown: it is not light.
+Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Mercury and Venus become a glare: the day side saturates, and the halo follows the crescent instead of drawing a circle around the night side. Planet disks and their halo are clearly restrained. The Moon in Real vision keeps its current look, and the disk rebuilds without the full-size halo wait. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden when shown: it is not light.
 
 The patch behind each disk imitates the terrestrial sky at 45° N, using the longitude of the computer's time zone. Far from the Sun at night it is nearly black (Saturn at opposition). Close to the Sun, or in daytime, it turns bright (Mercury in twilight, the Moon by day). From another planet that sky is not applied; the Moon stays as seen from Earth.
 

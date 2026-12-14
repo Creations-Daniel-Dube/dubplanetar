@@ -575,6 +575,8 @@ fn finish_moon(
         let core = color.size[0].max(1) as f32;
         let pad = moon_glare_pad_px(core, content_pts, field_pts, glare);
         vision::apply_disk_glare(&mut color, glare, Some(pad), Some(disk_side));
+    } else {
+        vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
     }
     color
 }

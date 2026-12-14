@@ -167,6 +167,43 @@ pub enum Glare {
     Wash,
 }
 
+/// Mode normal : les disques planétaires sont un peu plus clairs.
+pub const NORMAL_PLANET_LIGHT: f32 = 1.32;
+/// Mode normal : la Lune est nettement plus claire.
+pub const NORMAL_MOON_LIGHT: f32 = 1.48;
+/// Vision réelle : disques des planètes retenus, après le halo.
+pub const REAL_PLANET_DISK: f32 = 0.74;
+/// Vision réelle : halo des planètes nettement retenu.
+pub const REAL_PLANET_HALO: f32 = 0.48;
+
+/// Multiplie la lumière des pixels visibles. L'alpha reste.
+pub fn scale_disk(image: &mut egui::ColorImage, factor: f32) {
+    scale_disk_from(image, factor, 1);
+}
+
+/// Même réglage, seulement sur le disque opaque. Le halo déjà posé reste.
+pub fn scale_disk_solid(image: &mut egui::ColorImage, factor: f32) {
+    scale_disk_from(image, factor, 250);
+}
+
+fn scale_disk_from(image: &mut egui::ColorImage, factor: f32, min_alpha: u8) {
+    if (factor - 1.0).abs() < 1e-4 {
+        return;
+    }
+    for px in &mut image.pixels {
+        if px.a() < min_alpha {
+            continue;
+        }
+        let (r, g, b) = unmultiplied_rgb(*px);
+        *px = egui::Color32::from_rgba_unmultiplied(
+            (r * factor * 255.0).round().clamp(0.0, 255.0) as u8,
+            (g * factor * 255.0).round().clamp(0.0, 255.0) as u8,
+            (b * factor * 255.0).round().clamp(0.0, 255.0) as u8,
+            px.a(),
+        );
+    }
+}
+
 /// `None` : pixels d'origine. Sinon courbe réelle, teinte, puis frange de limbe.
 pub fn present_disk(
     north_up: &RgbaImage,
@@ -491,7 +528,7 @@ pub fn apply_disk_glare(
                     continue;
                 }
                 // Courbe ouverte : le halo reste lisible loin du limbe.
-                let lum = (1.0 - (-2.4 * bloom).exp()).clamp(0.0, 1.0);
+                let lum = (1.0 - (-1.0 * bloom).exp()).clamp(0.0, 1.0);
                 if lum < 1.2e-4 {
                     continue;
                 }
@@ -956,11 +993,74 @@ fn sample_blur_channel(buf: &[f32], w: usize, h: usize, x: f32, y: f32, channel:
 }
 
 fn gaussian_rgb(src: &[f32], width: usize, height: usize, sigma: f32, radius: i32) -> Vec<f32> {
+    let long = width.max(height);
+    if long > 960 {
+        let step = long.div_ceil(960).max(2);
+        return gaussian_rgb_reduced(src, width, height, sigma, radius, step);
+    }
+    gaussian_rgb_exact(src, width, height, sigma, radius)
+}
+
+fn gaussian_rgb_exact(src: &[f32], width: usize, height: usize, sigma: f32, radius: i32) -> Vec<f32> {
     let kernel = gaussian_kernel(sigma, radius);
     let mut horizontal = vec![0.0_f32; src.len()];
     blur_rgb_axis(src, &mut horizontal, width, height, &kernel, radius, true);
     let mut out = vec![0.0_f32; src.len()];
     blur_rgb_axis(&horizontal, &mut out, width, height, &kernel, radius, false);
+    out
+}
+
+/// Halo large : le flou se fait sur une image réduite, puis on remonte.
+fn gaussian_rgb_reduced(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    sigma: f32,
+    radius: i32,
+    step: usize,
+) -> Vec<f32> {
+    let sw = width.div_ceil(step).max(1);
+    let sh = height.div_ceil(step).max(1);
+    let mut small = vec![0.0_f32; sw * sh * 3];
+    let mut count = vec![0.0_f32; sw * sh];
+    for y in 0..height {
+        let sy = y / step;
+        for x in 0..width {
+            let sx = x / step;
+            let src_i = (y * width + x) * 3;
+            let dst = sy * sw + sx;
+            let o = dst * 3;
+            small[o] += src[src_i];
+            small[o + 1] += src[src_i + 1];
+            small[o + 2] += src[src_i + 2];
+            count[dst] += 1.0;
+        }
+    }
+    for (dst, n) in count.iter().enumerate() {
+        if *n <= 0.0 {
+            continue;
+        }
+        let o = dst * 3;
+        small[o] /= n;
+        small[o + 1] /= n;
+        small[o + 2] /= n;
+    }
+    let small_sigma = (sigma / step as f32).max(0.8);
+    let small_radius = ((radius as f32 / step as f32).round() as i32).max(2);
+    let blurred = gaussian_rgb_exact(&small, sw, sh, small_sigma, small_radius);
+    let mut out = vec![0.0_f32; width * height * 3];
+    out.par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let fy = (y as f32 + 0.5) / step as f32 - 0.5;
+            for x in 0..width {
+                let fx = (x as f32 + 0.5) / step as f32 - 0.5;
+                let o = x * 3;
+                for channel in 0..3 {
+                    row[o + channel] = sample_blur_channel(&blurred, sw, sh, fx, fy, channel);
+                }
+            }
+        });
     out
 }
 
@@ -989,30 +1089,32 @@ fn blur_rgb_axis(
     horizontal: bool,
 ) {
     let extent = if horizontal { width } else { height };
-    for y in 0..height {
-        for x in 0..width {
-            let mut acc = [0.0_f32; 3];
-            for (k, weight) in kernel.iter().enumerate() {
-                let sample = if horizontal { x } else { y } as i32 + k as i32 - radius;
-                if sample < 0 || sample >= extent as i32 {
-                    continue;
+    dst.par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for x in 0..width {
+                let mut acc = [0.0_f32; 3];
+                for (k, weight) in kernel.iter().enumerate() {
+                    let sample = if horizontal { x } else { y } as i32 + k as i32 - radius;
+                    if sample < 0 || sample >= extent as i32 {
+                        continue;
+                    }
+                    let (sx, sy) = if horizontal {
+                        (sample as usize, y)
+                    } else {
+                        (x, sample as usize)
+                    };
+                    let i = (sy * width + sx) * 3;
+                    for channel in 0..3 {
+                        acc[channel] += src[i + channel] * weight;
+                    }
                 }
-                let (sx, sy) = if horizontal {
-                    (sample as usize, y)
-                } else {
-                    (x, sample as usize)
-                };
-                let i = (sy * width + sx) * 3;
-                for channel in 0..3 {
-                    acc[channel] += src[i + channel] * weight;
-                }
+                let o = x * 3;
+                row[o] = acc[0];
+                row[o + 1] = acc[1];
+                row[o + 2] = acc[2];
             }
-            let o = (y * width + x) * 3;
-            dst[o] = acc[0];
-            dst[o + 1] = acc[1];
-            dst[o + 2] = acc[2];
-        }
-    }
+        });
 }
 
 #[cfg(test)]
@@ -1512,6 +1614,18 @@ mod tests {
         assert!(green > 154, "vert {green}");
         assert!(blue > 132, "bleu {blue}");
         assert_eq!((green, blue), (237, 216));
+    }
+
+    #[test]
+    fn scale_disk_lifts_visible_pixels_and_keeps_alpha() {
+        let mut image = egui::ColorImage::filled([2, 1], egui::Color32::TRANSPARENT);
+        image.pixels[1] = egui::Color32::from_rgb(100, 80, 40);
+        scale_disk(&mut image, NORMAL_PLANET_LIGHT);
+        assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
+        assert_eq!(image.pixels[1].a(), 255);
+        assert_eq!(image.pixels[1].r(), 132);
+        assert_eq!(image.pixels[1].g(), 106);
+        assert_eq!(image.pixels[1].b(), 53);
     }
 
     #[test]
