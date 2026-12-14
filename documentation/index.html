@@ -10,7 +10,7 @@
   <div class="wrap">
     <nav class="toc" aria-label="Sommaire">
       <a class="brand" href="#haut">dubPlanetar</a>
-      <div class="ver">Manuel · version 3.0.19</div>
+      <div class="ver">Manuel · version 3.0.22</div>
       <ol>
         <li><a href="#demarrage">1. Démarrage</a></li>
         <li><a href="#premier">2. Premier parcours</a></li>
@@ -52,11 +52,11 @@
         <h2>2. Premier parcours</h2>
         <ol class="steps">
           <li>Vérifiez <strong>Position observateur</strong>. Si la ville est fausse, cliquez <strong>Modifier…</strong>.</li>
-          <li>Restez sur <strong>Système Solaire</strong>. Molette pour zoomer, bouton droit pour tourner, bouton gauche pour déplacer. Cliquez une planète : une fenêtre montre comment la Terre la voit.</li>
+          <li>Restez sur <strong>Système Solaire</strong>. Molette ou <strong>W</strong> / <strong>S</strong> pour zoomer, bouton droit ou <strong>Q</strong> / <strong>E</strong> / <strong>R</strong> / <strong>F</strong> pour tourner, bouton gauche ou <strong>A</strong> / <strong>D</strong> pour déplacer. Cliquez une planète : une fenêtre montre comment la Terre la voit.</li>
           <li>Ouvrez <strong>Système Terre-Lune</strong>. Zoomez jusqu'à la Terre, cliquez un satellite.</li>
           <li>Dans le bandeau du bas, changez <strong>Heure</strong> et <strong>Minute</strong>, ou cliquez <strong>Maintenant</strong>. Double-cliquez la ligne verte pour le calendrier.</li>
           <li>Ouvrez <strong>Planètes à l'échelle</strong> pour comparer diamètres et phases. Double-cliquez Jupiter pour ses satellites.</li>
-          <li>Ouvrez <strong>Lune</strong>, puis <strong>Soleil</strong>. Sur ces deux écrans, la molette grossit le disque et le glisser le déplace.</li>
+          <li>Ouvrez <strong>Lune</strong>, puis <strong>Soleil</strong>. Sur ces deux écrans, la molette ou <strong>W</strong> / <strong>S</strong> grossit le disque, le glisser ou <strong>A</strong> / <strong>D</strong> le déplace.</li>
           <li>Ouvrez <strong>Éphémérides</strong>. Cliquez une date soulignée pour animer l'événement.</li>
           <li>Ouvrez <strong>Aurores Boréales</strong> pour le Kp, le vent solaire et les prévisions du site IP.</li>
           <li>Cochez <strong>Vision réelle des objets</strong> pour une luminosité proche de l'oculaire. Cochez <strong>Nord vers le bas</strong> si vous observez dans un télescope inverseur.</li>
@@ -83,7 +83,7 @@
           <img src="captures/02-emplacement-fenetre.png" alt="Fenêtre Emplacement avec la carte du monde et le point rouge">
           <figcaption><b>Figure 2.</b> Emplacement. Le point rouge est le site. Latitude et longitude ont quatre décimales.</figcaption>
         </figure>
-        <div class="gesture"><strong>Gestes sur la carte.</strong> Molette : zoom, jusqu'à ×16. Glisser : déplacer la carte. Clic : poser le point rouge. Les boutons <strong>−</strong>, <strong>+</strong> et <strong>Vue entière</strong> font la même chose au clavier de la souris.</div>
+        <div class="gesture"><strong>Gestes sur la carte.</strong> Molette ou <strong>W</strong> / <strong>S</strong> : zoom, jusqu'à ×16. Glisser ou <strong>A</strong> / <strong>D</strong> : déplacer la carte. Clic : poser le point rouge. Les boutons <strong>−</strong>, <strong>+</strong> et <strong>Vue entière</strong> font la même chose à la souris. Tant que la fenêtre <strong>Emplacement</strong> est ouverte, ces touches agissent sur la carte.</div>
         <ul class="plain">
           <li><strong>Latitude</strong> de −90° à +90°, <strong>Longitude</strong> de −180° à +180°.</li>
           <li><strong>Appliquer</strong> enregistre la position manuelle.</li>
@@ -147,9 +147,9 @@
         </figure>
         <div class="gesture">
           <strong>Gestes.</strong>
-          Molette : zoom.
-          Bouton droit + glisser : rotation.
-          Bouton gauche + glisser : déplacement.
+          Molette ou <strong>W</strong> / <strong>S</strong> : zoom.
+          Bouton droit + glisser : rotation. <strong>Q</strong> : antihoraire. <strong>E</strong> : horaire. <strong>R</strong> : vers le haut. <strong>F</strong> : vers le bas.
+          Bouton gauche + glisser : déplacement. <strong>A</strong> / <strong>D</strong> : gauche, droite. Le déplacement et les rotations clavier ralentissent quand le zoom rapproche un objet.
           Clic sans glisser sur une planète : fenêtre « vue depuis la Terre ».
           Clic sur une comète : fenêtre de détail.
           <strong>Grossissement par défaut</strong> retrouve le cadrage, le déplacement et l'orientation d'ouverture, vue polaire de l'écliptique.
@@ -203,9 +203,9 @@
         </table>
         <div class="gesture">
           <strong>Gestes.</strong>
-          Molette : zoom, de 0,35× à 200×.
-          Bouton droit + glisser : rotation.
-          Bouton gauche + glisser : déplacement.
+          Molette ou <strong>W</strong> / <strong>S</strong> : zoom, de 0,35× à 200×.
+          Bouton droit + glisser : rotation. <strong>Q</strong> : antihoraire. <strong>E</strong> : horaire. <strong>R</strong> : vers le haut. <strong>F</strong> : vers le bas.
+          Bouton gauche + glisser : déplacement. <strong>A</strong> / <strong>D</strong> : gauche, droite. Le déplacement et les rotations clavier ralentissent quand le zoom rapproche un objet.
           Clic sur un point : sélection. L'orbite de l'objet choisi se trace en cyan.
           <strong>Grossissement par défaut</strong> revient à la vue polaire d'ouverture.
         </div>
@@ -243,7 +243,7 @@
         <p>Seulement quand <strong>Vu depuis</strong> est la Terre. Un double-clic sur Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : le double-clic ne fait rien.</p>
         <figure class="tight">
           <img src="captures/09-jupiter-satellites-fenetre.png" alt="Jupiter et ses satellites galiléens vus depuis la Terre">
-          <figcaption><b>Figure 14.</b> Jupiter et ses satellites. Io, Europe, Ganymède et Callisto sont à leur place réelle. La molette zoome ; le glisser déplace. La croix ou Échap ferment la fenêtre.</figcaption>
+          <figcaption><b>Figure 14.</b> Jupiter et ses satellites. Io, Europe, Ganymède et Callisto sont à leur place réelle. La molette ou <strong>W</strong> / <strong>S</strong> zooment ; le glisser ou <strong>A</strong> / <strong>D</strong> déplacent. La croix ou Échap ferment la fenêtre.</figcaption>
         </figure>
         <table>
           <thead><tr><th>Planète</th><th>Satellites montrés</th></tr></thead>
@@ -268,7 +268,7 @@
         </figure>
         <div class="gesture">
           <strong>Grossissement.</strong>
-          Le pointeur sur l'image, la molette ou le pavé tactile agrandit le disque jusqu'à huit fois la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille. Glisser déplace l'image dans le cadre. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
+          Le pointeur sur l'image, la molette ou le pavé tactile, ou <strong>W</strong> / <strong>S</strong>, agrandit le disque jusqu'à huit fois la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille. Glisser ou <strong>A</strong> / <strong>D</strong> déplace l'image dans le cadre. Pendant la molette ou <strong>W</strong> / <strong>S</strong>, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
           <strong>Grossissement par défaut</strong> revient à la taille d'ouverture et recentre. Il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet.
         </div>
         <p>L'en-tête reprend <strong>Nord vers le bas</strong> et <strong>Axe du pôle</strong>. Le survol donne la distance en kilomètres, le diamètre, le pourcentage éclairé, la phase et la latitude sous-terrestre.</p>
@@ -297,8 +297,8 @@
           <figcaption><b>Figure 17.</b> Filtre Type Hydrogène Alpha. Vision réelle et Vu depuis sont alors désactivés : la vue est forcée depuis la Terre.</figcaption>
         </figure>
         <p>À chaque lancement, ou changement de filtre, le logiciel télécharge l'image et n'en garde que le disque utile. Le Soleil n'a pas de phase : le cercle est toujours entier. Hors Vision réelle, sa taille suit la vraie distance entre l'observateur et le Soleil, le Soleil vu de Mercure servant de référence : ce disque remplit le cadre, et les autres planètes sont plus petites dans le même rapport. Le texte sous le disque garde le diamètre réel. Depuis la Terre, il est un peu plus grand début janvier qu'au début juillet, environ 3 %. Depuis Neptune le disque devient très petit. La photo reste celle vue de la Terre : seule la taille change.</p>
-        <p>En Vision réelle, le cadre imite un champ paysage d'environ 55°, avec une bande de sol sous le ciel. Le Soleil est placé à environ 15° au-dessus de l'horizon. La molette rétrécit le champ et grossit le Soleil, sans dépasser trente-deux fois. Le zoom est ancré sur le Soleil : sa position reste celle de l'ouverture, et l'horizon descend. Glisser déplace le paysage. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique. La liste <strong>Vu depuis</strong> est la même que dans Planètes à l'échelle, disponible en lumière visible.</p>
-        <div class="gesture"><strong>Grossissement.</strong> Même geste que pour la Lune, et le même bouton <strong>Grossissement par défaut</strong>. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine. <strong>Nord vers le bas</strong> fait une rotation de 180° ; les textes restent lisibles.</div>
+        <p>En Vision réelle, le cadre imite un champ paysage d'environ 55°, avec une bande de sol sous le ciel. Le Soleil est placé à environ 15° au-dessus de l'horizon. La molette, ou <strong>W</strong> / <strong>S</strong>, rétrécit le champ et grossit le Soleil, sans dépasser trente-deux fois. Le zoom est ancré sur le Soleil : sa position reste celle de l'ouverture, et l'horizon descend. Glisser ou <strong>A</strong> / <strong>D</strong> déplace le paysage. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique. La liste <strong>Vu depuis</strong> est la même que dans Planètes à l'échelle, disponible en lumière visible.</p>
+        <div class="gesture"><strong>Grossissement.</strong> Même geste que pour la Lune, y compris les touches, et le même bouton <strong>Grossissement par défaut</strong>. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine. <strong>Nord vers le bas</strong> fait une rotation de 180° ; les textes restent lisibles.</div>
         <p>Si le réseau manque, la dernière image enregistrée est réaffichée. Sans aucune image en réserve, un disque uni de secours prend la place, à la même échelle. En Vision réelle, la magnitude visuelle s'ajoute sous le disque.</p>
       </section>
 
@@ -319,7 +319,7 @@
           </tbody>
         </table>
         <p>Les deux tables de conjonctions ont un seuil <strong>Séparation max</strong> : boutons 1°, 5° et 10°, ou une valeur de 0,5° à 15°. Défaut : 5°.</p>
-        <p>Les dates soulignées ouvrent une popup d'animation : éclipse, conjonction, occultation de planète, comète, ombre jovienne. La popup a son propre bandeau Reculer, − 1 fois, Lecture, + 1 fois, Arrêt, avec un saut en secondes, minutes ou heures, et l'heure à la seconde.</p>
+        <p>Les dates soulignées ouvrent une popup d'animation : éclipse, conjonction, occultation de planète, comète, ombre jovienne. La popup a son propre bandeau Reculer, − 1 fois, Lecture, + 1 fois, Arrêt, avec un saut en secondes, minutes ou heures, et l'heure à la seconde. Dans la vue, <strong>W</strong> / <strong>S</strong> zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, <strong>A</strong> / <strong>D</strong> déplacent aussi.</p>
         <figure>
           <img src="captures/15-eclipse-fenetre.png" alt="Popup d'éclipse lunaire du 20 février 2027, ombre de la Terre">
           <figcaption><b>Figure 19.</b> Clic sur « 20 février 2027, 18 h 25 » : l'éclipse s'anime. La pénombre est le grand cercle, l'ombre le disque intérieur. La Lune est au bord, magnitude 0,90.</figcaption>
@@ -342,7 +342,7 @@
           <li>Prévisions Kp sur 1, 2 ou 3 jours : heure locale, Kp, type observé, estimé ou prévu.</li>
         </ul>
         <h3>À droite : historique</h3>
-        <p>Graphiques Bz, Bt, Kp, Hp30 du GFZ, vitesse, densité et température du plasma. Molette ou glisser dans un graphique pour zoomer et déplacer. Les données viennent de NOAA SWPC et du GFZ. Elles se rafraîchissent périodiquement.</p>
+        <p>Graphiques Bz, Bt, Kp, Hp30 du GFZ, vitesse, densité et température du plasma. Molette ou glisser dans un graphique pour zoomer et déplacer. Le pointeur sur un graphique, <strong>W</strong> / <strong>S</strong> zooment et <strong>A</strong> / <strong>D</strong> déplacent ce graphique. Les données viennent de NOAA SWPC et du GFZ. Elles se rafraîchissent périodiquement.</p>
         <p>En bas, quatre liens : <strong>AURORASPOTTER</strong>, <strong>AURORASPOTTER GLOBE</strong>, <strong>NOAA 30 Minutes Forecast</strong>, <strong>Live Aurora Map</strong>. Ils s'ouvrent dans le navigateur. Si le réseau manque, l'écran garde les dernières valeurs, ou reste en attente.</p>
       </section>
 
@@ -400,7 +400,7 @@
       </section>
 
       <footer class="colophon">
-        dubPlanetar 3.0.19 · manuel illustré · captures du 12 décembre 2026, vues Système Solaire actualisées le 13 décembre 2026.<br>
+        dubPlanetar 3.0.22 · manuel illustré · captures du 12 décembre 2026, vues Système Solaire actualisées le 13 décembre 2026.<br>
         Dépôt : <a href="https://github.com/Creations-Daniel-Dube/dubplanetar">Creations-Daniel-Dube/dubplanetar</a>.
       </footer>
     </main>

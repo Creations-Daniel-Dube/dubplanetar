@@ -39,6 +39,7 @@ mod soleil_panel;
 mod star_catalog;
 mod state;
 mod sun_image;
+mod view_keys;
 mod vision;
 
 use aurora_panel::AuroraPanel;
@@ -254,7 +255,7 @@ impl DubPlanetar {
 
                 ui.label(
                     egui::RichText::new(
-                        "Molette : zoom · glisser : déplacer · clic : position · ou lat / lon.",
+                        "Molette ou W/S : zoom · glisser ou A/D : déplacer · clic : position · ou lat / lon.",
                     )
                     .color(FOOTER_DIM)
                     .size(13.0),
@@ -324,6 +325,21 @@ impl DubPlanetar {
                 if response.dragged() {
                     let delta = response.drag_delta();
                     let view = map_view_uv(pan, zoom);
+                    pan -= egui::vec2(
+                        delta.x / rect.width() * view.width(),
+                        delta.y / rect.height() * view.height(),
+                    );
+                    pan = clamp_map_pan(pan, zoom);
+                }
+
+                let keys = view_keys::read_unblocked(ui);
+                if keys.any() {
+                    let factor = keys.zoom_factor() as f32;
+                    if (factor - 1.0).abs() > 0.000_001 {
+                        zoom = (zoom * factor).clamp(MAP_ZOOM_MIN, MAP_ZOOM_MAX);
+                    }
+                    let view = map_view_uv(pan, zoom);
+                    let delta = keys.pan_px_at(f64::from(zoom));
                     pan -= egui::vec2(
                         delta.x / rect.width() * view.width(),
                         delta.y / rect.height() * view.height(),
@@ -486,6 +502,7 @@ impl eframe::App for DubPlanetar {
             self.location_window_open = true;
         }
 
+        view_keys::set_blocked(ui.ctx(), self.location_window_open);
         self.observation.waiting_for_image = false;
         let lock_view = self.panels[self.current].locks_shared_view();
         if lock_view {

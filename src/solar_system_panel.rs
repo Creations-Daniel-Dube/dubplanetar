@@ -29,6 +29,7 @@ use crate::solar_system_gpu::{
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
+use crate::view_keys;
 
 const HEADER_H: f32 = 148.0;
 /// Seuil par défaut : n'afficher que les comètes avec m estimée ≤ cette valeur.
@@ -397,6 +398,20 @@ impl Panel for SolarSystemPanel {
         } else if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
+
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            view_keys::apply_zoom(keys, &mut self.zoom, ZOOM_MIN, ZOOM_MAX);
+            let px_per_au = (side / FIELD_AU) * self.zoom;
+            if px_per_au > 0.0 {
+                let delta = keys.pan_px_at(self.zoom);
+                self.pan_x_au -= f64::from(delta.x) / px_per_au;
+                self.pan_y_au += f64::from(delta.y) / px_per_au;
+            }
+            self.yaw += keys.yaw_delta_at(self.zoom);
+            self.pitch = (self.pitch + keys.pitch_delta_at(self.zoom)).clamp(-FRAC_PI_2, FRAC_PI_2);
+        }
+        let px_per_au = (side / FIELD_AU) * self.zoom;
 
         ui.put(
             egui::Rect::from_min_size(
@@ -1738,7 +1753,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        "Vue 3D. Molette = zoom · Droit = rotation (autour de la sélection) · Gauche = pan · Clic = centrer / détail · Reset = Soleil.",
+        "Vue 3D. Molette ou W/S = zoom · Droit ou Q/E/R/F = rotation (autour de la sélection) · Gauche ou A/D = pan · Clic = centrer / détail · Reset = Soleil.",
         egui::FontId::proportional(14.0),
         DIM,
     );

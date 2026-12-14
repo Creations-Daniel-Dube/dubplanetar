@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.19**
+**Version 3.0.22**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -56,7 +56,7 @@ En bas du menu, **Position observateur** affiche la ville (ou « Position manuel
 
 **Modifier…** ouvre **Emplacement** :
 
-- Carte Terre (`geo_map_earth.jpg`, longitude −180° à gauche, 0° au centre). **Molette** : zoom (jusqu'à ×16). **Glisser** : déplacer. **Clic** : poser le point rouge.
+- Carte Terre (`geo_map_earth.jpg`, longitude −180° à gauche, 0° au centre). **Molette** ou **W** / **S** : zoom (jusqu'à ×16). **Glisser** ou **A** / **D** : déplacer. **Clic** : poser le point rouge. Les touches restent enfoncées pour un mouvement continu. Pendant une saisie (latitude, longitude), les lettres restent dans le champ.
 - Boutons **−**, **+**, **Vue entière**.
 - Champs **Latitude** (−90°…+90°) et **Longitude** (−180°…+180°), 4 décimales.
 - **Appliquer** enregistre la position manuelle (cache local). **Géolocalisation IP** relance une recherche réseau. La croix ou **Échap** ferment la fenêtre.
@@ -105,9 +105,10 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 
 **Commandes**
 
-- **Molette** : zoom.
-- **Bouton droit** + glisser : rotation (yaw / pitch).
-- **Bouton gauche** + glisser : pan.
+- **Molette** ou **W** / **S** : zoom. **W** s'approche, **S** s'éloigne.
+- **Bouton droit** + glisser : rotation (yaw / pitch). **Q** : rotation antihoraire. **E** : rotation horaire. **R** : rotation vers le haut. **F** : rotation vers le bas.
+- **Bouton gauche** + glisser : pan. **A** / **D** : vers la gauche / vers la droite.
+- Les touches restent enfoncées pour un mouvement continu. Le déplacement **A** / **D** et les rotations **Q** / **E** / **R** / **F** ralentissent quand le zoom rapproche un objet. Pendant la recherche de comète, les lettres restent dans le champ.
 - **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Vision réelle / Nord / Axe du pôle). Échap ferme la fenêtre.
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
 - Case **Afficher les comètes** (cochée par défaut).
@@ -139,9 +140,9 @@ Au premier passage, le logiciel télécharge les éléments CelesTrak (cache `%L
 
 **Commandes**
 
-- **Molette** : zoom (0,35× à 200×).
-- **Bouton droit** + glisser : rotation.
-- **Bouton gauche** + glisser : pan.
+- **Molette** ou **W** / **S** : zoom (0,35× à 200×).
+- **Bouton droit** + glisser : rotation. **Q** : antihoraire. **E** : horaire. **R** : vers le haut. **F** : vers le bas.
+- **Bouton gauche** + glisser : pan. **A** / **D** : gauche, droite. Le pan et les rotations clavier ralentissent quand le zoom rapproche un objet.
 - **Clic** sur un point : sélection. Encadré : nom, type, NORAD, altitude, inclinaison, époque et âge des éléments. L'orbite de l'objet sélectionné s'affiche en cyan.
 - Recherche **Nom ou NORAD** : liste de résultats ; un choix centre la vue sur l'objet.
 - Curseur **Nombre d'objets** (logarithmique, minimum 50 s'il y a assez d'objets).
@@ -213,7 +214,7 @@ La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si de
 | Uranus | Miranda, Ariel, Umbriel, Titania, Obéron |
 | Neptune | Triton (les autres sont trop faibles) |
 
-Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. La molette zoome sans changer les écarts ni les diamètres. Dès qu'un satellite fait au moins trois pixels (surtout les lunes de Jupiter, et Titan), il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
+Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite fait au moins trois pixels (surtout les lunes de Jupiter, et Titan), il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
 
 La fenêtre suit la date et l'animation. Elle reprend les cases **Vision réelle des objets**, **Nord vers le bas** et **Axe du pôle**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
 
@@ -225,7 +226,7 @@ Même date et heure que les planètes, mais **un seul disque**, aussi grand que 
 
 **Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé.
 
-**Grossissement** : la molette, ou le pavé tactile, le pointeur sur l'image, agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** déplace l'image dans le cadre. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet. En Vision réelle, le zoom reste stable (plus de « coches » / sauts).
+**Grossissement** : la molette, le pavé tactile (pointeur sur l'image) ou **W** / **S** agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** ou **A** / **D** déplace l'image dans le cadre. Le glisser garde aussi le déplacement vertical. Le cercle vert suit aussi le zoom clavier ; l'image détaillée n'est recalculée qu'à l'arrêt. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet. En Vision réelle, le zoom reste stable (plus de « coches » / sauts).
 
 **Relief (optionnel)** : si une carte de hauteur `moon_bump` est présente (voir ci-dessous), les crêtes et pentes sont un peu plus claires ou plus sombres selon l'angle du Soleil — surtout près du **terminateur**. Ce n'est pas une simulation d'ombres portées au fond des cratères.
 
@@ -258,13 +259,13 @@ Avec un filtre autre que **Lumière visible**, la **Vision réelle** et **Vu dep
 
 L'échelle change : le cadre imite un **champ paysage d'environ 55°**, avec une bande de sol / horizon sous le ciel (fichier optionnel `{planète}_horizon`, sinon une teinte unie). Le Soleil (rendu aveuglant) est placé à **environ 15° au-dessus de l'horizon**, assez haut pour que même vu de Mercure le disque reste entièrement au-dessus. Sa taille suit alors `largeur × (diamètre angulaire / FOV)`, ce qui rend visible la différence Mercure / Terre / planètes lointaines « dans le ciel ».
 
-La molette **rétrécit le champ** (55° / zoom) et grossit le Soleil dans le paysage, sans dépasser **trente-deux fois**. Le zoom est **ancré sur le Soleil** : sa position à l'écran reste celle de l'ouverture ; c'est l'horizon qui descend quand on grossit (il ne sort plus du cadre). **Glisser** déplace le paysage. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique.
+La molette, ou **W** / **S**, **rétrécit le champ** (55° / zoom) et grossit le Soleil dans le paysage, sans dépasser **trente-deux fois**. Le zoom est **ancré sur le Soleil** : sa position à l'écran reste celle de l'ouverture ; c'est l'horizon qui descend quand on grossit (il ne sort plus du cadre). **Glisser** ou **A** / **D** déplace le paysage. Le glisser garde aussi le déplacement vertical. Depuis la Terre ou Mars, ciel diurne teinté et halo atmosphérique.
 
 La liste **Vu depuis** est la même que dans **Planètes à l'échelle** (disponible en lumière visible).
 
-**Grossissement** : même geste que pour la Lune, et le même bouton **Grossissement par défaut** (zoom + pan). Hors Vision réelle, la taille d'ouverture est celle du paragraphe Mercure. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine.
+**Grossissement** : même geste que pour la Lune (molette, **W** / **S**, glisser, **A** / **D**), et le même bouton **Grossissement par défaut** (zoom + pan). Hors Vision réelle, la taille d'ouverture est celle du paragraphe Mercure. La photo SDO n'est utilisée que hors Vision réelle : le zoom l'agrandit, il n'en fabrique pas une plus fine.
 
-**En-tête** : titre, heure de l'ordinateur, origine de l'image, case **Nord vers le bas** (rotation de 180°, les textes restent lisibles). Le sous-titre rappelle : molette pour zoomer, glisser pour déplacer.
+**En-tête** : titre, heure de l'ordinateur, origine de l'image, case **Nord vers le bas** (rotation de 180°, les textes restent lisibles). Le sous-titre rappelle : molette ou **W** / **S** pour zoomer, glisser ou **A** / **D** pour déplacer.
 
 **Sous le disque** : nom, diamètre en **minutes d'arc** (′), distance en unités astronomiques ; en Vision réelle, la magnitude visuelle aussi.
 
@@ -276,7 +277,7 @@ Tables sur **365 jours** à partir de l'horloge commune, pour les événements *
 
 Le calcul tourne en arrière-plan : les autres onglets restent utilisables. Un message **Calcul en cours** indique l'étape. Sans coordonnées, les tables restent vides.
 
-Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde.
+Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi.
 
 Disposition des cases :
 
@@ -303,7 +304,7 @@ Fond rouge nuit. Cet onglet suit l'**heure actuelle** et la **position IP de l'o
 
 **À droite — Historique 3 derniers jours**
 
-Graphiques Bz, Bt, Kp, Hp30 (GFZ), vitesse, densité et température du plasma. Molette / glisser dans un graphique pour zoomer et déplacer.
+Graphiques Bz, Bt, Kp, Hp30 (GFZ), vitesse, densité et température du plasma. Molette / glisser dans un graphique pour zoomer et déplacer. Le pointeur sur un graphique, **W** / **S** zooment et **A** / **D** déplacent ce graphique.
 
 Les données viennent de **NOAA SWPC** et **GFZ**. Elles se rafraîchissent périodiquement. En bas, des liens : AURORASPOTTER, AURORASPOTTER GLOBE, NOAA 30 Minutes Forecast, Live Aurora Map.
 
@@ -357,7 +358,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 10. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
 11. Cochez **Vision réelle des objets** pour une luminosité et un ciel proches de l'oculaire.
 12. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
-13. Sur **Lune** ou **Soleil**, la molette grossit et le glisser déplace. **Grossissement par défaut** retrouve la taille d'ouverture.
+13. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Système Terre-Lune**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas.
 14. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
 
 ---
@@ -394,7 +395,7 @@ At the bottom of the menu, **Position observateur** shows the city (or “Positi
 
 **Modifier…** opens **Emplacement**:
 
-- Earth map (`geo_map_earth.jpg`, longitude −180° on the left, 0° at the centre). **Wheel**: zoom (up to ×16). **Drag**: pan. **Click**: place the red marker.
+- Earth map (`geo_map_earth.jpg`, longitude −180° on the left, 0° at the centre). **Wheel** or **W** / **S**: zoom (up to ×16). **Drag** or **A** / **D**: pan. **Click**: place the red marker. Hold a key for continuous motion. While a latitude or longitude field is being edited, letters stay in that field.
 - Buttons **−**, **+**, **Vue entière**.
 - **Latitude** (−90°…+90°) and **Longitude** (−180°…+180°), four decimals.
 - **Appliquer** saves a manual site (local cache). **Géolocalisation IP** runs a fresh network lookup. The close box or **Escape** dismisses the window.
@@ -443,9 +444,10 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 
 **Controls**
 
-- **Scroll wheel**: zoom.
-- **Right-drag**: rotate (yaw / pitch).
-- **Left-drag**: pan.
+- **Scroll wheel** or **W** / **S**: zoom. **W** moves closer, **S** moves away.
+- **Right-drag**: rotate (yaw / pitch). **Q**: counterclockwise. **E**: clockwise. **R**: rotate up. **F**: rotate down.
+- **Left-drag**: pan. **A** / **D**: left / right.
+- Hold a key for continuous motion. Pan **A** / **D** and rotations **Q** / **E** / **R** / **F** slow down as zoom brings an object closer. While the comet search field is focused, letters stay in that field.
 - **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, Real vision / North / Pole-axis checkboxes). Escape closes it.
 - **Click** a comet: opens its detail window.
 - **Afficher les comètes** (on by default).
@@ -477,9 +479,9 @@ On first use the app downloads CelesTrak elements (cache `%LOCALAPPDATA%/dubPlan
 
 **Controls**
 
-- **Scroll wheel**: zoom (0.35× to 200×).
-- **Right-drag**: rotate.
-- **Left-drag**: pan.
+- **Scroll wheel** or **W** / **S**: zoom (0.35× to 200×).
+- **Right-drag**: rotate. **Q**: counterclockwise. **E**: clockwise. **R**: up. **F**: down.
+- **Left-drag**: pan. **A** / **D**: left, right. Keyboard pan and rotations slow down as zoom brings an object closer.
 - **Click** a dot: select it. Card: name, type, NORAD, altitude, inclination, epoch, and element age. The selected orbit is drawn in cyan.
 - Search **Nom ou NORAD**: hit list; a pick centres the view on that object.
 - **Nombre d'objets** slider (logarithmic, minimum 50 when enough objects exist).
@@ -551,7 +553,7 @@ The planet is drawn as on the grid (phase, map, rings, axis if requested). The f
 | Uranus | Miranda, Ariel, Umbriel, Titania, Oberon |
 | Neptune | Triton (the others are too faint) |
 
-The opening field contains the widest orbit, so the moons are points ranked by magnitude. The scroll wheel zooms without changing separations or diameters. Once a moon is at least three pixels across (mainly Jupiter's moons, and Titan), it is drawn as a small disk with its phase. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
+The opening field contains the widest orbit, so the moons are points ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon is at least three pixels across (mainly Jupiter's moons, and Titan), it is drawn as a small disk with its phase. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
 
 The window follows the date and the animation. It uses **Vision réelle des objets**, **Nord vers le bas**, and **Axe du pôle**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
 
@@ -563,7 +565,7 @@ Same date and time as the planets, with a **single disk** as large as the frame 
 
 **Labels**: name, diameter in **arcminutes** (′), illuminated %.
 
-**Magnification**: with the pointer over the picture, the scroll wheel or trackpad enlarges the disk up to **eight times** the opening size. It cannot be drawn smaller than that size. **Drag** pans within the frame. **Grossissement par défaut** returns to that size and recenters; it is inactive when you are already there. The magnification is kept if you switch tabs. In Vision réelle, zoom stays stable (no stuttering jumps).
+**Magnification**: with the pointer over the picture, the scroll wheel or trackpad, or **W** / **S**, enlarges the disk up to **eight times** the opening size. It cannot be drawn smaller than that size. **Drag** or **A** / **D** pans within the frame. Drag still pans vertically. The green circle also follows keyboard zoom; the detailed image is rebuilt only when the gesture stops. **Grossissement par défaut** returns to that size and recenters; it is inactive when you are already there. The magnification is kept if you switch tabs. In Vision réelle, zoom stays stable (no stuttering jumps).
 
 **Optional relief**: with a grayscale height map `moon_bump` (see below), slopes catch sunlight near the **terminator** more strongly. This is slope shading, not ray-traced crater shadows.
 
@@ -596,13 +598,13 @@ On each launch (or filter change) the app downloads the matching image and keeps
 
 The scale switches to a **~55° landscape field**, with an optional ground / horizon strip under the sky (`{planet}_horizon`, or a solid tint). The blinding Sun sits about **15° above the horizon**, high enough that even from Mercury the disk stays fully above it. Size is then `width × (angular diameter / FOV)`, so Mercury vs Earth vs the outer planets reads as “Sun in the sky”.
 
-The wheel **narrows the field** (55° / zoom) and enlarges the Sun in the landscape, up to **thirty-two times**. Zoom is **anchored on the Sun**: its screen position stays the opening one; the horizon drops as you magnify (the Sun no longer leaves the frame). **Drag** pans the landscape. From Earth or Mars: daytime tinted sky and atmospheric haze.
+The wheel, or **W** / **S**, **narrows the field** (55° / zoom) and enlarges the Sun in the landscape, up to **thirty-two times**. Zoom is **anchored on the Sun**: its screen position stays the opening one; the horizon drops as you magnify (the Sun no longer leaves the frame). **Drag** or **A** / **D** pans the landscape. Drag still pans vertically. From Earth or Mars: daytime tinted sky and atmospheric haze.
 
 The **Vu depuis** list is the same one as on **Planètes à l'échelle** (available in visible light).
 
-**Magnification**: the same gesture as on the Moon, and the same **Grossissement par défaut** button (zoom + pan). Outside Vision réelle, the opening size is the Mercury-fills-frame scale above. The SDO photo is used only outside Vision réelle: zoom makes it larger, it does not invent a sharper one.
+**Magnification**: the same gesture as on the Moon (wheel, **W** / **S**, drag, **A** / **D**), and the same **Grossissement par défaut** button (zoom + pan). Outside Vision réelle, the opening size is the Mercury-fills-frame scale above. The SDO photo is used only outside Vision réelle: zoom makes it larger, it does not invent a sharper one.
 
-**Header**: title, computer time, image source, and the **Nord vers le bas** checkbox (a 180° turn; labels stay upright). The subtitle reminds you: use the wheel to zoom, drag to pan.
+**Header**: title, computer time, image source, and the **Nord vers le bas** checkbox (a 180° turn; labels stay upright). The subtitle reminds you: use the wheel or **W** / **S** to zoom, drag or **A** / **D** to pan.
 
 **Under the disk**: name, diameter in **arcminutes** (′), distance in astronomical units; in Vision réelle, visual magnitude as well.
 
@@ -614,7 +616,7 @@ Tables covering **365 days** from the shared clock, for events **visible from yo
 
 The job runs in the background: other tabs stay usable. A **Calcul en cours** message names the current step. With no coordinates, the tables stay empty.
 
-Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second.
+Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan.
 
 | Row | Tables |
 |-----|--------|
@@ -639,7 +641,7 @@ Night-red background. This tab follows **current time** and the **computer IP lo
 
 **Right — Last 3 days**
 
-Charts of Bz, Bt, Kp, Hp30 (GFZ), plasma speed, density, and temperature. Wheel / drag inside a chart to zoom and pan.
+Charts of Bz, Bt, Kp, Hp30 (GFZ), plasma speed, density, and temperature. Wheel / drag inside a chart to zoom and pan. With the pointer over a chart, **W** / **S** zoom and **A** / **D** pan that chart.
 
 Data come from **NOAA SWPC** and **GFZ**. They refresh periodically. At the bottom: AURORASPOTTER, AURORASPOTTER GLOBE, NOAA 30 Minutes Forecast, Live Aurora Map.
 
@@ -692,7 +694,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 10. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
 11. Check **Vision réelle des objets** for eyepiece-like brightness and sky.
 12. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
-13. On **Lune** or **Soleil**, the wheel magnifies and drag pans. **Grossissement par défaut** restores the opening size.
+13. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Système Terre-Lune**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down.
 14. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
 
 ---

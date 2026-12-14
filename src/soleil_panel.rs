@@ -15,6 +15,7 @@ use crate::ephemeris::{self, SunApparent};
 use crate::panel::Panel;
 use crate::state::{self, Observation, Viewpoint};
 use crate::sun_image::{self, Acquired, SunFilter};
+use crate::view_keys;
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -159,6 +160,11 @@ impl Panel for SoleilPanel {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if hover.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            view_keys::apply_zoom(keys, &mut self.zoom, ZOOM_MIN, zoom_max);
+            self.pan += keys.pan_px_at(self.zoom);
         }
 
         let cb = egui::Rect::from_min_size(
@@ -900,7 +906,7 @@ fn paint_header(
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        format!("{orientation}  {source}  Molette pour zoomer, glisser pour déplacer."),
+        format!("{orientation}  {source}  Molette ou W/S pour zoomer, glisser ou A/D pour déplacer."),
         egui::FontId::proportional(14.0),
         DIM,
     );

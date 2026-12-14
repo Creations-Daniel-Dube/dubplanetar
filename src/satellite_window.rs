@@ -15,6 +15,7 @@ use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MAG_LIMIT, MoonSystem, Satellite};
 use crate::star_catalog;
 use crate::state::{self, Observation, Viewpoint};
+use crate::view_keys;
 use crate::vision;
 
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
@@ -203,7 +204,7 @@ impl SatelliteWindow {
         };
         ui.label(
             egui::RichText::new(format!(
-                "{north}. Molette pour zoomer, glisser pour déplacer. La croix ou Échap ferment la fenêtre."
+                "{north}. Molette ou W/S pour zoomer, glisser ou A/D pour déplacer. La croix ou Échap ferment la fenêtre."
             ))
             .color(DIM)
             .size(13.0),
@@ -242,6 +243,19 @@ impl SatelliteWindow {
         }
         self.pan_east_arcsec = self.pan_east_arcsec.clamp(-pan_limit, pan_limit);
         self.pan_north_arcsec = self.pan_north_arcsec.clamp(-pan_limit, pan_limit);
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            view_keys::apply_zoom(keys, &mut self.zoom, 1.0, zoom_max);
+            let scale = base * self.zoom;
+            if scale > 0.0 {
+                let delta = keys.pan_px_at(self.zoom);
+                self.pan_east_arcsec += f64::from(delta.x) / (sign_f * scale);
+                self.pan_north_arcsec += f64::from(delta.y) / (sign_f * scale);
+            }
+            self.pan_east_arcsec = self.pan_east_arcsec.clamp(-pan_limit, pan_limit);
+            self.pan_north_arcsec = self.pan_north_arcsec.clamp(-pan_limit, pan_limit);
+        }
+        let scale = base * self.zoom;
         if response.dragged_by(egui::PointerButton::Primary) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.hovered() {

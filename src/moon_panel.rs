@@ -18,6 +18,7 @@ use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
 use crate::state::{self, LabeledStar, Observation};
+use crate::view_keys;
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -146,6 +147,13 @@ impl Panel for MoonPanel {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if hover.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            if view_keys::apply_zoom(keys, &mut self.zoom, ZOOM_MIN, ZOOM_MAX) {
+                self.wheel_at = Some(Instant::now());
+            }
+            self.pan += keys.pan_px_at(self.zoom);
         }
 
         ui.put(
@@ -912,9 +920,9 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
         LABEL,
     );
     let subtitle = if observation.north_down {
-        "Telle que vue dans un télescope, le Nord vers le bas. Cercle vert à la molette, image à l'arrêt."
+        "Telle que vue dans un télescope, le Nord vers le bas. Cercle vert à la molette ou W/S, image à l'arrêt. A/D déplacent."
     } else {
-        "Telle que vue avec le Nord vers le haut. Cercle vert à la molette, image à l'arrêt."
+        "Telle que vue avec le Nord vers le haut. Cercle vert à la molette ou W/S, image à l'arrêt. A/D déplacent."
     };
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),

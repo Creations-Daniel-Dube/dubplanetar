@@ -25,6 +25,7 @@ use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
 use crate::star_catalog;
 use crate::state::{self, Observation, Playback, StepUnit, Viewpoint};
+use crate::view_keys;
 use crate::vision;
 
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
@@ -666,7 +667,7 @@ impl EphemeridesEventWindow {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut observation.north_down, "Nord vers le bas");
                         ui.label(
-                            egui::RichText::new("Molette : zoom")
+                            egui::RichText::new("Molette ou W/S : zoom")
                                 .color(DIM)
                                 .size(12.0),
                         );
@@ -691,7 +692,7 @@ impl EphemeridesEventWindow {
                 );
                 view.show(ctx, |ui| {
                     ui.label(
-                        egui::RichText::new("Molette : zoom · position topocentrique")
+                        egui::RichText::new("Molette ou W/S : zoom · position topocentrique")
                             .color(DIM)
                             .size(12.0),
                     );
@@ -808,6 +809,7 @@ impl EphemeridesEventWindow {
         if response.hovered() {
             apply_wheel_zoom(ui, &mut self.lunar_zoom);
         }
+        apply_key_zoom(ui, &mut self.lunar_zoom);
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
@@ -900,6 +902,7 @@ impl EphemeridesEventWindow {
         if response.hovered() {
             apply_wheel_zoom(ui, &mut self.solar_zoom);
         }
+        apply_key_zoom(ui, &mut self.solar_zoom);
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
@@ -1002,7 +1005,7 @@ impl EphemeridesEventWindow {
                 ui.checkbox(&mut observation.north_down, "Nord vers le bas");
                 ui.label(
                     egui::RichText::new(
-                        "Molette : zoom · glisser : déplacer · position topocentrique",
+                        "Molette ou W/S : zoom · glisser ou A/D : déplacer · position topocentrique",
                     )
                     .color(DIM)
                     .size(12.0),
@@ -1038,6 +1041,7 @@ impl EphemeridesEventWindow {
         if response.hovered() {
             apply_wheel_zoom(ui, &mut self.pair_zoom);
         }
+        apply_key_zoom(ui, &mut self.pair_zoom);
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
@@ -1087,6 +1091,18 @@ impl EphemeridesEventWindow {
         }
         self.pair_pan_east_arcsec = self.pair_pan_east_arcsec.clamp(-pan_limit, pan_limit);
         self.pair_pan_north_arcsec = self.pair_pan_north_arcsec.clamp(-pan_limit, pan_limit);
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            let px_per_as =
+                f64::from(rect.height().min(rect.width()) * 0.42) * self.pair_zoom / field;
+            if px_per_as > 0.0 {
+                let delta = keys.pan_px_at(self.pair_zoom);
+                self.pair_pan_east_arcsec += f64::from(delta.x) / (sign * px_per_as);
+                self.pair_pan_north_arcsec += f64::from(delta.y) / (sign * px_per_as);
+            }
+            self.pair_pan_east_arcsec = self.pair_pan_east_arcsec.clamp(-pan_limit, pan_limit);
+            self.pair_pan_north_arcsec = self.pair_pan_north_arcsec.clamp(-pan_limit, pan_limit);
+        }
         if response.dragged_by(egui::PointerButton::Primary) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.hovered() {
@@ -1368,6 +1384,11 @@ fn apply_sim_window_frame(
         window = window.default_pos(pos);
     }
     window
+}
+
+fn apply_key_zoom(ui: &egui::Ui, zoom: &mut f64) {
+    let keys = view_keys::read(ui);
+    view_keys::apply_zoom(keys, zoom, 0.35, 8.0);
 }
 
 fn apply_wheel_zoom(ui: &mut egui::Ui, zoom: &mut f64) {

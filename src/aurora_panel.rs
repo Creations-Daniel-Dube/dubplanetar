@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{Local, TimeZone, Utc};
 use egui::{Color32, FontId, Pos2, RichText, Sense, Stroke, Vec2};
-use egui_plot::{HoverPosition, Line, Plot, PlotPoints};
+use egui_plot::{HoverPosition, Line, Plot, PlotMemory, PlotPoint, PlotPoints};
 
 use crate::aurora_fetch::{
     self, AuroraData, AuroraStatus, AuroraStore, ForecastKind, SeriesPoint,
 };
 use crate::geolocation::{self, GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
+use crate::view_keys;
 use crate::state::Observation;
 
 const BG: Color32 = Color32::from_rgb(48, 8, 10);
@@ -785,7 +786,9 @@ fn chart(ui: &mut egui::Ui, title: &str, series: &[SeriesPoint], width: f32) {
     let line = Line::new(title, points).color(PLOT_LINE).width(1.5);
     // Légèrement plus étroit que la colonne pour laisser voir l'axe Y droit / ticks.
     let plot_w = (width - 8.0).max(120.0);
-    Plot::new(title)
+    let plot_id = ui.make_persistent_id(("aurora-plot", title));
+    let response = Plot::new(title)
+        .id(plot_id)
         .width(plot_w)
         .height(110.0)
         .allow_zoom(true)
@@ -803,7 +806,57 @@ fn chart(ui: &mut egui::Ui, title: &str, series: &[SeriesPoint], width: f32) {
         .show(ui, |plot_ui| {
             plot_ui.line(line);
         });
+    if response.response.hovered() {
+        apply_plot_keys(ui, plot_id, response.response.rect);
+    }
     ui.add_space(8.0);
+}
+
+fn apply_plot_keys(ui: &egui::Ui, plot_id: egui::Id, rect: egui::Rect) {
+    let keys = view_keys::read(ui);
+    if !keys.any() {
+        return;
+    }
+    let Some(mut mem) = PlotMemory::load(ui.ctx(), plot_id) else {
+        return;
+    };
+    let mut bounds = *mem.bounds();
+    if !bounds.is_valid() {
+        return;
+    }
+    let factor = keys.zoom_factor() as f32;
+    if (factor - 1.0).abs() > 1.0e-6 {
+        let center = PlotPoint::new(
+            (bounds.min()[0] + bounds.max()[0]) * 0.5,
+            (bounds.min()[1] + bounds.max()[1]) * 0.5,
+        );
+        bounds.zoom(egui::vec2(factor, factor), center);
+    }
+    let plot_zoom = plot_key_zoom(ui.ctx(), plot_id, bounds.width());
+    let delta = keys.pan_px_at(plot_zoom);
+    let width_px = f64::from(rect.width()).max(1.0);
+    let height_px = f64::from(rect.height()).max(1.0);
+    // Caméra à gauche : les bornes X reculent, comme un glisser vers la droite.
+    bounds.translate((
+        -f64::from(delta.x) / width_px * bounds.width(),
+        f64::from(delta.y) / height_px * bounds.height(),
+    ));
+    mem.set_bounds(bounds);
+    mem.auto_bounds = false.into();
+    mem.store(ui.ctx(), plot_id);
+}
+
+/// Zoom du graphique : largeur d'ouverture / largeur courante.
+fn plot_key_zoom(ctx: &egui::Context, plot_id: egui::Id, width: f64) -> f64 {
+    let id = plot_id.with("open-width");
+    let opening = ctx.data_mut(|data| {
+        let w = width.max(1.0e-9);
+        let stored = data.get_temp::<f64>(id).unwrap_or(0.0);
+        let opening = stored.max(w);
+        data.insert_temp(id, opening);
+        opening
+    });
+    (opening / width.max(1.0e-9)).max(1.0)
 }
 
 fn format_axis_time(unix: f64) -> String {

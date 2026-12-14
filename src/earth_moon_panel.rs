@@ -23,6 +23,7 @@ use crate::panel::Panel;
 use crate::sat_catalog::{self, Constellation, GpGroup, SatStore, Snapshot, ViewMode};
 use crate::sat_propagate::{self, OrbitBand, SatFix};
 use crate::state::{self, Observation};
+use crate::view_keys;
 
 const HEADER_H: f32 = 156.0;
 const FIELD_KM: f64 = 1_000_000.0;
@@ -174,6 +175,20 @@ impl Panel for EarthMoonPanel {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            view_keys::apply_zoom(keys, &mut self.zoom, ZOOM_MIN, ZOOM_MAX);
+            let side = f64::from(room.width().min(room.height()));
+            let px_per_km = (side / FIELD_KM) * self.zoom;
+            if px_per_km > 0.0 {
+                let delta = keys.pan_px_at(self.zoom);
+                self.pan_x_km -= f64::from(delta.x) / px_per_km;
+                self.pan_y_km += f64::from(delta.y) / px_per_km;
+            }
+            self.yaw += keys.yaw_delta_at(self.zoom);
+            self.pitch = (self.pitch + keys.pitch_delta_at(self.zoom)).clamp(-FRAC_PI_2, FRAC_PI_2);
         }
 
         let shown = shown_count(self.preferred_count, &snap, self.mode);
@@ -861,7 +876,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 60.0),
         egui::Align2::LEFT_TOP,
-        "Molette = zoom · Droit = rotation · Gauche = pan · Clic = nom, type, NORAD.",
+        "Molette ou W/S = zoom · Droit ou Q/E/R/F = rotation · Gauche ou A/D = pan · Clic = nom, type, NORAD.",
         egui::FontId::proportional(14.0),
         DIM,
     );
