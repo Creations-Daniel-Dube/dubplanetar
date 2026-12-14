@@ -1,14 +1,17 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-13        *
 // ***************************************************
-//! Disque vu de la Terre : projection orthographique, phase de Lambert, anneaux.
+//! Disque vu de l'observateur : projection orthographique, phase solaire, anneaux.
+//!
+//! Le côté nuit reste sombre. Sans lumière secondaire il disparaît dans le ciel,
+//! sauf sur un corps qui doit occulter ce qui est derrière lui.
 
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 
-use crate::bodies::{self, AXIS_REACH, CANVAS_MARGIN, HeightMap, RingZone};
-use crate::ephemeris::{Orientation, Vec3};
+use crate::bodies::{self, Body, AXIS_REACH, CANVAS_MARGIN, HeightMap, RingZone};
+use crate::ephemeris::{self, Orientation, Vec3};
 
 const AXIS_RGBA: [u8; 4] = [70, 150, 255, 255];
 /// Hauteur (fraction du rayon, 1 = toute l'échelle de la carte) convertie en pente.
@@ -27,6 +30,76 @@ pub struct DiskInput<'a> {
     pub bump: Option<&'a HeightMap>,
     pub rings: &'a [RingZone],
     pub draw_axis: bool,
+    pub look: DiskLook,
+}
+
+/// Réglage de lumière d'un disque. Les tests gardent [`DiskLook::plain`].
+#[derive(Clone, Copy, Debug)]
+pub struct DiskLook {
+    /// 0 : limbe aussi clair que le centre. Plus haut : limbe plus sombre.
+    pub limb_darkening: f64,
+    /// Lumière sur le côté nuit, fraction de l'albédo. 0 : aucune.
+    pub night_light: f64,
+    /// Liséré du limbe sombre. 0 hors Vénus.
+    pub night_rim: f64,
+    /// Allongement des cornes, multiplié par la phase en croissant.
+    pub cusp_extend: f64,
+    /// 0 disque plein, 1 nuit totale.
+    pub crescent: f64,
+    /// Côté nuit transparent : le ciel reste visible. Faux si le corps doit occulter.
+    pub hide_night: bool,
+}
+
+impl DiskLook {
+    pub const fn plain() -> Self {
+        Self {
+            limb_darkening: 0.0,
+            night_light: 0.0,
+            night_rim: 0.0,
+            cusp_extend: 0.0,
+            crescent: 0.0,
+            hide_night: false,
+        }
+    }
+}
+
+/// Lumière du disque à l'instant `jd`. `illuminated` vient de l'apparence.
+pub fn look_for(body: Body, jd: f64, illuminated: f64) -> DiskLook {
+    let moon_lit = ephemeris::appearance(Body::Moon, jd).illuminated;
+    let (limb, rim, cusp, night, hide) = match body {
+        Body::Mercury => (0.58, 0.0, 0.0, 0.0, true),
+        Body::Venus => (0.16, 0.0, 0.18, 0.0, true),
+        Body::Mars => (0.34, 0.0, 0.0, 0.0, true),
+        Body::Jupiter => (0.30, 0.0, 0.0, 0.0, true),
+        Body::Saturn => (0.32, 0.0, 0.0, 0.0, true),
+        Body::Uranus | Body::Neptune => (0.22, 0.0, 0.0, 0.0, true),
+        // La Lune éclaire le côté nuit de la Terre. Pleine Lune : lumière cendrée maximale.
+        Body::Earth => (0.26, 0.0, 0.0, (moon_lit * 0.075).clamp(0.012, 0.075), true),
+        // La Terre éclaire le côté nuit de la Lune. Nouvelle Lune : lumière cendrée maximale.
+        Body::Moon => (
+            0.60,
+            0.0,
+            0.0,
+            ((1.0 - moon_lit) * 0.10).clamp(0.0, 0.10),
+            false,
+        ),
+    };
+    DiskLook {
+        limb_darkening: limb,
+        night_light: night,
+        night_rim: rim,
+        cusp_extend: cusp,
+        crescent: (1.0 - illuminated).clamp(0.0, 1.0),
+        hide_night: hide,
+    }
+}
+
+/// Satellite : surface sans air, côté nuit opaque pour cacher la planète derrière.
+pub fn look_airless() -> DiskLook {
+    DiskLook {
+        limb_darkening: 0.52,
+        ..DiskLook::plain()
+    }
 }
 
 pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) -> RgbaImage {
@@ -61,13 +134,13 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
                 let dy = (center - f64::from(y)) / eq_radius_px;
                 let sky = cam.right * dx + cam.up * dy;
                 let sky_b = to_body(input.orientation, sky);
-                let rgb = pixel_color(input, sky_b, los_b, sun_b, observer_b, polar, eq_radius_px);
-                if let Some(rgb) = rgb {
+                let rgba = pixel_color(input, sky_b, los_b, sun_b, observer_b, polar, eq_radius_px);
+                if let Some(rgba) = rgba {
                     let i = (x as usize) * 4;
-                    row[i] = rgb[0];
-                    row[i + 1] = rgb[1];
-                    row[i + 2] = rgb[2];
-                    row[i + 3] = 255;
+                    row[i] = rgba[0];
+                    row[i + 1] = rgba[1];
+                    row[i + 2] = rgba[2];
+                    row[i + 3] = rgba[3];
                 }
             }
         });
@@ -95,8 +168,8 @@ fn pixel_color(
     observer_b: Vec3,
     polar: f64,
     eq_radius_px: f64,
-) -> Option<[u8; 3]> {
-    let globe = globe_hit(input, sky_b, los_b, sun_b, polar);
+) -> Option<[u8; 4]> {
+    let globe = globe_hit(input, sky_b, los_b, sun_b, observer_b, polar);
     let ring = ring_hit(
         input.rings,
         sky_b,
@@ -108,17 +181,27 @@ fn pixel_color(
     );
     match (globe, ring) {
         (Some(globe), Some(ring)) if ring.lambda < globe.lambda => {
-            Some(over(ring.rgb, ring.cover, globe.rgb))
+            Some(over_rgba(ring.rgba, ring.cover, globe.rgba))
         }
-        (Some(globe), _) => Some(globe.rgb),
-        (None, Some(ring)) => Some(ring.rgb),
+        // Anneau derrière le globe : le corps le cache, même si le côté nuit est transparent.
+        (Some(globe), Some(_)) => opaque_or_clear(globe.rgba),
+        (Some(globe), None) => opaque_or_clear(globe.rgba),
+        (None, Some(ring)) => Some(ring.rgba),
         (None, None) => None,
+    }
+}
+
+fn opaque_or_clear(rgba: [u8; 4]) -> Option<[u8; 4]> {
+    if rgba[3] == 0 {
+        None
+    } else {
+        Some(rgba)
     }
 }
 
 struct SurfaceHit {
     lambda: f64,
-    rgb: [u8; 3],
+    rgba: [u8; 4],
     /// 1 cache l'arrière-plan. Les anneaux ténus ne font que le voiler.
     cover: f64,
 }
@@ -128,21 +211,79 @@ fn globe_hit(
     sky_b: Vec3,
     los_b: Vec3,
     sun_b: Vec3,
+    observer_b: Vec3,
     polar: f64,
 ) -> Option<SurfaceHit> {
     let (lambda, point) = spheroid_front(sky_b, los_b, polar)?;
     let geometric = Vec3::new(point.x, point.y, point.z / (polar * polar)).normalized();
     let normal_b = bumped_normal(point, geometric, input.bump, input.lon_offset_turns);
-    let lambert = normal_b.dot(sun_b).max(0.0);
+    let facing = normal_b.dot(observer_b).clamp(0.0, 1.0);
+    let mu = normal_b.dot(sun_b);
     let albedo = match input.texture {
         Some(tex) => sample_texture(tex, point.x, point.y, point.z, input.lon_offset_turns),
         None => input.albedo,
     };
     Some(SurfaceHit {
         lambda,
-        rgb: shade(albedo, lambert),
+        rgba: shade_surface(albedo, mu, facing, input.look),
         cover: 1.0,
     })
+}
+
+/// Jour solaire, limbe, cornes, puis côté nuit.
+fn shade_surface(albedo: [u8; 3], mu: f64, facing: f64, look: DiskLook) -> [u8; 4] {
+    let day = day_factor(mu, facing, look);
+    if day >= 0.018 {
+        let rgb = shade(albedo, day);
+        return [rgb[0], rgb[1], rgb[2], 255];
+    }
+    let limb = limb_factor(facing, look.limb_darkening);
+    let rim = night_rim(facing, look);
+    let ash = look.night_light * limb;
+    let glow = rim.max(ash);
+    if glow >= 0.012 {
+        let rgb = shade(albedo, glow.min(1.0));
+        return [rgb[0], rgb[1], rgb[2], 255];
+    }
+    if look.hide_night {
+        [0, 0, 0, 0]
+    } else {
+        [0, 0, 0, 255]
+    }
+}
+
+fn day_factor(mu: f64, facing: f64, look: DiskLook) -> f64 {
+    let soft = 0.055;
+    let extend = look.cusp_extend * (1.0 - facing).powi(2) * look.crescent;
+    let mu_s = mu + extend;
+    let lit = if mu_s <= -soft {
+        0.0
+    } else if mu_s >= soft {
+        mu_s.clamp(0.0, 1.0)
+    } else {
+        let t = ((mu_s + soft) / (2.0 * soft)).clamp(0.0, 1.0);
+        let s = t * t * (3.0 - 2.0 * t);
+        s * mu_s.max(0.0)
+    };
+    (lit * limb_factor(facing, look.limb_darkening)).clamp(0.0, 1.0)
+}
+
+fn limb_factor(facing: f64, darkening: f64) -> f64 {
+    let u = darkening.clamp(0.0, 0.85);
+    (1.0 - u * (1.0 - facing.clamp(0.0, 1.0))).clamp(0.15, 1.0)
+}
+
+fn night_rim(facing: f64, look: DiskLook) -> f64 {
+    if look.night_rim <= 0.0 || facing >= 0.28 {
+        return 0.0;
+    }
+    let edge = smooth_edge(0.28, 0.015, facing);
+    look.night_rim * edge * (0.28 + 0.72 * look.crescent)
+}
+
+fn smooth_edge(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn ring_hit(
@@ -182,9 +323,10 @@ fn ring_hit(
     } else {
         illum.max(0.05)
     };
+    let rgb = shade(RING_RGB, zone.brightness * light);
     Some(SurfaceHit {
         lambda,
-        rgb: shade(RING_RGB, zone.brightness * light),
+        rgba: [rgb[0], rgb[1], rgb[2], 255],
         cover: ring_cover(zone.brightness),
     })
 }
@@ -199,8 +341,12 @@ fn ring_cover(brightness: f64) -> f64 {
     }
 }
 
-fn over(front: [u8; 3], cover: f64, back: [u8; 3]) -> [u8; 3] {
+fn over_rgba(front: [u8; 4], cover: f64, back: [u8; 4]) -> [u8; 4] {
     let c = cover.clamp(0.0, 1.0);
+    if back[3] == 0 {
+        let alpha = (f64::from(front[3]) * c).round().clamp(0.0, 255.0) as u8;
+        return [front[0], front[1], front[2], alpha];
+    }
     if c >= 0.999 {
         return front;
     }
@@ -209,6 +355,7 @@ fn over(front: [u8; 3], cover: f64, back: [u8; 3]) -> [u8; 3] {
         mix(front[0], back[0]),
         mix(front[1], back[1]),
         mix(front[2], back[2]),
+        255,
     ]
 }
 
@@ -479,6 +626,7 @@ mod tests {
                 bump: None,
                 rings: &[],
                 draw_axis: false,
+                look: DiskLook::plain(),
             },
             100.0,
             1000,
@@ -545,6 +693,7 @@ mod tests {
                 bump: None,
                 rings: &[],
                 draw_axis: true,
+                look: DiskLook::plain(),
             },
             100.0,
             1000,
@@ -571,6 +720,7 @@ mod tests {
                 bump: None,
                 rings: Body::Saturn.ring_zones(),
                 draw_axis: false,
+                look: DiskLook::plain(),
             },
             radius,
             1000,
@@ -614,6 +764,7 @@ mod tests {
                 bump: None,
                 rings,
                 draw_axis: false,
+                look: DiskLook::plain(),
             },
             80.0,
             1000,
@@ -636,7 +787,12 @@ mod tests {
     fn faint_ring_veils_the_globe_instead_of_masking_it() {
         let globe = [210, 200, 170];
         let ring = shade(RING_RGB, 0.07);
-        let mixed = over(ring, ring_cover(0.07), globe);
+        let mixed = over_rgba(
+            [ring[0], ring[1], ring[2], 255],
+            ring_cover(0.07),
+            [globe[0], globe[1], globe[2], 255],
+        );
+        let mixed = [mixed[0], mixed[1], mixed[2]];
         assert_eq!(ring_cover(1.0), 1.0);
         assert_eq!(ring_cover(0.42), 1.0);
         assert!(luma(&Rgba([ring[0], ring[1], ring[2], 255])) < 30);
@@ -675,6 +831,7 @@ mod tests {
                 bump: None,
                 rings: &[],
                 draw_axis: false,
+                look: DiskLook::plain(),
             },
             40.0,
             1000,
@@ -694,6 +851,7 @@ mod tests {
                 bump,
                 rings: &[],
                 draw_axis: false,
+                look: DiskLook::plain(),
             },
             40.0,
             1000,
@@ -741,5 +899,88 @@ mod tests {
             "côté haut {from_high}, côté bas {from_low}"
         );
         assert!(from_high < smooth, "relief {from_high}, lisse {smooth}");
+    }
+
+    fn render_look(to_sun: Vec3, look: DiskLook) -> RgbaImage {
+        let orientation = equator_view(to_sun);
+        render_disk(
+            &DiskInput {
+                orientation: &orientation,
+                flattening: 0.0,
+                albedo: [220, 210, 190],
+                texture: None,
+                lon_offset_turns: 0.0,
+                bump: None,
+                rings: &[],
+                draw_axis: false,
+                look,
+            },
+            80.0,
+            400,
+        )
+    }
+
+    #[test]
+    fn hidden_night_side_is_transparent() {
+        let look = DiskLook {
+            hide_night: true,
+            ..DiskLook::plain()
+        };
+        let img = render_look(Vec3::new(0.0, 1.0, 0.0), look);
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let lit = img.get_pixel(cx + 40, cy);
+        let night = img.get_pixel(cx - 40, cy);
+        assert_eq!(lit[3], 255, "jour {lit:?}");
+        assert_eq!(night[3], 0, "nuit {night:?}");
+    }
+
+    #[test]
+    fn earthshine_keeps_the_night_side_faint_and_opaque() {
+        let look = DiskLook {
+            night_light: 0.07,
+            hide_night: true,
+            ..DiskLook::plain()
+        };
+        let img = render_look(Vec3::new(0.0, 1.0, 0.0), look);
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let day = luma(img.get_pixel(cx + 40, cy));
+        let night = img.get_pixel(cx - 40, cy);
+        assert_eq!(night[3], 255, "nuit cendrée {night:?}");
+        assert!(luma(night) > 8, "nuit trop noire {night:?}");
+        assert!(luma(night) + 40 < day, "nuit {night:?} jour {day}");
+    }
+
+    #[test]
+    fn venus_night_limb_stays_clear() {
+        let look = look_for(Body::Venus, 0.0, 0.38);
+        assert_eq!(look.night_rim, 0.0);
+        let img = render_look(Vec3::new(0.0, 1.0, 0.0), look);
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let center_night = img.get_pixel(cx - 28, cy);
+        let limb = img.get_pixel(cx - 78, cy);
+        assert_eq!(center_night[3], 0, "centre nuit {center_night:?}");
+        assert_eq!(limb[3], 0, "limbe nuit {limb:?}");
+    }
+
+    #[test]
+    fn limb_darkening_dims_the_edge_at_full_phase() {
+        let flat = render_look(Vec3::new(1.0, 0.0, 0.0), DiskLook::plain());
+        let dark = render_look(
+            Vec3::new(1.0, 0.0, 0.0),
+            DiskLook {
+                limb_darkening: 0.55,
+                ..DiskLook::plain()
+            },
+        );
+        let cx = flat.width() / 2;
+        let cy = flat.height() / 2;
+        let edge_flat = luma(flat.get_pixel(cx + 62, cy));
+        let edge_dark = luma(dark.get_pixel(cx + 62, cy));
+        let center = luma(dark.get_pixel(cx, cy));
+        assert!(edge_dark + 20 < edge_flat, "limbe {edge_dark} contre {edge_flat}");
+        assert!(center > edge_dark + 20, "centre {center} limbe {edge_dark}");
     }
 }

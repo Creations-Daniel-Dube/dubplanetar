@@ -222,7 +222,7 @@ impl PlanetViewWindow {
             }
             let grade = real.then(|| vision::gain_for(body, app, jd));
             let mag = real.then(|| vision::magnitude_of(body, app, jd));
-            self.install(ctx, pending, north_down, grade, mag, done.image);
+            self.install(ctx, pending, north_down, grade, mag, app.illuminated, done.image);
             self.pending = None;
         }
 
@@ -247,7 +247,7 @@ impl PlanetViewWindow {
         let mag = real.then(|| vision::magnitude_of(body, app, jd));
         let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
         let glare_q = mag
-            .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
+            .map(|m| (vision::planet_hdr_glare(m, app.illuminated) * 100.0).round() as i32)
             .unwrap_or(-1);
 
         if let Some(cached) = &mut self.cache {
@@ -256,7 +256,14 @@ impl PlanetViewWindow {
                     || cached.grade_q != grade_q
                     || cached.glare_q != glare_q
                 {
-                    let color = finish_planet(&cached.north_up, north_down, grade, body, mag);
+                    let color = finish_planet(
+                        &cached.north_up,
+                        north_down,
+                        grade,
+                        body,
+                        mag,
+                        app.illuminated,
+                    );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                     cached.grade_q = grade_q;
@@ -285,6 +292,7 @@ impl PlanetViewWindow {
             bump_path: None,
             rings: body.ring_zones(),
             draw_axis: show_axis,
+            look: crate::disk::look_for(body, jd, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
         });
@@ -314,13 +322,14 @@ impl PlanetViewWindow {
         north_down: bool,
         grade: Option<f64>,
         magnitude: Option<f64>,
+        illuminated: f64,
         north_up: RgbaImage,
     ) {
         let body = key.body;
-        let color = finish_planet(&north_up, north_down, grade, body, magnitude);
+        let color = finish_planet(&north_up, north_down, grade, body, magnitude, illuminated);
         let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
         let glare_q = magnitude
-            .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
+            .map(|m| (vision::planet_hdr_glare(m, illuminated) * 100.0).round() as i32)
             .unwrap_or(-1);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
@@ -353,6 +362,7 @@ fn finish_planet(
     grade: Option<f64>,
     body: Body,
     magnitude: Option<f64>,
+    illuminated: f64,
 ) -> egui::ColorImage {
     let mut color = vision::present_disk(
         north_up,
@@ -364,7 +374,12 @@ fn finish_planet(
     if grade.is_some() {
         vision::eyepiece(&mut color);
         if let Some(mag) = magnitude {
-            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
+            vision::apply_disk_glare(
+                &mut color,
+                vision::planet_hdr_glare(mag, illuminated),
+                None,
+                None,
+            );
         }
     }
     color

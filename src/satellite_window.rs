@@ -364,7 +364,16 @@ impl SatelliteWindow {
                 if let Some(key) = self.pending.clone() {
                     if key.axis == show_axis {
                         self.install(
-                            ctx, key, gain_q, gain, real, north_down, planet, magnitude, done.image,
+                            ctx,
+                            key,
+                            gain_q,
+                            gain,
+                            real,
+                            north_down,
+                            planet,
+                            magnitude,
+                            app.illuminated,
+                            done.image,
                         );
                     }
                 }
@@ -388,7 +397,15 @@ impl SatelliteWindow {
                 if cached.north_down != north_down || cached.gain_q != gain_q || cached.real != real
                 {
                     let color =
-                        grade_disk(&cached.north_up, gain, real, north_down, planet, magnitude);
+                        grade_disk(
+                            &cached.north_up,
+                            gain,
+                            real,
+                            north_down,
+                            planet,
+                            magnitude,
+                            app.illuminated,
+                        );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                     cached.gain_q = gain_q;
@@ -414,6 +431,7 @@ impl SatelliteWindow {
                 bump_path: None,
                 rings: planet.ring_zones(),
                 draw_axis: show_axis,
+                look: crate::disk::look_for(planet, minute as f64 / 1_440.0, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side: 1000,
             });
@@ -443,9 +461,18 @@ impl SatelliteWindow {
         north_down: bool,
         planet: Body,
         magnitude: Option<f64>,
+        illuminated: f64,
         north_up: RgbaImage,
     ) {
-        let color = grade_disk(&north_up, gain, real, north_down, planet, magnitude);
+        let color = grade_disk(
+            &north_up,
+            gain,
+            real,
+            north_down,
+            planet,
+            magnitude,
+            illuminated,
+        );
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
@@ -474,6 +501,7 @@ fn grade_disk(
     north_down: bool,
     body: Body,
     magnitude: Option<f64>,
+    illuminated: f64,
 ) -> egui::ColorImage {
     if real {
         let mut color = vision::present_disk(
@@ -485,7 +513,12 @@ fn grade_disk(
         );
         vision::eyepiece(&mut color);
         if let Some(mag) = magnitude {
-            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
+            vision::apply_disk_glare(
+                &mut color,
+                vision::planet_hdr_glare(mag, illuminated),
+                None,
+                None,
+            );
         }
         color
     } else {
@@ -700,6 +733,7 @@ impl SatelliteWindow {
                 bump: None,
                 rings: &[],
                 draw_axis: false,
+                look: disk::look_airless(),
             },
             f64::from(radius_px),
             96,

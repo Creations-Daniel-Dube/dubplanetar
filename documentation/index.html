@@ -10,7 +10,7 @@
   <div class="wrap">
     <nav class="toc" aria-label="Sommaire">
       <a class="brand" href="#haut">dubPlanetar</a>
-      <div class="ver">Manuel · version 3.0.23</div>
+      <div class="ver">Manuel · version 3.0.25</div>
       <ol>
         <li><a href="#demarrage">1. Démarrage</a></li>
         <li><a href="#premier">2. Premier parcours</a></li>
@@ -95,18 +95,18 @@
       <section id="vision">
         <h2>4. Vision réelle des objets</h2>
         <p>La case est en haut de chaque écran, sauf <strong>Aurores Boréales</strong>, où elle reste inactive. Elle est aussi dans les fenêtres de détail et de satellites. Décochée, les disques restent éclairés pour montrer le détail : phase, cartes, relief.</p>
-        <p>Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm. Mercure et Vénus deviennent un reflet : disque blanc, halo large, limbe fondu. Mars reste rosée. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers restent lisibles. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît : ce n'est pas de la lumière.</p>
+        <p>Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm. Mercure et Vénus deviennent un reflet : le côté jour sature, et le halo suit le croissant. Il ne forme plus un cercle gris autour du côté nuit. Mars reste rosée. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers restent lisibles. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît : ce n'est pas de la lumière.</p>
         <p>Le fond derrière chaque disque imite le ciel terrestre à 45° N. Loin du Soleil, la nuit, il est presque noir. Près du Soleil, ou en plein jour, il devient clair. Depuis une autre planète, ce ciel ne s'applique pas. La Lune reste vue de la Terre.</p>
         <p>Sur <strong>Soleil</strong>, la Vision réelle montre un disque aveuglant dans un ciel paysage d'environ 55°, avec une bande d'horizon. Depuis la Terre ou Mars, le ciel prend une teinte diurne. Depuis les autres planètes, le fond reste sombre.</p>
         <div class="warn"><strong>Case inactive.</strong> Un filtre solaire autre que <strong>Lumière visible</strong> désactive la Vision réelle. Elle est aussi désactivée sur <strong>Aurores Boréales</strong>.</div>
         <div class="pair">
           <figure>
             <img src="captures/08-planetes.png" alt="Planètes à l'échelle, Vision réelle décochée">
-            <figcaption><b>Figure 3.</b> Vision réelle décochée : les disques restent assez clairs pour lire les cartes.</figcaption>
+            <figcaption><b>Figure 3.</b> Vision réelle décochée : les disques restent assez clairs pour lire les cartes. Le côté nuit disparaît dans le ciel.</figcaption>
           </figure>
           <figure>
             <img src="captures/10-planetes-vision.png" alt="Planètes à l'échelle, Vision réelle cochée">
-            <figcaption><b>Figure 4.</b> Vision réelle cochée : Vénus éblouit, Jupiter et Saturne restent très lumineux.</figcaption>
+            <figcaption><b>Figure 4.</b> Vision réelle cochée : le halo de Vénus et de Mercure suit le croissant. Jupiter et Saturne restent très lumineux.</figcaption>
           </figure>
         </div>
       </section>
@@ -230,10 +230,11 @@
         <h2>8. Planètes à l'échelle</h2>
         <p>Toutes les planètes, de Mercure à Neptune, au même instant, sur une échelle commune en secondes d'arc. À droite, la barre d'échelle est graduée par pas de 10″.</p>
         <figure>
-          <img src="captures/08-planetes.png" alt="Planètes à l'échelle le 12 décembre 2026, vues depuis la Terre">
+          <img src="captures/08-planetes.png" alt="Planètes à l'échelle le 13 décembre 2026, vues depuis la Terre">
           <figcaption><b>Figure 13.</b> Mercure et Mars en haut, Vénus au centre, Jupiter, Saturne, Uranus et Neptune en bas. Sous chaque disque : nom, diamètre, pourcentage éclairé.</figcaption>
         </figure>
         <ul class="plain">
+          <li>Le côté jour est éclairé par le Soleil. Le limbe s'assombrit un peu. Le côté nuit disparaît dans le ciel. Vue depuis une autre planète, la Terre garde une lumière cendrée faible, due à la Lune. Les cornes de Vénus s'allongent un peu en croissant.</li>
           <li><strong>Nord vers le bas</strong>, décochée par défaut : le Nord est vers le haut, convention carte. Cochée : comme dans un télescope inverseur, le Nord est vers le bas. Les textes restent lisibles.</li>
           <li><strong>Axe du pôle</strong>, décochée par défaut : le trait bleu marque l'axe nord.</li>
           <li><strong>Vu depuis</strong> : la Terre par défaut. Une autre planète montre le ciel tel qu'on le verrait de là. Cette planète quitte l'écran et la Terre occupe sa case, avec diamètre, phase et orientation recalculés. Le même choix vaut pour l'onglet Soleil. La Lune reste vue de la Terre.</li>
@@ -261,7 +262,7 @@
 
       <section id="lune">
         <h2>9. Lune</h2>
-        <p>Même date et heure que les planètes, mais un seul disque, aussi grand que le cadre le permet. Une Lune de 35′ le remplit. Plus elle est loin, plus le disque rétrécit : plus grande près du périgée, plus petite à l'apogée. Le fond montre les étoiles HYG, alignées sur la Lune vue du site, topocentrique dès que les coordonnées sont connues.</p>
+        <p>Même date et heure que les planètes, mais un seul disque, aussi grand que le cadre le permet. Une Lune de 35′ le remplit. Plus elle est loin, plus le disque rétrécit : plus grande près du périgée, plus petite à l'apogée. Le fond montre les étoiles HYG, alignées sur la Lune vue du site, topocentrique dès que les coordonnées sont connues. Le côté que le Soleil n'éclaire pas reste visible en lumière cendrée, plus nette près de la nouvelle Lune.</p>
         <figure>
           <img src="captures/11-lune.png" alt="La Lune en croissant le 12 décembre 2026, diamètre 29,4 minutes d'arc">
           <figcaption><b>Figure 15.</b> Lune du 12 décembre 2026, 09 h 27. Sous le disque : nom, diamètre en minutes d'arc, pourcentage éclairé. Ici 29,4′ et 11 %.</figcaption>
@@ -400,7 +401,7 @@
       </section>
 
       <footer class="colophon">
-        dubPlanetar 3.0.23 · manuel illustré · captures du 12 décembre 2026, vues Système Solaire actualisées le 13 décembre 2026.<br>
+        dubPlanetar 3.0.25 · manuel illustré · captures du 12 décembre 2026, vues Système Solaire et Planètes à l'échelle actualisées le 13 décembre 2026.<br>
         Dépôt : <a href="https://github.com/Creations-Daniel-Dube/dubplanetar">Creations-Daniel-Dube/dubplanetar</a>.
       </footer>
     </main>

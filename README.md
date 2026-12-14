@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.0.23**
+**Version 3.0.25**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -65,7 +65,7 @@ En bas du menu, **Position observateur** affiche la ville (ou « Position manuel
 
 Case en haut de chaque écran (sauf **Aurores Boréales**, où elle est figée), et dans les fenêtres de détail / satellites. Décochée par défaut : les disques restent éclairés pour montrer le détail (phase, cartes, relief).
 
-Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : disque blanc, halo large, limbe fondu dans le ciel. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît s'il est affiché : ce n'est pas de la lumière.
+Cochée, la luminosité suit la magnitude visuelle, dans l'esprit d'un télescope de 305 mm d'ouverture. Mercure et Vénus deviennent un reflet éblouissant : le côté jour sature, le halo suit le croissant et ne dessine pas un cercle autour du côté nuit. Mars reste rosée, et ses zones sombres restent lisibles. Jupiter, Saturne et la Lune sont très lumineux, mais les bandes et les mers ne disparaissent pas. Uranus est un disque vert pâle, Neptune un disque bleu plus sombre. Le trait bleu de l'axe du pôle disparaît s'il est affiché : ce n'est pas de la lumière.
 
 Le fond juste derrière chaque disque imite le ciel terrestre à 45° N, avec la longitude du fuseau horaire de l'ordinateur. Loin du Soleil, la nuit, il est presque noir (Saturne à l'opposition). Près du Soleil, ou en plein jour, il devient clair (Mercure au crépuscule, Lune de jour). Depuis une autre planète, ce ciel ne s'applique pas : la Lune, elle, reste vue de la Terre.
 
@@ -179,7 +179,7 @@ Cette vue imite une page de revue d'astronomie : **toutes les planètes du Syst�
 
 **Rendu visuel**
 
-- Phase réaliste : côté nuit noir, côté jour éclairé par le Soleil (modèle de type « Lambert »).
+- Phase solaire : le côté jour est éclairé par le Soleil, le limbe s'assombrit un peu, le terminateur est adouci. Le côté nuit disparaît dans le ciel, sauf la Terre vue depuis une autre planète : la Lune y laisse une lumière cendrée faible. Les cornes de Vénus s'allongent un peu en croissant.
 - Trait bleu : **axe du pôle nord** de la planète (si la case est cochée).
 - **Saturne** et les autres mondes à anneaux : anneaux inclus lorsque l'inclinaison le permet ; ombre portée simplifiée sur les anneaux à certains angles.
 - Sans photo personnelle : couleur unie typique de la planète.
@@ -224,7 +224,7 @@ Même date et heure que les planètes, mais **un seul disque**, aussi grand que 
 
 **En-tête** : titre, date, cases **Nord vers le bas** et **Axe du pôle**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
 
-**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé.
+**Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face.
 
 **Grossissement** : la molette, le pavé tactile (pointeur sur l'image) ou **W** / **S** agrandit le disque jusqu'à **huit fois** la taille d'ouverture. On ne peut pas le rendre plus petit que cette taille (une Lune de 35′ qui remplit le cadre, ou plus petite si elle est loin). **Glisser** ou **A** / **D** déplace l'image dans le cadre. Le glisser garde aussi le déplacement vertical. Le cercle vert suit aussi le zoom clavier ; l'image détaillée n'est recalculée qu'à l'arrêt. Le bouton **Grossissement par défaut**, à droite, revient à cette taille et recentre ; il est inactif quand on y est déjà. Le grossissement reste si vous changez d'onglet. En Vision réelle, le zoom reste stable (plus de « coches » / sauts).
 
@@ -404,7 +404,7 @@ At the bottom of the menu, **Position observateur** shows the city (or “Positi
 
 Checkbox at the top of every screen except **Aurores Boréales** (locked there), and in the detail / satellite windows. Unchecked by default: disks stay exposed so phase, maps, and relief remain visible.
 
-Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Venus becomes an almost white disk with a glow. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden when shown: it is not light.
+Checked, brightness follows visual magnitude, in the spirit of a 305 mm telescope. Mercury and Venus become a glare: the day side saturates, and the halo follows the crescent instead of drawing a circle around the night side. Uranus and Neptune stay visible, dimmer, and keep their color. The blue pole axis is hidden when shown: it is not light.
 
 The patch behind each disk imitates the terrestrial sky at 45° N, using the longitude of the computer's time zone. Far from the Sun at night it is nearly black (Saturn at opposition). Close to the Sun, or in daytime, it turns bright (Mercury in twilight, the Moon by day). From another planet that sky is not applied; the Moon stays as seen from Earth.
 
@@ -518,7 +518,7 @@ All **major planets (Mercury to Neptune) at one instant**, on a **common scale i
 
 **Appearance**
 
-- Realistic terminator: night side black, day side sunlit.
+- Solar phase: the day side is lit by the Sun, the limb darkens a little, the terminator is softened. The night side disappears into the sky, except Earth seen from another planet, where the Moon leaves a faint earthshine. Venus horns stretch a little in a crescent.
 - Blue line: planet **north pole axis** (when the checkbox is on).
 - **Saturn** and other ringed worlds: rings when geometry allows; simplified ring shadow at some angles.
 - Without custom images: solid representative colors.

@@ -262,6 +262,7 @@ impl LunarMoonRaster {
             bump_path,
             rings: Body::Moon.ring_zones(),
             draw_axis: false,
+            look: crate::disk::look_for(Body::Moon, minute as f64 / 1440.0, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
         });
@@ -421,7 +422,7 @@ impl PairPlanetRaster {
             let jd = pending.minute as f64 / 1440.0;
             let app = ephemeris::appearance(pending.body, jd);
             let mag = vision::magnitude_of(pending.body, &app, jd);
-            let glare = vision::body_glare_scale(mag).max(0.35);
+            let glare = vision::planet_hdr_glare(mag, app.illuminated).max(0.12);
             vision::apply_disk_glare(&mut color, glare, None, None);
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
@@ -483,6 +484,7 @@ impl PairPlanetRaster {
             bump_path: None,
             rings: body.ring_zones(),
             draw_axis: false,
+            look: crate::disk::look_for(body, minute as f64 / 1440.0, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
         });
