@@ -164,6 +164,8 @@ pub struct Observation {
     pub viewpoint: Viewpoint,
     /// Trait bleu de l'axe du pôle. Décoché : aucun trait.
     pub show_pole_axis: bool,
+    /// Étoiles faibles (8 < mag ≤ 12) sur les vues à champ étroit. Coché par défaut.
+    pub show_faint_stars: bool,
     /// Demande de bascule vers un panneau (`Panel::id`) au prochain frame.
     pub pending_panel: Option<&'static str>,
     /// Étoile occultée à étiqueter sur la page Lune.
@@ -182,6 +184,7 @@ impl Observation {
             waiting_for_image: false,
             viewpoint: Viewpoint::Earth,
             show_pole_axis: false,
+            show_faint_stars: true,
             pending_panel: None,
             labeled_star: None,
         }

@@ -2,7 +2,7 @@
 // * Créations Daniel Dubé            Daniel Dubé    *
 // * Dernières Modifications -->   2026-12-09        *
 // ***************************************************
-//! Embarque l'icône Windows et le catalogue d'étoiles HYG (mag ≤ 8).
+//! Embarque l'icône Windows, le catalogue HYG (mag ≤ 8) et les étoiles faibles (8 < mag ≤ 12).
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,11 @@ struct Star {
 fn main() {
     println!("cargo:rerun-if-changed=images/dubPlanetar.ico");
     println!("cargo:rerun-if-changed=data/hyg_mag8.csv");
+    println!("cargo:rerun-if-changed=data/faint_mag12.bin");
     println!("cargo:rerun-if-changed=build.rs");
 
     build_star_catalog();
+    embed_faint_catalog();
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
@@ -95,6 +97,15 @@ fn load_hyg_csv(path: &Path) -> Vec<Star> {
         panic!("aucune étoile lue depuis {}", path.display());
     }
     stars
+}
+
+fn embed_faint_catalog() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let src = manifest.join("data").join("faint_mag12.bin");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("faint_mag12.bin");
+    std::fs::copy(&src, &out).unwrap_or_else(|e| {
+        panic!("impossible de copier {}: {e}", src.display());
+    });
 }
 
 fn embed_windows_icon() {

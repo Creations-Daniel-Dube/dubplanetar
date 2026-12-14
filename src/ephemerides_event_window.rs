@@ -980,6 +980,7 @@ impl EphemeridesEventWindow {
         view.show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut observation.north_down, "Nord vers le bas");
+                ui.checkbox(&mut observation.show_faint_stars, "Étoiles faibles");
                 ui.label(
                     egui::RichText::new(
                         "Molette ou W/S : zoom · glisser ou A/D : déplacer · position topocentrique",
@@ -1104,7 +1105,8 @@ impl EphemeridesEventWindow {
             self.pair_pan_east_arcsec,
             self.pair_pan_north_arcsec,
         );
-        let field_stars = star_catalog::stars_in_fov_default(view.los, half_field);
+        let field_stars =
+            star_catalog::stars_in_fov_view(view.los, half_field, observation.show_faint_stars);
         let sign_f = sign as f32;
         star_catalog::paint_stars(
             &painter,

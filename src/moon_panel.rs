@@ -164,6 +164,13 @@ impl Panel for MoonPanel {
             ),
             egui::Checkbox::new(&mut observation.show_pole_axis, "Axe du pôle"),
         );
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 340.0, full.top() + 86.0),
+                egui::vec2(150.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
+        );
         if place_reset_button(ui, reset_zoom_rect(ui, full), &mut self.zoom, &mut self.pan) {
             self.shown_zoom = self.zoom;
             self.wheel_at = None;
@@ -241,6 +248,7 @@ impl Panel for MoonPanel {
             px_per_as,
             observation.north_down,
             self.pan,
+            observation.show_faint_stars,
         );
         // Marqueur derrière la Lune (occultation) ; le nom est redessiné après le disque.
         let labeled = observation.labeled_star.clone();
@@ -590,6 +598,7 @@ fn paint_moon_stars(
     px_per_arcsec: f64,
     north_down: bool,
     pan: egui::Vec2,
+    faint: bool,
 ) {
     if room.width() < 8.0 || room.height() < 8.0 || px_per_arcsec <= 0.0 {
         return;
@@ -600,7 +609,7 @@ fn paint_moon_stars(
     let pan_east = f64::from(pan.x.abs()) / px_per_arcsec;
     let pan_north = f64::from(pan.y.abs()) / px_per_arcsec;
     let half_field = star_catalog::half_field_from_rect(room, px_per_arcsec, pan_east, pan_north);
-    let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+    let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
     // Points un peu plus gros : occultations (mag ≤ 4) lisibles près du limbe.
     star_catalog::paint_stars(&clip, center, sign, sign, px_per_arcsec, &field_stars, 2.2);
 }

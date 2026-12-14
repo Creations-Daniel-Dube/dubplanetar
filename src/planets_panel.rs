@@ -146,7 +146,14 @@ impl Panel for PlanetsPanel {
             ),
             egui::Checkbox::new(&mut observation.show_pole_axis, "Axe du pôle"),
         );
-        viewpoint_picker(ui, observation, full.left() + 340.0, full.top() + 84.0);
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 340.0, full.top() + 86.0),
+                egui::vec2(150.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
+        );
+        viewpoint_picker(ui, observation, full.left() + 500.0, full.top() + 84.0);
 
         let minute = (jd * 1440.0).round() as i64;
         let mut specs = Vec::new();
@@ -178,7 +185,15 @@ impl Panel for PlanetsPanel {
                 egui::pos2(slot.rect.left() + 2.0, slot.rect.top() + 2.0),
                 egui::pos2(slot.rect.right() - 2.0, slot.rect.top() + 4.0 + area_h),
             );
-            paint_slot_stars(&painter, sky, center, app, scale, sign);
+            paint_slot_stars(
+                &painter,
+                sky,
+                center,
+                app,
+                scale,
+                sign,
+                observation.show_faint_stars,
+            );
             if let Some(cached) = self.cache.get(body) {
                 let [w, h] = cached.texture.size();
                 let ppp_f = ui.ctx().pixels_per_point();
@@ -485,6 +500,7 @@ fn paint_slot_stars(
     app: &Appearance,
     scale: f64,
     sign: f32,
+    faint: bool,
 ) {
     if sky.width() < 8.0 || sky.height() < 8.0 || scale <= 0.0 {
         return;
@@ -493,7 +509,7 @@ fn paint_slot_stars(
     clip.rect_filled(sky, 0.0, egui::Color32::BLACK);
     let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
     let los = -app.orientation.to_observer;
-    let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+    let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
     star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars, 1.0);
 }
 

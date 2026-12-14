@@ -178,6 +178,7 @@ impl SatelliteWindow {
         ui.horizontal(|ui| {
             ui.checkbox(&mut observation.show_pole_axis, "Axe du pôle");
             ui.checkbox(&mut self.show_moon_names, "Noms des satellites");
+            ui.checkbox(&mut observation.show_faint_stars, "Étoiles faibles");
         });
         ui.add_space(4.0);
         ui.label(
@@ -285,7 +286,8 @@ impl SatelliteWindow {
             self.pan_north_arcsec,
         );
         let los = -app.orientation.to_observer;
-        let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+        let field_stars =
+            star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         star_catalog::paint_stars(&painter, center, sign, sign, scale, &field_stars, 1.0);
         let label_color = LABEL;
         if let Some(cached) = &self.cache {

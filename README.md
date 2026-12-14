@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.1.2**
+**Version 3.1.7**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -179,6 +179,7 @@ Cette vue imite une page de revue d'astronomie : **toutes les planètes du Syst�
 
 - **Nord vers le bas** — décochée (par défaut) : le Nord est vers le haut (convention carte / photographie). Cochée : comme dans un télescope astronomique inversé, le Nord est vers le bas ; les textes restent lisibles.
 - **Axe du pôle** — décochée par défaut. Cochée : dessine le trait bleu de l'axe.
+- **Étoiles faibles** — cochée par défaut. Ajoute les étoiles de magnitude supérieure à 8 et jusqu'à 12 (catalogue embarqué dérivé de Gaia / Hipparcos). Décochée : seulement le catalogue HYG (magnitude ≤ 8). La même case vaut pour **Lune**, le détail d'une planète, les satellites et les conjonctions / occultations.
 
 **Liste — Vu depuis**
 
@@ -194,7 +195,7 @@ Passez la souris sur un disque pour un encadré détaillé : distance en unités
 
 Seulement quand **Vu depuis** est la Terre. Un double-clic sur Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : le double-clic ne fait rien.
 
-La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé). Le fond du champ montre les **étoiles** du catalogue HYG jusqu'à la magnitude 8, projetées dans le même plan céleste. Autour, les satellites les plus lumineux sont à leur place réelle, vue de la Terre :
+La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé). Le fond du champ montre les **étoiles** HYG jusqu'à la magnitude 8, plus les étoiles faibles jusqu'à la magnitude 12 si **Étoiles faibles** est cochée, projetées dans le même plan céleste. Autour, les satellites les plus lumineux sont à leur place réelle, vue de la Terre :
 
 | Planète | Satellites |
 |---------|------------|
@@ -206,13 +207,13 @@ La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si de
 
 Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite fait au moins trois pixels (surtout les lunes de Jupiter, et Titan), il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
 
-La fenêtre suit la date et l'animation. Elle reprend les cases **Nord vers le bas**, **Axe du pôle** et **Noms des satellites**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
+La fenêtre suit la date et l'animation. Elle reprend les cases **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles** et **Noms des satellites**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
 
 ### Lune
 
-Même date et heure que les planètes, mais **un seul disque**, aussi grand que le cadre le permet. Une Lune de **35′** le remplit ; plus elle est loin, plus le disque rétrécit (super-Lune près du périgée, plus petite à l'apogée). Le fond montre les **étoiles** du catalogue HYG, alignées sur la Lune vue du site observateur (topocentrique dès que les coordonnées sont connues).
+Même date et heure que les planètes, mais **un seul disque**, aussi grand que le cadre le permet. Une Lune de **35′** le remplit ; plus elle est loin, plus le disque rétrécit (super-Lune près du périgée, plus petite à l'apogée). Le fond montre les **étoiles** HYG (magnitude ≤ 8) et, si **Étoiles faibles** est cochée, les étoiles faibles jusqu'à la magnitude 12, alignées sur la Lune vue du site observateur (topocentrique dès que les coordonnées sont connues).
 
-**En-tête** : titre, date, cases **Nord vers le bas** et **Axe du pôle**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
+**En-tête** : titre, date, cases **Nord vers le bas**, **Axe du pôle** et **Étoiles faibles**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
 
 **Sous le disque** : nom, diamètre en **minutes d'arc** (′), pourcentage éclairé. Le côté non éclairé par le Soleil reste visible en lumière cendrée, plus nette près de la nouvelle Lune, quand la Terre éclaire cette face. Le disque est nettement plus clair.
 
@@ -257,7 +258,7 @@ Tables sur **365 jours** à partir de l'horloge commune, pour les événements *
 
 Le calcul tourne en arrière-plan : les autres onglets restent utilisables. Un message **Calcul en cours** indique l'étape. Sans coordonnées, les tables restent vides.
 
-Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi.
+Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi. Sur une conjonction ou une occultation planète, la case **Étoiles faibles** ajoute les étoiles faibles jusqu'à la magnitude 12 ; l'éclipse solaire reste sur HYG (magnitude ≤ 8).
 
 Disposition des cases :
 
@@ -494,6 +495,7 @@ All **major planets (Mercury to Neptune) at one instant**, on a **common scale i
 
 - **Nord vers le bas** (*North down*) — unchecked (default): north at the top. Checked: north at the bottom, as in many astronomical telescopes; labels stay upright.
 - **Axe du pôle** (*Pole axis*) — off by default. On: draws the blue axis line.
+- **Étoiles faibles** (*Faint stars*) — on by default. Adds stars fainter than magnitude 8 and down to magnitude 12 (embedded catalog from Gaia / Hipparcos). Unchecked: HYG only (magnitude ≤ 8). The same box applies to **Lune**, planet detail, moons, and conjunctions / occultations.
 
 **List — Vu depuis** (*Seen from*)
 
@@ -509,7 +511,7 @@ Tooltip on each disk: distance (AU), diameter, illuminated %, phase angle, sub-o
 
 Only when **Vu depuis** is Earth. Double-click Mars, Jupiter, Saturn, Uranus, or Neptune to open a window. Mercury and Venus have no moons, so the double-click does nothing.
 
-The planet is drawn as on the grid (phase, map, rings, axis if requested). The field background shows **stars** from the HYG catalog down to magnitude 8, projected in the same celestial plane. Around the planet, the brightest moons sit at their true places as seen from Earth:
+The planet is drawn as on the grid (phase, map, rings, axis if requested). The field background shows HYG **stars** down to magnitude 8, plus faint stars down to magnitude 12 when **Étoiles faibles** is checked, projected in the same celestial plane. Around the planet, the brightest moons sit at their true places as seen from Earth:
 
 | Planet | Satellites |
 |--------|------------|
@@ -521,13 +523,13 @@ The planet is drawn as on the grid (phase, map, rings, axis if requested). The f
 
 The opening field contains the widest orbit, so the moons are points ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon is at least three pixels across (mainly Jupiter's moons, and Titan), it is drawn as a small disk with its phase. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
 
-The window follows the date and the animation. It uses **Nord vers le bas**, **Axe du pôle**, and **Noms des satellites**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
+The window follows the date and the animation. It uses **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles**, and **Noms des satellites**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
 
 ### Moon
 
-Same date and time as the planets, with a **single disk** as large as the frame allows. A Moon of **35′** fills it; a more distant Moon is drawn smaller (a supermoon near perigee, a smaller one at apogee). The field shows HYG **stars**, aligned on the Moon as seen from the observer site (topocentric once coordinates are known).
+Same date and time as the planets, with a **single disk** as large as the frame allows. A Moon of **35′** fills it; a more distant Moon is drawn smaller (a supermoon near perigee, a smaller one at apogee). The field shows HYG **stars** (magnitude ≤ 8) and, when **Étoiles faibles** is checked, faint stars down to magnitude 12, aligned on the Moon as seen from the observer site (topocentric once coordinates are known).
 
-**Header**: title, date, **Nord vers le bas** and **Axe du pôle** checkboxes. While the wheel moves, a green circle follows the zoom; the detailed image is rebuilt only when the gesture stops.
+**Header**: title, date, **Nord vers le bas**, **Axe du pôle**, and **Étoiles faibles** checkboxes. While the wheel moves, a green circle follows the zoom; the detailed image is rebuilt only when the gesture stops.
 
 **Labels**: name, diameter in **arcminutes** (′), illuminated %.
 
@@ -572,7 +574,7 @@ Tables covering **365 days** from the shared clock, for events **visible from yo
 
 The job runs in the background: other tabs stay usable. A **Calcul en cours** message names the current step. With no coordinates, the tables stay empty.
 
-Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan.
+Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan. On a conjunction or planetary occultation, **Étoiles faibles** adds faint stars down to magnitude 12; the solar eclipse stays on HYG (magnitude ≤ 8).
 
 | Row | Tables |
 |-----|--------|
@@ -656,6 +658,10 @@ After adding or changing a file, **change the time by one minute or click the vi
 Voir le dépôt pour les conditions de distribution. Les cartes d'images que vous ajoutez localement restent sous **votre** responsabilité (droits d'auteur et sources).
 
 Le fond d'étoiles des vues SIM (satellites, conjonction / occultation, éclipse solaire), de **Système Solaire** et de **Lune** utilise un extrait (magnitude ≤ 8) de la base **HYG** (Hipparcos / Yale / Gliese), © David Nash / Astronomy Nexus, licence [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+Les étoiles plus faibles (magnitude supérieure à 8 et jusqu'à 12), affichées sur **Lune**, **Planètes à l'échelle**, le détail d'une planète, les satellites et les conjonctions / occultations, proviennent du catalogue **Gaia DR3** (avec données **Hipparcos** pour les plus brillantes), filtrées comme dans Stellarium *hip_gaia3* (`stars_2` à `stars_4`). Données © ESA / Gaia / DPAC (https://www.cosmos.esa.int/gaia) ; compilation compacte embarquée, sans téléchargement pour l'utilisateur. **Système Solaire** et l'éclipse solaire restent sur HYG.
+
+Pour régénérer `data/faint_mag12.bin` : `python scripts/build_faint_stars_catalog.py --stellarium-dir "D:\\Program Files\\Stellarium\\stars\\hip_gaia3"` (ou `%AppData%\\Stellarium\\stars\\hip_gaia3`). Ajoutez `--download-missing` si `stars_4` n'est pas encore sur le disque.
 
 Les éléments des satellites artificiels viennent de **CelesTrak**. Les données d'aurores viennent de **NOAA SWPC** et **GFZ**. Le catalogue de comètes vient du **Minor Planet Center**.
 
