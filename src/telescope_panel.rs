@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-19        *
+// * Dernières Modifications -->   2026-12-20        *
 // ***************************************************
 //! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, pointage WASD.
 
@@ -21,12 +21,13 @@ use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
 use crate::state::{self, Observation};
 use crate::telescope_optics::{
-    self, Barlow, Optics, AFOV_DEG, APERTURES_MM, EYEPIECES_MM, FOCALS_MM, TARGETS,
+    self, Barlow, Optics, AFOV_DEG, APERTURES_MM, EYEPIECES_MM, FOCALS_MM, STAR_LIGHT_DEFAULT,
+    STAR_LIGHT_MAX, STAR_LIGHT_MIN, TARGETS,
 };
 use crate::view_keys;
 use crate::vision;
 
-const HEADER_H: f32 = 168.0;
+const HEADER_H: f32 = 200.0;
 const LABEL_H: f32 = 78.0;
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
@@ -44,6 +45,8 @@ pub struct TelescopePanel {
     geo: GeoStore,
     optics: Optics,
     target: Body,
+    /// Facteur d'affichage des étoiles et des satellites.
+    star_light: f32,
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
     pump: RasterPump,
@@ -66,6 +69,7 @@ impl TelescopePanel {
             geo,
             optics: Optics::default(),
             target: Body::Moon,
+            star_light: STAR_LIGHT_DEFAULT,
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
             pump: RasterPump::new(),
@@ -97,6 +101,7 @@ struct Cached {
     key: DiskKey,
     north_up: RgbaImage,
     north_down: bool,
+    light_q: i32,
     texture: egui::TextureHandle,
 }
 
@@ -137,6 +142,17 @@ impl Panel for TelescopePanel {
                 egui::vec2(150.0, 22.0),
             ),
             egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
+        );
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 16.0, full.top() + 164.0),
+                egui::vec2(420.0, 28.0),
+            ),
+            egui::Slider::new(&mut self.star_light, STAR_LIGHT_MIN..=STAR_LIGHT_MAX)
+                .logarithmic(true)
+                .fixed_decimals(2)
+                .prefix("×")
+                .text("Luminosité étoiles"),
         );
 
         let room = image_room(content);
@@ -180,7 +196,16 @@ impl Panel for TelescopePanel {
         };
         let radius_px = capped_radius(self.target, want_radius, max_side);
         let minute = (jd * 1440.0).round() as i64;
-        let busy = self.sync(ui.ctx(), &app, minute, jd, radius_px, observation.north_down);
+        let light = self.disk_light();
+        let busy = self.sync(
+            ui.ctx(),
+            &app,
+            minute,
+            jd,
+            radius_px,
+            observation.north_down,
+            light,
+        );
         if busy {
             observation.waiting_for_image = true;
             ui.ctx().request_repaint_after(Duration::from_millis(40));
@@ -205,6 +230,7 @@ impl Panel for TelescopePanel {
             minute,
             observation,
             system.as_ref(),
+            self.star_light,
         );
         paint_labels(&painter, content, self.target, &app, &result);
         if busy && self.cache.is_none() {
@@ -279,6 +305,7 @@ impl TelescopePanel {
         jd: f64,
         radius_px: i32,
         north_down: bool,
+        light: f32,
     ) -> bool {
         for done in self.pump.poll() {
             if self.token == done.token {
@@ -287,7 +314,7 @@ impl TelescopePanel {
                     self.map_stamp = key.stamp;
                     self.bump = done.loaded_bump.clone().or_else(|| self.bump.clone());
                     self.bump_stamp = key.bump;
-                    self.install(ctx, key, north_down, done.image);
+                    self.install(ctx, key, north_down, light, done.image);
                 }
             }
         }
@@ -309,12 +336,14 @@ impl TelescopePanel {
                 0
             },
         };
+        let light_q = light_quant(light);
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
-                if cached.north_down != north_down {
-                    let color = finish_disk(self.target, &cached.north_up, north_down);
+                if cached.north_down != north_down || cached.light_q != light_q {
+                    let color = finish_disk(self.target, &cached.north_up, north_down, light);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
+                    cached.light_q = light_q;
                 }
                 return false;
             }
@@ -373,23 +402,32 @@ impl TelescopePanel {
         ctx: &egui::Context,
         key: DiskKey,
         north_down: bool,
+        light: f32,
         north_up: RgbaImage,
     ) {
-        let color = finish_disk(key.body, &north_up, north_down);
+        let color = finish_disk(key.body, &north_up, north_down, light);
+        let light_q = light_quant(light);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_up = north_up;
             cached.north_down = north_down;
+            cached.light_q = light_q;
         } else {
             let texture = ctx.load_texture("telescope-disk", color, egui::TextureOptions::LINEAR);
             self.cache = Some(Cached {
                 key,
                 north_up,
                 north_down,
+                light_q,
                 texture,
             });
         }
+    }
+
+    fn disk_light(&self) -> f32 {
+        let result = self.optics.compute();
+        telescope_optics::disk_display_light(self.target, result.exit_pupil_mm)
     }
 
     fn paint_ocular(
@@ -406,6 +444,7 @@ impl TelescopePanel {
         minute: i64,
         observation: &Observation,
         system: Option<&MoonSystem>,
+        star_light: f32,
     ) {
         let painter = ui.painter().with_clip_rect(circle.square);
         painter.rect_filled(room, 0.0, egui::Color32::BLACK);
@@ -421,6 +460,7 @@ impl TelescopePanel {
         let mut stars = star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         let optics = self.optics.compute();
         stars.retain(|star| f64::from(star.mag) <= optics.limiting_mag);
+        stars.sort_by(|a, b| b.mag.total_cmp(&a.mag));
         let star_size = if self.target == Body::Moon { 2.2 } else { 1.0 };
         paint_telescope_stars(
             &painter,
@@ -430,6 +470,7 @@ impl TelescopePanel {
             &stars,
             star_size,
             optics,
+            star_light,
         );
 
         if let Some(cached) = self.cache.as_ref().filter(|cached| cached.key.body == self.target)
@@ -452,6 +493,8 @@ impl TelescopePanel {
             let sight = TelescopeSight {
                 limiting_mag: optics.limiting_mag,
                 light_gain: optics.light_gain,
+                brightness: star_light,
+                disk_light: telescope_optics::disk_display_light(self.target, optics.exit_pupil_mm),
             };
             for moon in &system.moons {
                 if moon.magnitude > optics.limiting_mag {
@@ -612,15 +655,14 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([side, side], &pixels)
 }
 
-fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+fn finish_disk(_body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    let light = if body == Body::Moon {
-        vision::NORMAL_MOON_LIGHT
-    } else {
-        vision::NORMAL_PLANET_LIGHT
-    };
     vision::scale_disk(&mut color, light);
     color
+}
+
+fn light_quant(light: f32) -> i32 {
+    (light * 200.0).round() as i32
 }
 
 fn capped_radius(body: Body, want_px: f64, max_side: i32) -> i32 {
@@ -702,11 +744,12 @@ fn paint_labels(
     let x = content.center().x;
     let y = content.bottom() - LABEL_H;
     let optics = format!(
-        "f/{}    ·    résolution {}″    ·    lumière ×{}    ·    {}×    ·    champ {}′",
+        "f/{}    ·    résolution {}″    ·    lumière ×{}    ·    {}×    ·    pupille {} mm    ·    champ {}′",
         fr_num(result.f_ratio, 1),
         fr_num(result.dawes_arcsec, 2),
         fr_num(result.light_gain, 0),
         fr_num(result.magnification, 0),
+        fr_num(result.exit_pupil_mm, 1),
         fr_num(result.true_fov_arcmin(), 1),
     );
     painter.text(
@@ -809,6 +852,7 @@ fn paint_telescope_stars(
     stars: &[star_catalog::ProjectedStar],
     size_scale: f32,
     optics: telescope_optics::OpticsResult,
+    star_light: f32,
 ) {
     if scale <= 0.0 || stars.is_empty() {
         return;
@@ -816,20 +860,34 @@ fn paint_telescope_stars(
     let scale = scale as f32;
     let size_scale = size_scale.max(0.25);
     for star in stars {
-        let Some((radius, alpha)) =
-            telescope_optics::star_style(star.mag, optics.light_gain, optics.limiting_mag)
-        else {
+        let Some((radius, alpha)) = telescope_optics::star_style(
+            star.mag,
+            optics.light_gain,
+            optics.limiting_mag,
+            star_light,
+        ) else {
             continue;
         };
         let radius = (radius * size_scale).max(0.45);
-        let mut color = star_catalog::color_for_bv(star.bv);
-        color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+        let color = star_catalog::color_for_bv(star.bv);
         let pos = center
             + egui::vec2(
                 sign * star.east_arcsec as f32 * scale,
                 sign * star.north_arcsec as f32 * scale,
             );
-        painter.circle_filled(pos, radius, color);
+        if star.mag <= telescope_optics::STAR_HALO_MAG {
+            let halo_alpha = ((f32::from(alpha) * 0.30).round() as u8).max(24);
+            painter.circle_filled(
+                pos,
+                radius * 2.35,
+                egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), halo_alpha),
+            );
+        }
+        painter.circle_filled(
+            pos,
+            radius,
+            egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
+        );
     }
 }
 

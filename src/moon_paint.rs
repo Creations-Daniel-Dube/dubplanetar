@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-19        *
+// * Dernières Modifications -->   2026-12-20        *
 // ***************************************************
 //! Dessin des satellites d'une planète, partagé par la fenêtre satellites et l'oculaire.
 
@@ -19,6 +19,10 @@ use crate::vision;
 pub struct TelescopeSight {
     pub limiting_mag: f64,
     pub light_gain: f64,
+    /// Facteur d'affichage, le même que pour les étoiles du champ.
+    pub brightness: f32,
+    /// Luminosité de surface des disques résolus, selon la pupille de sortie.
+    pub disk_light: f32,
 }
 
 /// 1 à la magnitude 5, 0 au-delà de 16. L'étirement en puissance garde
@@ -41,6 +45,7 @@ struct MoonTex {
     name: String,
     radius_px: i32,
     gain_q: i32,
+    light_q: i32,
     minute: i64,
     stamp: Option<(u64, u64)>,
     texture: egui::TextureHandle,
@@ -103,6 +108,7 @@ impl MoonPainter {
                 moon.magnitude as f32,
                 sight.light_gain,
                 sight.limiting_mag,
+                sight.brightness,
             ) else {
                 return;
             };
@@ -110,7 +116,15 @@ impl MoonPainter {
                 let gain = f64::from(alpha) / 255.0;
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
-                let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
+                let texture = self.moon_disk(
+                    ctx,
+                    moon,
+                    minute,
+                    radius_px,
+                    gain_q,
+                    gain,
+                    sight.disk_light,
+                );
                 let ppp_f = ppp as f32;
                 let size = texture.size();
                 let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
@@ -136,7 +150,15 @@ impl MoonPainter {
             if diameter_px >= 3.0 {
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
-                let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
+                let texture = self.moon_disk(
+                    ctx,
+                    moon,
+                    minute,
+                    radius_px,
+                    gain_q,
+                    gain,
+                    vision::NORMAL_PLANET_LIGHT,
+                );
                 let ppp_f = ppp as f32;
                 let size = texture.size();
                 let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
@@ -200,7 +222,9 @@ impl MoonPainter {
         radius_px: i32,
         gain_q: i32,
         gain: f64,
+        light: f32,
     ) -> egui::TextureHandle {
+        let light_q = (light * 200.0).round() as i32;
         let (stamp, map) = match moon.texture_stem {
             Some(stem) => self.moon_map(stem),
             None => (None, None),
@@ -209,6 +233,7 @@ impl MoonPainter {
             tex.name == moon.name
                 && tex.radius_px == radius_px
                 && tex.gain_q == gain_q
+                && tex.light_q == light_q
                 && tex.minute == minute
                 && tex.stamp == stamp
         }) {
@@ -234,11 +259,12 @@ impl MoonPainter {
             [tinted.width() as usize, tinted.height() as usize],
             tinted.as_raw(),
         );
-        vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+        vision::scale_disk(&mut color, light);
         if let Some(found) = self.textures.iter_mut().find(|tex| tex.name == moon.name) {
             found.texture.set(color, egui::TextureOptions::LINEAR);
             found.radius_px = radius_px;
             found.gain_q = gain_q;
+            found.light_q = light_q;
             found.minute = minute;
             found.stamp = stamp;
             return found.texture.clone();
@@ -252,6 +278,7 @@ impl MoonPainter {
             name: moon.name.to_owned(),
             radius_px,
             gain_q,
+            light_q,
             minute,
             stamp,
             texture: texture.clone(),

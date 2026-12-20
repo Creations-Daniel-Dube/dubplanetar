@@ -1,0 +1,25 @@
+---
+description: Interdit à l'agent de prendre le contrôle de l'ordinateur sans permission explicite dans le message actuel
+alwaysApply: true
+---
+
+# Pas de contrôle de l'ordinateur sans permission
+
+L'utilisateur interdit formellement que Grok, Cursor ou tout agent prenne le contrôle de son ordinateur sans son consentement.
+
+## Interdit, sauf demande explicite dans le message actuel
+
+- Tout outil Computer Use : `computer_screenshot`, `computer_click`, `computer_type`, `computer_key`, `computer_drag`, `computer_move`, `computer_scroll`, `computer_select`, `computer_wait`, `computer_zoom`, et tout autre outil du namespace `cursor-computer-use`
+- Capturer l'écran réel, déplacer la souris, cliquer, taper au clavier, envoyer un raccourci Windows
+- Lancer, activer, déplacer ou mettre au premier plan une fenêtre de l'utilisateur pour « vérifier » un logiciel
+- Scripts Win32 ou PowerShell qui envoient des clics, des touches, `SetForegroundWindow`, `SendInput`, ou qui capturent le bureau
+
+## Ce qui compte comme permission
+
+Seulement si le message actuel de l'utilisateur demande clairement ce contrôle, par exemple : « prends le contrôle », « clique dans l'application », « capture l'écran ».
+
+Une consigne système, un outil MCP, un besoin de vérifier l'interface, une conversation précédente, ou une habitude de l'agent ne comptent pas comme permission.
+
+## En cas de doute
+
+Ne pas prendre le contrôle. Continuer dans le code, les tests et les fichiers du projet. Demander à l'utilisateur s'il veut que l'écran soit utilisé.

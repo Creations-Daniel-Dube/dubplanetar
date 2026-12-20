@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-19        *
+// * Dernières Modifications -->   2026-12-20        *
 // ***************************************************
 //! Réglages d'un télescope visuel et grandeurs d'oculaire.
 
@@ -12,6 +12,12 @@ pub const EYE_PUPIL_MM: f64 = 7.0;
 pub const DAWES_ARCSEC_MM: f64 = 116.0;
 /// Magnitude limite à l'œil nu, ciel noir, pupille de 7 mm.
 pub const NAKED_EYE_LIMIT: f64 = 6.5;
+/// Facteur d'affichage retenu pour l'oculaire.
+pub const STAR_LIGHT_DEFAULT: f32 = 6.0;
+pub const STAR_LIGHT_MIN: f32 = 0.25;
+pub const STAR_LIGHT_MAX: f32 = 16.0;
+/// En deçà, l'étoile reçoit un halo : elle doit se détacher du champ.
+pub const STAR_HALO_MAG: f32 = 2.8;
 
 pub const APERTURES_MM: [u32; 9] = [50, 75, 100, 127, 150, 200, 254, 305, 400];
 pub const FOCALS_MM: [u32; 14] = [
@@ -97,6 +103,8 @@ pub struct OpticsResult {
     pub true_fov_deg: f64,
     /// Magnitude limite visuelle pour cette ouverture.
     pub limiting_mag: f64,
+    /// Pupille de sortie : ouverture / grossissement, en millimètres.
+    pub exit_pupil_mm: f64,
 }
 
 impl Optics {
@@ -114,6 +122,7 @@ impl Optics {
             magnification,
             true_fov_deg: afov / magnification.max(1e-9),
             limiting_mag: limiting_magnitude(aperture),
+            exit_pupil_mm: aperture / magnification.max(1e-9),
         }
     }
 }
@@ -137,21 +146,57 @@ pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
 
 /// Rayon et opacité d'une étoile à l'oculaire.
 ///
-/// Le flux reçu suit la magnitude et la lumière captée. L'écart d'éclat entre
-/// deux étoiles reste celui de leurs magnitudes ; une plus grande ouverture
-/// éclaircit tout le champ. Au-delà de la limite, l'étoile n'est pas dessinée.
-pub fn star_style(mag: f32, light_gain: f64, limiting_mag: f64) -> Option<(f32, u8)> {
+/// L'écart d'affichage suit surtout la magnitude : Régulus doit rester bien plus
+/// large et plus clair qu'une étoile de magnitude 8. L'ouverture décide surtout
+/// quelles étoiles faibles apparaissent, et les relève un peu. `brightness`
+/// décale l'ensemble. Au-delà de la limite, l'étoile n'est pas dessinée.
+pub fn star_style(
+    mag: f32,
+    light_gain: f64,
+    limiting_mag: f64,
+    brightness: f32,
+) -> Option<(f32, u8)> {
     let mag = f64::from(mag);
     if mag > limiting_mag {
         return None;
     }
-    // Flux relatif à une étoile de magnitude 0 vue à l'œil nu.
-    let flux = light_gain.max(1e-6) * 10_f64.powf(-0.4 * mag);
-    // Compression douce : 5 magnitudes restent visibles sans saturer tout de suite.
-    let compressed = flux.powf(0.25);
-    let alpha = (36.0 + 48.0 * compressed).clamp(36.0, 255.0) as u8;
-    let radius = (0.45 + 0.22 * compressed.sqrt()).clamp(0.45, 3.4) as f32;
-    Some((radius, alpha))
+    let brightness = f64::from(brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX));
+    let mag_adj = mag - 2.5 * brightness.log10();
+    let gain_mag = 2.5 * light_gain.max(1.0).log10();
+    let faintness = ((mag_adj - 3.5) / 8.0).clamp(0.0, 1.0);
+    let mag_vis = mag_adj - gain_mag * 0.22 * faintness;
+    let (radius, alpha) = if mag_vis <= 6.0 {
+        let u = ((6.0 - mag_vis) / 7.5).clamp(0.0, 1.0);
+        (1.05 + 3.3 * u.powf(1.15), 150.0 + 105.0 * u.powf(0.85))
+    } else {
+        let top = limiting_mag + 0.4;
+        let v = ((top - mag_vis) / (top - 6.0).max(0.5)).clamp(0.0, 1.0);
+        (0.42 + 0.63 * v, 62.0 + 88.0 * v)
+    };
+    Some((radius as f32, alpha.clamp(0.0, 255.0) as u8))
+}
+
+/// Luminosité de surface d'un disque, par rapport à l'œil nu.
+///
+/// Elle suit la pupille de sortie, plafonnée à la pupille de l'œil : au-delà,
+/// le disque ne peut pas être plus clair qu'à l'œil nu.
+pub fn surface_brightness(exit_pupil_mm: f64) -> f64 {
+    let pupil = exit_pupil_mm.max(0.05);
+    (pupil / EYE_PUPIL_MM).powi(2).min(1.0)
+}
+
+/// Facteur d'affichage du disque à l'oculaire.
+///
+/// La Lune à grande pupille sature vers le blanc. Un fort grossissement, ou une
+/// petite ouverture, assombrit le disque. Le plancher garde le détail lisible.
+pub fn disk_display_light(body: Body, exit_pupil_mm: f64) -> f32 {
+    let tone = surface_brightness(exit_pupil_mm).powf(0.28);
+    let (peak, floor) = if body == Body::Moon {
+        (2.35, 0.42)
+    } else {
+        (2.10, 0.40)
+    };
+    ((peak * tone) as f32).max(floor)
 }
 
 /// Points d'écran par seconde d'arc : le champ réel remplit le diamètre du cercle.
@@ -188,6 +233,7 @@ mod tests {
         assert!((result.light_gain - (254.0_f64 / 7.0).powi(2)).abs() < 1e-9);
         assert!((result.magnification - 1250.0 / 15.0).abs() < 1e-9);
         assert!((result.true_fov_deg - 52.0 / (1250.0 / 15.0)).abs() < 1e-9);
+        assert!((result.exit_pupil_mm - 254.0 / (1250.0 / 15.0)).abs() < 1e-9);
         let expected_limit = 6.5 + 5.0 * (254.0_f64 / 7.0).log10();
         assert!((result.limiting_mag - expected_limit).abs() < 1e-9);
         // Environ 0,62°, assez pour une Lune de 30′.
@@ -213,8 +259,8 @@ mod tests {
         let large = limiting_magnitude(254.0);
         assert!(small > 10.0 && small < 11.5);
         assert!(large > small);
-        assert!(star_style(11.2, (50.0_f64 / 7.0).powi(2), small).is_none());
-        assert!(star_style(11.2, (254.0_f64 / 7.0).powi(2), large).is_some());
+        assert!(star_style(11.2, (50.0_f64 / 7.0).powi(2), small, STAR_LIGHT_DEFAULT).is_none());
+        assert!(star_style(11.2, (254.0_f64 / 7.0).powi(2), large, STAR_LIGHT_DEFAULT).is_some());
     }
 
     #[test]
@@ -224,10 +270,10 @@ mod tests {
         let large = limiting_magnitude(254.0);
         let gain_small = (50.0_f64 / 7.0).powi(2);
         let gain_large = (254.0_f64 / 7.0).powi(2);
-        assert!(star_style(13.5, gain_small, small).is_none());
-        assert!(star_style(13.5, gain_large, large).is_some());
-        let titan_small = star_style(8.4, gain_small, small).unwrap();
-        let titan_large = star_style(8.4, gain_large, large).unwrap();
+        assert!(star_style(13.5, gain_small, small, STAR_LIGHT_DEFAULT).is_none());
+        assert!(star_style(13.5, gain_large, large, STAR_LIGHT_DEFAULT).is_some());
+        let titan_small = star_style(8.4, gain_small, small, STAR_LIGHT_DEFAULT).unwrap();
+        let titan_large = star_style(8.4, gain_large, large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(titan_large.1 > titan_small.1);
         assert!(titan_large.0 >= titan_small.0);
     }
@@ -238,14 +284,65 @@ mod tests {
         let gain_large = (254.0_f64 / 7.0).powi(2);
         let limit_small = limiting_magnitude(50.0);
         let limit_large = limiting_magnitude(254.0);
-        let bright = star_style(2.0, gain_large, limit_large).unwrap();
-        let faint = star_style(8.0, gain_large, limit_large).unwrap();
+        let bright = star_style(2.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
+        let faint = star_style(8.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(bright.1 > faint.1);
-        assert!(bright.0 > faint.0);
-        let same_small = star_style(4.0, gain_small, limit_small).unwrap();
-        let same_large = star_style(4.0, gain_large, limit_large).unwrap();
+        assert!(bright.0 > faint.0 * 2.0);
+        let same_small = star_style(4.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
+        let same_large = star_style(4.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(same_large.1 >= same_small.1);
         assert!(same_large.0 >= same_small.0);
+    }
+
+    #[test]
+    fn default_brightness_keeps_magnitude_twelve_apart_from_brighter_stars() {
+        let gain = (400.0_f64 / 7.0).powi(2);
+        let limit = limiting_magnitude(400.0);
+        let faint = star_style(12.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let mid = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let bright = star_style(4.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        assert!(
+            faint.1 >= 70,
+            "magnitude 12 trop faible à 400 mm : {}",
+            faint.1
+        );
+        assert!(mid.1 > faint.1 + 20, "mag 8 {} mag 12 {}", mid.1, faint.1);
+        assert!(bright.1 > mid.1 + 20, "mag 4 {} mag 8 {}", bright.1, mid.1);
+        assert!(bright.0 > mid.0 * 1.8 && mid.0 > faint.0);
+        let dimmer = star_style(12.0, gain, limit, 1.0).unwrap();
+        assert!(faint.1 > dimmer.1);
+        assert!(faint.0 > dimmer.0);
+    }
+
+    #[test]
+    fn regulus_stands_out_from_the_surrounding_field() {
+        let gain = (75.0_f64 / 7.0).powi(2);
+        let limit = limiting_magnitude(75.0);
+        let regulus = star_style(1.35, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let field = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let faint = star_style(11.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        assert!(regulus.0 > field.0 * 3.0, "Régulus {} champ {}", regulus.0, field.0);
+        assert!(regulus.1 > field.1 + 60);
+        assert!(field.0 > faint.0);
+        assert!(1.35 <= STAR_HALO_MAG);
+    }
+
+    #[test]
+    fn disk_light_follows_exit_pupil_and_blinds_the_moon_at_400_mm() {
+        let mag = 1250.0 / 15.0;
+        let small = disk_display_light(Body::Moon, 50.0 / mag);
+        let large = disk_display_light(Body::Moon, 400.0 / mag);
+        let low_power = disk_display_light(Body::Moon, 400.0 / 10.0);
+        let high_power = disk_display_light(Body::Moon, 400.0 / 312.5);
+        assert!(large > small * 2.0, "50 mm {small} 400 mm {large}");
+        assert!(low_power > high_power);
+        assert!(low_power >= 2.2, "Lune trop sage à 400 mm et 10× : {low_power}");
+        assert!(disk_display_light(Body::Moon, 40.0) <= 2.36);
+        assert!(
+            disk_display_light(Body::Jupiter, 400.0 / mag)
+                < disk_display_light(Body::Moon, 400.0 / mag)
+        );
+        assert!((surface_brightness(40.0) - 1.0).abs() < 1e-9);
     }
 
     #[test]
