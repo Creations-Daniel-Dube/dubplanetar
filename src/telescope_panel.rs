@@ -465,7 +465,7 @@ impl TelescopePanel {
                     ppp,
                     minute,
                     moon,
-                    true,
+                    false,
                     LABEL,
                 );
             }

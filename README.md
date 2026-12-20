@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.2.3**
+**Version 3.2.4**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -271,7 +271,7 @@ Sous **Soleil**, **Vues Télescopes** montre une planète ou la Lune comme dans 
 
 Ouverture et focale se choisissent séparément. Les cases **Nord vers le bas** et **Étoiles faibles** restent disponibles. Il n'y a pas de case **Axe du pôle** : cette vue ne dessine pas le trait bleu.
 
-**Au centre**, un cercle occupe toute la hauteur utile. C'est la fenêtre de vision. Son contour est opaque, rouge très foncé. Le diamètre du cercle représente le champ réel. L'objet est dessiné comme sur **Planètes à l'échelle** ou **Lune** (phase, carte, anneaux, lumière cendrée et relief lunaire s'il y a une carte), mais sa taille suit ce champ : à fort grossissement le disque peut déborder et se trouver coupé par le cercle ; à faible grossissement il est plus petit au centre. Mars, Jupiter, Saturne, Uranus et Neptune montrent aussi leurs satellites, comme dans la fenêtre satellites. Changer d'objet recentre le pointage.
+**Au centre**, un cercle occupe toute la hauteur utile. C'est la fenêtre de vision. Son contour est opaque, rouge très foncé. Le diamètre du cercle représente le champ réel. L'objet est dessiné comme sur **Planètes à l'échelle** ou **Lune** (phase, carte, anneaux, lumière cendrée et relief lunaire s'il y a une carte), mais sa taille suit ce champ : à fort grossissement le disque peut déborder et se trouver coupé par le cercle ; à faible grossissement il est plus petit au centre. Mars, Jupiter, Saturne, Uranus et Neptune montrent aussi leurs satellites, à leur place, sans leur nom. Changer d'objet recentre le pointage.
 
 Le fond montre les étoiles à la même échelle. Leur éclat suit la magnitude et l'ouverture : une étoile plus brillante reste plus brillante, et une plus grande ouverture éclaircit le champ. Une étoile plus faible que la magnitude limite du télescope n'est pas dessinée. Cette limite vaut `6,5 + 5 log10(ouverture / 7 mm)` : environ 10,8 pour 50 mm, environ 14,3 pour 254 mm. Le catalogue s'arrête à la magnitude 8, ou 12 si **Étoiles faibles** est cochée. Au-delà, le logiciel ne peut pas montrer d'étoiles même si le télescope les atteindrait.
 
@@ -616,7 +616,7 @@ Under **Soleil**, **Vues Télescopes** shows a planet or the Moon as in an eyepi
 
 **Header**: title, local date, then six lists. Defaults are aperture 254 mm, focal length 1250 mm, eyepiece 15 mm, apparent field 52°, no Barlow, and the Moon. Aperture choices are 50 to 400 mm. Focal lengths are common sold values from 400 to 3910 mm. Eyepieces run from 4 to 40 mm. Apparent fields are 40, 50, 52, 60, 68, 70, 82, and 100°. Options are none, or a 2×, 3×, or 5× Barlow. Objects are Mercury through Neptune, plus the Moon. Aperture and focal length are chosen separately. **Nord vers le bas** and **Étoiles faibles** stay available. There is no **Axe du pôle** checkbox: this view does not draw the blue axis.
 
-**In the centre**, a circle fills the useful height. It is the field of view, with an opaque very dark red rim. The circle diameter is the true field. The object is drawn as on **Planètes à l'échelle** or **Lune**, but its size follows that field: at high magnification the disk can overflow and be cut by the circle; at low magnification it sits smaller in the centre. Mars, Jupiter, Saturn, Uranus, and Neptune also show their moons. Changing the object recentres the pointing.
+**In the centre**, a circle fills the useful height. It is the field of view, with an opaque very dark red rim. The circle diameter is the true field. The object is drawn as on **Planètes à l'échelle** or **Lune**, but its size follows that field: at high magnification the disk can overflow and be cut by the circle; at low magnification it sits smaller in the centre. Mars, Jupiter, Saturn, Uranus, and Neptune also show their moons, in place, without names. Changing the object recentres the pointing.
 
 Stars use the same scale. Their brightness follows magnitude and aperture: a brighter star stays brighter, and a larger aperture brightens the field. A star fainter than the telescope's limiting magnitude is not drawn. That limit is `6.5 + 5 log10(aperture / 7 mm)`: about 10.8 for 50 mm, about 14.3 for 254 mm. The catalogue stops at magnitude 8, or 12 when **Étoiles faibles** is checked. Beyond that, the software cannot show stars even if the telescope would reach them.
 
