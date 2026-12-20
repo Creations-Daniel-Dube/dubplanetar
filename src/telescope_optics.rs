@@ -147,9 +147,9 @@ pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
 /// Rayon et opacité d'une étoile à l'oculaire.
 ///
 /// L'écart d'affichage suit surtout la magnitude : Régulus doit rester bien plus
-/// large et plus clair qu'une étoile de magnitude 8. L'ouverture décide surtout
-/// quelles étoiles faibles apparaissent, et les relève un peu. `brightness`
-/// décale l'ensemble. Au-delà de la limite, l'étoile n'est pas dessinée.
+/// large et plus clair qu'une étoile de magnitude 8. À 400 mm, l'étoile garde
+/// l'éclat choisi ; une ouverture plus petite l'assombrit. `brightness` décale
+/// l'ensemble. Au-delà de la limite, l'étoile n'est pas dessinée.
 pub fn star_style(
     mag: f32,
     light_gain: f64,
@@ -173,7 +173,17 @@ pub fn star_style(
         let v = ((top - mag_vis) / (top - 6.0).max(0.5)).clamp(0.0, 1.0);
         (0.42 + 0.63 * v, 62.0 + 88.0 * v)
     };
+    let tone = aperture_tone(light_gain);
+    let radius = radius * (0.78 + 0.22 * tone);
+    let alpha = alpha * (0.34 + 0.66 * tone);
     Some((radius as f32, alpha.clamp(0.0, 255.0) as u8))
+}
+
+/// 1 à 400 mm, plus bas sur une petite ouverture. Une étoile ponctuelle gagne
+/// de la lumière avec la surface collectrice.
+fn aperture_tone(light_gain: f64) -> f64 {
+    let aperture = EYE_PUPIL_MM * light_gain.max(1.0).sqrt();
+    (aperture / 400.0).clamp(0.125, 1.0).sqrt()
 }
 
 /// Luminosité de surface d'un disque, par rapport à l'œil nu.
@@ -181,22 +191,27 @@ pub fn star_style(
 /// Elle suit la pupille de sortie, plafonnée à la pupille de l'œil : au-delà,
 /// le disque ne peut pas être plus clair qu'à l'œil nu.
 pub fn surface_brightness(exit_pupil_mm: f64) -> f64 {
-    let pupil = exit_pupil_mm.max(0.05);
+    let pupil = exit_pupil_mm.max(0.004);
     (pupil / EYE_PUPIL_MM).powi(2).min(1.0)
+}
+
+/// Place la pupille de sortie sur une échelle logarithmique, de 0,008 mm à 7 mm.
+fn pupil_unit(exit_pupil_mm: f64) -> f64 {
+    let pupil = exit_pupil_mm.clamp(0.008, EYE_PUPIL_MM);
+    ((pupil / 0.008).ln() / (EYE_PUPIL_MM / 0.008).ln()).clamp(0.0, 1.0)
 }
 
 /// Facteur d'affichage du disque à l'oculaire.
 ///
-/// La Lune à grande pupille sature vers le blanc. Un fort grossissement, ou une
-/// petite ouverture, assombrit le disque. Le plancher garde le détail lisible.
-pub fn disk_display_light(body: Body, exit_pupil_mm: f64) -> f32 {
-    let tone = surface_brightness(exit_pupil_mm).powf(0.28);
-    let (peak, floor) = if body == Body::Moon {
-        (2.35, 0.42)
-    } else {
-        (2.10, 0.40)
-    };
-    ((peak * tone) as f32).max(floor)
+/// La magnitude fixe l'éclat de base : la Lune reste plus claire que Vénus, et
+/// Jupiter, vers −2, reste bien plus clair que ses satellites, vers +5. La
+/// pupille de sortie porte ensuite la luminosité de surface. À même
+/// grossissement, 400 mm reste nettement plus clair que 50 mm.
+pub fn disk_display_light(magnitude: f64, exit_pupil_mm: f64) -> f32 {
+    let flux = 10_f64.powf(-0.4 * magnitude);
+    let mag_tone = flux.powf(0.11).clamp(0.34, 2.55);
+    let reach = pupil_unit(exit_pupil_mm).powf(1.05);
+    (0.20 + 1.18 * mag_tone * reach) as f32
 }
 
 /// Points d'écran par seconde d'arc : le champ réel remplit le diamètre du cercle.
@@ -290,8 +305,22 @@ mod tests {
         assert!(bright.0 > faint.0 * 2.0);
         let same_small = star_style(4.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
         let same_large = star_style(4.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
-        assert!(same_large.1 >= same_small.1);
-        assert!(same_large.0 >= same_small.0);
+        assert!(same_large.1 > same_small.1 + 30, "50 mm {} 254 mm {}", same_small.1, same_large.1);
+        assert!(same_large.0 > same_small.0);
+        let bright_50 = star_style(2.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
+        let bright_400 = star_style(
+            2.0,
+            (400.0_f64 / 7.0).powi(2),
+            limiting_magnitude(400.0),
+            STAR_LIGHT_DEFAULT,
+        )
+        .unwrap();
+        assert!(
+            bright_400.1 > bright_50.1 + 40,
+            "étoile mag 2 : 50 mm {} 400 mm {}",
+            bright_50.1,
+            bright_400.1
+        );
     }
 
     #[test]
@@ -322,7 +351,7 @@ mod tests {
         let field = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         let faint = star_style(11.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         assert!(regulus.0 > field.0 * 3.0, "Régulus {} champ {}", regulus.0, field.0);
-        assert!(regulus.1 > field.1 + 60);
+        assert!(regulus.1 > field.1 + 45);
         assert!(field.0 > faint.0);
         assert!(1.35 <= STAR_HALO_MAG);
     }
@@ -330,19 +359,38 @@ mod tests {
     #[test]
     fn disk_light_follows_exit_pupil_and_blinds_the_moon_at_400_mm() {
         let mag = 1250.0 / 15.0;
-        let small = disk_display_light(Body::Moon, 50.0 / mag);
-        let large = disk_display_light(Body::Moon, 400.0 / mag);
-        let low_power = disk_display_light(Body::Moon, 400.0 / 10.0);
-        let high_power = disk_display_light(Body::Moon, 400.0 / 312.5);
-        assert!(large > small * 2.0, "50 mm {small} 400 mm {large}");
+        let small = disk_display_light(-12.7, 50.0 / mag);
+        let large = disk_display_light(-12.7, 400.0 / mag);
+        let low_power = disk_display_light(-12.7, 400.0 / 10.0);
+        let high_power = disk_display_light(-12.7, 400.0 / 312.5);
+        assert!(large > small * 1.35, "50 mm {small} 400 mm {large}");
         assert!(low_power > high_power);
         assert!(low_power >= 2.2, "Lune trop sage à 400 mm et 10× : {low_power}");
-        assert!(disk_display_light(Body::Moon, 40.0) <= 2.36);
-        assert!(
-            disk_display_light(Body::Jupiter, 400.0 / mag)
-                < disk_display_light(Body::Moon, 400.0 / mag)
-        );
+        assert!(disk_display_light(-12.7, 40.0) <= 3.4);
+        assert!(disk_display_light(-2.4, 400.0 / mag) < disk_display_light(-12.7, 400.0 / mag));
+        assert!(disk_display_light(-4.5, 400.0 / mag) > disk_display_light(-2.4, 400.0 / mag));
         assert!((surface_brightness(40.0) - 1.0).abs() < 1e-9);
+        // Même grossissement extrême que les vues de Vénus : 3500×.
+        let venus_50 = disk_display_light(-4.5, 50.0 / 3500.0);
+        let venus_400 = disk_display_light(-4.5, 400.0 / 3500.0);
+        assert!(
+            venus_400 > venus_50 * 2.0,
+            "Vénus 3500× : 50 mm {venus_50} 400 mm {venus_400}"
+        );
+        assert!(venus_50 < 0.55, "Vénus trop claire à 50 mm et 3500× : {venus_50}");
+        assert!(venus_400 > 0.75, "Vénus trop sombre à 400 mm et 3500× : {venus_400}");
+    }
+
+    #[test]
+    fn jupiter_stays_brighter_than_its_moons_at_small_exit_pupil() {
+        // 50 mm, 150× : pupille 0,33 mm. Jupiter vers −2,4, Io vers +5.
+        let pupil = 50.0 / 150.0;
+        let jupiter = disk_display_light(-2.4, pupil);
+        let neptune = disk_display_light(7.8, pupil);
+        assert!(jupiter >= 0.85, "Jupiter trop sombre : {jupiter}");
+        assert!(jupiter > neptune + 0.4, "Jupiter {jupiter} Neptune {neptune}");
+        let io = star_style(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
+        assert!(io.1 < 200, "Io ne doit pas saturer comme Jupiter");
     }
 
     #[test]

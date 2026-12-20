@@ -196,7 +196,8 @@ impl Panel for TelescopePanel {
         };
         let radius_px = capped_radius(self.target, want_radius, max_side);
         let minute = (jd * 1440.0).round() as i64;
-        let light = self.disk_light();
+        let magnitude = target_magnitude(self.target, jd, &app);
+        let light = self.disk_light(magnitude);
         let busy = self.sync(
             ui.ctx(),
             &app,
@@ -232,7 +233,7 @@ impl Panel for TelescopePanel {
             system.as_ref(),
             self.star_light,
         );
-        paint_labels(&painter, content, self.target, &app, &result);
+        paint_labels(&painter, content, self.target, &app, &result, magnitude);
         if busy && self.cache.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
@@ -425,9 +426,9 @@ impl TelescopePanel {
         }
     }
 
-    fn disk_light(&self) -> f32 {
+    fn disk_light(&self, magnitude: f64) -> f32 {
         let result = self.optics.compute();
-        telescope_optics::disk_display_light(self.target, result.exit_pupil_mm)
+        telescope_optics::disk_display_light(magnitude, result.exit_pupil_mm)
     }
 
     fn paint_ocular(
@@ -494,7 +495,7 @@ impl TelescopePanel {
                 limiting_mag: optics.limiting_mag,
                 light_gain: optics.light_gain,
                 brightness: star_light,
-                disk_light: telescope_optics::disk_display_light(self.target, optics.exit_pupil_mm),
+                exit_pupil_mm: optics.exit_pupil_mm,
             };
             for moon in &system.moons {
                 if moon.magnitude > optics.limiting_mag {
@@ -657,7 +658,7 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
 
 fn finish_disk(_body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    vision::scale_disk(&mut color, light);
+    vision::scale_disk_eyepiece(&mut color, light);
     color
 }
 
@@ -740,6 +741,7 @@ fn paint_labels(
     target: Body,
     app: &Appearance,
     result: &telescope_optics::OpticsResult,
+    magnitude: f64,
 ) {
     let x = content.center().x;
     let y = content.bottom() - LABEL_H;
@@ -749,7 +751,10 @@ fn paint_labels(
         fr_num(result.dawes_arcsec, 2),
         fr_num(result.light_gain, 0),
         fr_num(result.magnification, 0),
-        fr_num(result.exit_pupil_mm, 1),
+        fr_num(
+            result.exit_pupil_mm,
+            if result.exit_pupil_mm < 1.0 { 2 } else { 1 },
+        ),
         fr_num(result.true_fov_arcmin(), 1),
     );
     painter.text(
@@ -768,7 +773,13 @@ fn paint_labels(
     painter.text(
         egui::pos2(x, y + 22.0),
         egui::Align2::CENTER_TOP,
-        format!("{}    ·    {}    ·    {} %", target.name_fr(), diameter, percent),
+        format!(
+            "{}    ·    {}    ·    {} %    ·    mag {}",
+            target.name_fr(),
+            diameter,
+            percent,
+            fr_num(magnitude, 1)
+        ),
         egui::FontId::proportional(15.0),
         LABEL,
     );
@@ -889,6 +900,21 @@ fn paint_telescope_stars(
             egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
         );
     }
+}
+
+fn target_magnitude(body: Body, jd: f64, app: &Appearance) -> f64 {
+    let r_au = if body == Body::Moon {
+        1.0
+    } else {
+        ephemeris::heliocentric(body, jd).length()
+    };
+    crate::vision::visual_magnitude(
+        body,
+        r_au,
+        app.distance_au,
+        app.phase_angle_rad.to_degrees(),
+        app.sub_observer_lat_rad.to_degrees(),
+    )
 }
 
 fn fr_num(value: f64, digits: usize) -> String {

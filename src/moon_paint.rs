@@ -21,8 +21,8 @@ pub struct TelescopeSight {
     pub light_gain: f64,
     /// Facteur d'affichage, le même que pour les étoiles du champ.
     pub brightness: f32,
-    /// Luminosité de surface des disques résolus, selon la pupille de sortie.
-    pub disk_light: f32,
+    /// Pupille de sortie, pour la luminosité de surface des disques résolus.
+    pub exit_pupil_mm: f64,
 }
 
 /// 1 à la magnitude 5, 0 au-delà de 16. L'étirement en puissance garde
@@ -46,6 +46,7 @@ struct MoonTex {
     radius_px: i32,
     gain_q: i32,
     light_q: i32,
+    eyepiece: bool,
     minute: i64,
     stamp: Option<(u64, u64)>,
     texture: egui::TextureHandle,
@@ -116,6 +117,8 @@ impl MoonPainter {
                 let gain = f64::from(alpha) / 255.0;
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
+                let moon_light =
+                    telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm);
                 let texture = self.moon_disk(
                     ctx,
                     moon,
@@ -123,7 +126,8 @@ impl MoonPainter {
                     radius_px,
                     gain_q,
                     gain,
-                    sight.disk_light,
+                    moon_light,
+                    true,
                 );
                 let ppp_f = ppp as f32;
                 let size = texture.size();
@@ -136,9 +140,11 @@ impl MoonPainter {
                 );
             } else {
                 let [r, g, b] = moon.color;
+                // Un satellite de magnitude 5 reste un point, plus faible que le disque de Jupiter.
+                let alpha = ((f32::from(alpha) * 0.62).round() as u8).max(36);
                 painter.circle_filled(
                     at,
-                    star_radius,
+                    star_radius * 0.82,
                     egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
                 );
             }
@@ -158,6 +164,7 @@ impl MoonPainter {
                     gain_q,
                     gain,
                     vision::NORMAL_PLANET_LIGHT,
+                    false,
                 );
                 let ppp_f = ppp as f32;
                 let size = texture.size();
@@ -223,6 +230,7 @@ impl MoonPainter {
         gain_q: i32,
         gain: f64,
         light: f32,
+        eyepiece: bool,
     ) -> egui::TextureHandle {
         let light_q = (light * 200.0).round() as i32;
         let (stamp, map) = match moon.texture_stem {
@@ -234,6 +242,7 @@ impl MoonPainter {
                 && tex.radius_px == radius_px
                 && tex.gain_q == gain_q
                 && tex.light_q == light_q
+                && tex.eyepiece == eyepiece
                 && tex.minute == minute
                 && tex.stamp == stamp
         }) {
@@ -259,12 +268,17 @@ impl MoonPainter {
             [tinted.width() as usize, tinted.height() as usize],
             tinted.as_raw(),
         );
-        vision::scale_disk(&mut color, light);
+        if eyepiece {
+            vision::scale_disk_eyepiece(&mut color, light);
+        } else {
+            vision::scale_disk(&mut color, light);
+        }
         if let Some(found) = self.textures.iter_mut().find(|tex| tex.name == moon.name) {
             found.texture.set(color, egui::TextureOptions::LINEAR);
             found.radius_px = radius_px;
             found.gain_q = gain_q;
             found.light_q = light_q;
+            found.eyepiece = eyepiece;
             found.minute = minute;
             found.stamp = stamp;
             return found.texture.clone();
@@ -279,6 +293,7 @@ impl MoonPainter {
             radius_px,
             gain_q,
             light_q,
+            eyepiece,
             minute,
             stamp,
             texture: texture.clone(),
