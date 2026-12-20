@@ -117,8 +117,10 @@ impl MoonPainter {
                 let gain = f64::from(alpha) / 255.0;
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
-                let moon_light =
-                    telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm);
+                let moon_light = telescope_optics::disk_layer_gain(
+                    false,
+                    telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm),
+                );
                 let texture = self.moon_disk(
                     ctx,
                     moon,
@@ -268,11 +270,7 @@ impl MoonPainter {
             [tinted.width() as usize, tinted.height() as usize],
             tinted.as_raw(),
         );
-        if eyepiece {
-            vision::scale_disk_eyepiece(&mut color, light);
-        } else {
-            vision::scale_disk(&mut color, light);
-        }
+        vision::scale_disk(&mut color, light);
         if let Some(found) = self.textures.iter_mut().find(|tex| tex.name == moon.name) {
             found.texture.set(color, egui::TextureOptions::LINEAR);
             found.radius_px = radius_px;

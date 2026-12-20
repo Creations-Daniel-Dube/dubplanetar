@@ -76,16 +76,10 @@ pub const NORMAL_MOON_LIGHT: f32 = 1.48;
 
 /// Multiplie la lumière des pixels visibles. L'alpha reste.
 pub fn scale_disk(image: &mut egui::ColorImage, factor: f32) {
-    paint_disk_light(image, factor, false);
+    paint_disk_light(image, factor);
 }
 
-/// Oculaire : sous 1 le disque s'assombrit ; au-delà, il monte vers le blanc
-/// sans que deux facteurs voisins finissent tous deux saturés.
-pub fn scale_disk_eyepiece(image: &mut egui::ColorImage, factor: f32) {
-    paint_disk_light(image, factor, true);
-}
-
-fn paint_disk_light(image: &mut egui::ColorImage, factor: f32, eyepiece: bool) {
+fn paint_disk_light(image: &mut egui::ColorImage, factor: f32) {
     if (factor - 1.0).abs() < 1e-4 {
         return;
     }
@@ -95,22 +89,16 @@ fn paint_disk_light(image: &mut egui::ColorImage, factor: f32, eyepiece: bool) {
         }
         let (r, g, b) = unmultiplied_rgb(*px);
         *px = egui::Color32::from_rgba_unmultiplied(
-            channel_light(r, factor, eyepiece),
-            channel_light(g, factor, eyepiece),
-            channel_light(b, factor, eyepiece),
+            channel_light(r, factor),
+            channel_light(g, factor),
+            channel_light(b, factor),
             px.a(),
         );
     }
 }
 
-fn channel_light(channel: f32, factor: f32, eyepiece: bool) -> u8 {
-    let lit = if eyepiece && factor > 1.0 {
-        let lift = 1.0 - (-0.95 * (factor - 1.0)).exp();
-        channel + (1.0 - channel) * lift
-    } else {
-        channel * factor
-    };
-    (lit * 255.0).round().clamp(0.0, 255.0) as u8
+fn channel_light(channel: f32, factor: f32) -> u8 {
+    (channel * factor * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Copie le raster, avec rotation de 180° si le Nord est vers le bas.
@@ -192,17 +180,6 @@ mod tests {
         assert_eq!(image.pixels[1].r(), 132);
         assert_eq!(image.pixels[1].g(), 106);
         assert_eq!(image.pixels[1].b(), 53);
-    }
-
-    #[test]
-    fn eyepiece_scale_dims_a_small_factor_and_lifts_a_large_one() {
-        let mut dim = egui::ColorImage::filled([1, 1], egui::Color32::from_rgb(180, 180, 180));
-        let mut bright = dim.clone();
-        scale_disk_eyepiece(&mut dim, 0.40);
-        scale_disk_eyepiece(&mut bright, 2.40);
-        assert!(dim.pixels[0].r() < 90, "petit facteur {}", dim.pixels[0].r());
-        assert!(bright.pixels[0].r() > 220, "grand facteur {}", bright.pixels[0].r());
-        assert!(bright.pixels[0].r() > dim.pixels[0].r() + 80);
     }
 
     #[test]

@@ -214,6 +214,30 @@ pub fn disk_display_light(magnitude: f64, exit_pupil_mm: f64) -> f32 {
     (0.20 + 1.18 * mag_tone * reach) as f32
 }
 
+/// Gain appliqué à l'image du disque.
+///
+/// La Lune garde ses mers et son relief : son gain reste dans une plage où la
+/// carte ne part pas au blanc. Les planètes suivent l'éclat calculé tant que
+/// le disque reste lisible.
+pub fn disk_layer_gain(moon: bool, light: f32) -> f32 {
+    if moon {
+        (0.46 + 0.28 * light).clamp(0.42, 1.32)
+    } else {
+        light.clamp(0.18, 1.38)
+    }
+}
+
+/// Force du halo de la Lune, de 0 à 1.
+///
+/// Elle suit la magnitude du moment : un croissant reste presque sans halo,
+/// la pleine Lune en a un large. La pupille de sortie module encore l'éclat.
+pub fn moon_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
+    let flux = 10_f64.powf(-0.4 * (magnitude + 12.7)).clamp(0.0, 1.35);
+    let glare = flux.powf(0.62);
+    let pupil = (exit_pupil_mm / EYE_PUPIL_MM).clamp(0.04, 1.0).powf(0.35);
+    (glare * (0.42 + 0.58 * pupil)).clamp(0.0, 1.0) as f32
+}
+
 /// Points d'écran par seconde d'arc : le champ réel remplit le diamètre du cercle.
 pub fn px_per_arcsec(circle_diameter_pts: f64, true_fov_arcsec: f64) -> f64 {
     if true_fov_arcsec <= 1e-9 {
@@ -379,6 +403,19 @@ mod tests {
         );
         assert!(venus_50 < 0.55, "Vénus trop claire à 50 mm et 3500× : {venus_50}");
         assert!(venus_400 > 0.75, "Vénus trop sombre à 400 mm et 3500× : {venus_400}");
+        let moon_50 = disk_display_light(-11.9, 50.0 / (3910.0 / 40.0));
+        let moon_400 = disk_display_light(-11.9, 400.0 / (3910.0 / 40.0));
+        let gain_50 = disk_layer_gain(true, moon_50);
+        let gain_400 = disk_layer_gain(true, moon_400);
+        assert!(gain_50 <= 1.32 && gain_400 <= 1.32);
+        assert!(gain_400 > gain_50 + 0.15, "Lune 50 mm {gain_50} 400 mm {gain_400}");
+        let full = moon_halo_strength(-12.6, 5.1);
+        let crescent = moon_halo_strength(-7.2, 5.1);
+        let full_small = moon_halo_strength(-12.6, 0.6);
+        assert!(full > crescent * 8.0, "pleine {full} croissant {crescent}");
+        assert!(crescent < 0.08, "croissant trop lumineux : {crescent}");
+        assert!(full > 0.70 && full < 0.98, "pleine Lune {full}");
+        assert!(full > full_small, "400 mm {full} 50 mm {full_small}");
     }
 
     #[test]
