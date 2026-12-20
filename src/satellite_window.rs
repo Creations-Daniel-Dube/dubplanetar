@@ -6,13 +6,13 @@
 
 use std::sync::Arc;
 
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 
 use crate::bodies::{self, Body};
-use crate::disk::{self, DiskInput};
 use crate::ephemeris::{self, Appearance};
+use crate::moon_paint::{self, MoonPainter};
 use crate::raster_pump::{DiskJob, RasterPump};
-use crate::satellites::{self, MAG_LIMIT, MoonSystem, Satellite};
+use crate::satellites::{self, MoonSystem, Satellite};
 use crate::star_catalog;
 use crate::state::{self, Observation, Viewpoint};
 use crate::view_keys;
@@ -35,28 +35,12 @@ pub struct SatelliteWindow {
     map_body: Option<Body>,
     map_stamp: Option<(u64, u64)>,
     map: Option<Arc<RgbaImage>>,
-    moon_maps: Vec<MoonMap>,
-    moon_tex: Vec<MoonTex>,
+    moons: MoonPainter,
     close_request: bool,
     /// Disposition forcée (éphémérides SIM) : pos une fois, taille/id tant que ouvert.
     sim_place_pos: Option<egui::Pos2>,
     sim_size: Option<egui::Vec2>,
     sim_gen: Option<u64>,
-}
-
-struct MoonMap {
-    stem: &'static str,
-    stamp: Option<(u64, u64)>,
-    image: Option<Arc<RgbaImage>>,
-}
-
-struct MoonTex {
-    name: String,
-    radius_px: i32,
-    gain_q: i32,
-    minute: i64,
-    stamp: Option<(u64, u64)>,
-    texture: egui::TextureHandle,
 }
 
 #[derive(Clone, PartialEq)]
@@ -93,8 +77,7 @@ impl SatelliteWindow {
             map_body: None,
             map_stamp: None,
             map: None,
-            moon_maps: Vec::new(),
-            moon_tex: Vec::new(),
+            moons: MoonPainter::new(),
             close_request: false,
             sim_place_pos: None,
             sim_size: None,
@@ -303,13 +286,13 @@ impl SatelliteWindow {
         }
         for moon in &system.moons {
             if let Some(shadow) = moon.shadow {
-                paint_shadow(&painter, center, sign, scale, &shadow);
+                MoonPainter::paint_shadow(&painter, center, sign, scale, &shadow);
             }
         }
         let moons: Vec<Satellite> = system.moons.clone();
         let show_names = self.show_moon_names;
         for moon in &moons {
-            self.paint_moon(
+            self.moons.paint_moon(
                 &painter,
                 ui.ctx(),
                 center,
@@ -447,22 +430,12 @@ fn quantize_radius(radius_px: f64) -> i32 {
     (radius_px / step).round().max(1.0) as i32 * step as i32
 }
 
-/// 1 à la magnitude 5, 0 au-delà de 16. L'étirement en puissance garde
-/// Ganymède clair et un satellite de magnitude 15 à peine visible.
-pub(crate) fn point_gain(magnitude: f64) -> f64 {
-    if magnitude > MAG_LIMIT {
-        return 0.0;
-    }
-    let flux = 10_f64.powf(-0.4 * (magnitude - 5.0));
-    flux.powf(0.3).clamp(0.0, 1.0)
-}
-
 fn disk_gain(planet_mag: f64, diameter_arcsec: f64, px_per_arcsec: f64) -> f64 {
     let radius = (diameter_arcsec * 0.5).max(0.05);
     let area = std::f64::consts::PI * radius * radius;
     let pixel = (1.0 / px_per_arcsec.max(1e-4)).powi(2);
     let per_pixel = planet_mag + 2.5 * area.log10() - 2.5 * pixel.log10();
-    point_gain(per_pixel).clamp(0.32, 1.0)
+    moon_paint::point_gain(per_pixel).clamp(0.32, 1.0)
 }
 
 fn colorize(src: &RgbaImage, gain: f64, north_down: bool) -> egui::ColorImage {
@@ -497,200 +470,6 @@ fn flip_180(src: &RgbaImage) -> RgbaImage {
         }
     }
     dst
-}
-
-fn paint_shadow(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    sign: f32,
-    scale: f64,
-    shadow: &crate::satellites::Shadow,
-) {
-    let diameter = shadow.diameter_arcsec * scale;
-    if diameter < 1.2 {
-        return;
-    }
-    let at = place(center, sign, scale, shadow.east_arcsec, shadow.north_arcsec);
-    painter.circle_filled(
-        at,
-        (diameter as f32 * 0.5).max(1.2),
-        egui::Color32::from_black_alpha(170),
-    );
-}
-
-impl SatelliteWindow {
-    fn paint_moon(
-        &mut self,
-        painter: &egui::Painter,
-        ctx: &egui::Context,
-        center: egui::Pos2,
-        sign: f32,
-        scale: f64,
-        ppp: f64,
-        minute: i64,
-        moon: &Satellite,
-        show_name: bool,
-        label_color: egui::Color32,
-    ) {
-        let gain = point_gain(moon.magnitude);
-        if moon.hidden || gain <= 0.0 {
-            return;
-        }
-        let at = place(center, sign, scale, moon.east_arcsec, moon.north_arcsec);
-        let diameter_px = moon.diameter_arcsec * scale * ppp;
-        if diameter_px >= 3.0 {
-            let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
-            let gain_q = (gain * 40.0).round() as i32;
-            let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
-            let ppp_f = ppp as f32;
-            let size = texture.size();
-            let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
-            painter.image(
-                texture.id(),
-                egui::Rect::from_center_size(at, display),
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-        } else {
-            let radius = 1.7 + 1.3 * gain as f32;
-            painter.circle_filled(at, radius, tint(moon.color, gain));
-        }
-        if !show_name {
-            return;
-        }
-        let offset = at - center;
-        let label_at = if offset.length() < 8.0 {
-            at + egui::vec2(10.0, -8.0)
-        } else {
-            at + offset.normalized() * 12.0
-        };
-        painter.text(
-            label_at,
-            egui::Align2::LEFT_CENTER,
-            moon.name,
-            egui::FontId::proportional(12.0),
-            label_color,
-        );
-    }
-
-    fn moon_map(&mut self, stem: &'static str) -> (Option<(u64, u64)>, Option<Arc<RgbaImage>>) {
-        let stamp = bodies::texture_stamp_stem(stem);
-        if let Some(found) = self.moon_maps.iter().find(|m| m.stem == stem) {
-            if found.stamp == stamp {
-                return (found.stamp, found.image.clone());
-            }
-        }
-        let image = stamp
-            .and_then(|_| bodies::load_texture_stem(stem))
-            .map(Arc::new);
-        if let Some(found) = self.moon_maps.iter_mut().find(|m| m.stem == stem) {
-            found.stamp = stamp;
-            found.image = image.clone();
-        } else {
-            self.moon_maps.push(MoonMap {
-                stem,
-                stamp,
-                image: image.clone(),
-            });
-        }
-        (stamp, image)
-    }
-
-    fn moon_disk(
-        &mut self,
-        ctx: &egui::Context,
-        moon: &Satellite,
-        minute: i64,
-        radius_px: i32,
-        gain_q: i32,
-        gain: f64,
-    ) -> egui::TextureHandle {
-        let (stamp, map) = match moon.texture_stem {
-            Some(stem) => self.moon_map(stem),
-            None => (None, None),
-        };
-        if let Some(found) = self.moon_tex.iter().find(|tex| {
-            tex.name == moon.name
-                && tex.radius_px == radius_px
-                && tex.gain_q == gain_q
-                && tex.minute == minute
-                && tex.stamp == stamp
-        }) {
-            return found.texture.clone();
-        }
-        let image = disk::render_disk(
-            &DiskInput {
-                orientation: &moon.orientation,
-                flattening: 0.0,
-                albedo: moon.color,
-                texture: map.as_deref(),
-                lon_offset_turns: 0.0,
-                bump: None,
-                rings: &[],
-                draw_axis: false,
-                look: disk::look_airless(),
-            },
-            f64::from(radius_px),
-            96,
-        );
-        let tinted = tint_disk(&image, gain);
-        let mut color = egui::ColorImage::from_rgba_unmultiplied(
-            [tinted.width() as usize, tinted.height() as usize],
-            tinted.as_raw(),
-        );
-        vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
-        if let Some(found) = self.moon_tex.iter_mut().find(|tex| tex.name == moon.name) {
-            found.texture.set(color, egui::TextureOptions::LINEAR);
-            found.radius_px = radius_px;
-            found.gain_q = gain_q;
-            found.minute = minute;
-            found.stamp = stamp;
-            return found.texture.clone();
-        }
-        let texture = ctx.load_texture(
-            format!("sat-{}", moon.name),
-            color,
-            egui::TextureOptions::LINEAR,
-        );
-        self.moon_tex.push(        MoonTex {
-            name: moon.name.to_owned(),
-            radius_px,
-            gain_q,
-            minute,
-            stamp,
-            texture: texture.clone(),
-        });
-        texture
-    }
-}
-
-fn tint_disk(src: &RgbaImage, gain: f64) -> RgbaImage {
-    let mut dst = src.clone();
-    for px in dst.pixels_mut() {
-        if px[3] == 0 {
-            continue;
-        }
-        *px = Rgba([
-            (f64::from(px[0]) * gain).round().clamp(0.0, 255.0) as u8,
-            (f64::from(px[1]) * gain).round().clamp(0.0, 255.0) as u8,
-            (f64::from(px[2]) * gain).round().clamp(0.0, 255.0) as u8,
-            px[3],
-        ]);
-    }
-    dst
-}
-
-fn tint(color: [u8; 3], gain: f64) -> egui::Color32 {
-    let ch = |c: u8| (f64::from(c) * gain).round().clamp(0.0, 255.0) as u8;
-    egui::Color32::from_rgb(ch(color[0]), ch(color[1]), ch(color[2]))
-}
-
-fn place(center: egui::Pos2, sign: f32, scale: f64, east: f64, north: f64) -> egui::Pos2 {
-    center
-        + egui::vec2(
-            sign * east as f32 * scale as f32,
-            sign * north as f32 * scale as f32,
-        )
 }
 
 fn paint_scale(painter: &egui::Painter, sky: egui::Rect, px_per_arcsec: f64, color: egui::Color32) {

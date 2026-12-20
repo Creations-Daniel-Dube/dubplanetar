@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.1.7**
+**Version 3.2.3**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -16,7 +16,8 @@ On peut en outre :
 - suivre les **aurores boréales** (Kp, vent solaire, prévisions NOAA / GFZ) pour la position IP de l'ordinateur ;
 - régler la **position de l'observateur** (géolocalisation IP, carte, ou coordonnées saisies) ;
 - **grossir** la Lune et le Soleil à la molette (et les déplacer en glissant), puis revenir à la taille d'ouverture avec **Grossissement par défaut** ;
-- choisir un **filtre solaire** (lumière visible, Hydrogène Alpha, Corona Hole, Magnétosphère) sur l'onglet Soleil.
+- choisir un **filtre solaire** (lumière visible, Hydrogène Alpha, Corona Hole, Magnétosphère) sur l'onglet Soleil ;
+- regarder une planète ou la Lune dans une **vue télescope**, avec ouverture, focale, oculaire et Barlow, à la taille du champ réel.
 
 Le dépôt GitHub : [Creations-Daniel-Dube/dubplanetar](https://github.com/Creations-Daniel-Dube/dubplanetar)
 
@@ -34,7 +35,7 @@ La **position observateur** apparaît en bas du menu. Au lancement, le logiciel 
 
 ### Menu (colonne de gauche)
 
-Sept entrées mènent aux parties du logiciel :
+Les entrées du menu mènent aux parties du logiciel. **Vues Télescopes** est indenté sous **Soleil**.
 
 | Bouton | Rôle |
 |--------|------|
@@ -43,12 +44,13 @@ Sept entrées mènent aux parties du logiciel :
 | **Planètes à l'échelle** | Mercure à Neptune sur une même échelle en secondes d'arc. |
 | **Lune** | La Lune seule, en grand sur tout l'écran, avec le fond d'étoiles. |
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
+| **Vues Télescopes** | Vue à l'oculaire d'une planète ou de la Lune, selon le télescope choisi. |
 | **Éphémérides** | Tables de 365 jours, visibles depuis vos coordonnées. |
 | **Aurores Boréales** | Conditions et prévisions d'aurores pour le site IP. |
 
 Sous ces boutons, le **?** rouge ouvre le [manuel illustré](https://creations-daniel-dube.github.io/dubplanetar/documentation/) dans le navigateur. Il faut une connexion Internet.
 
-La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle** et **Lune** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
+La **date**, l'**heure** et l'**animation** se règlent dans le bandeau en bas des écrans **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, **Lune** et **Vues Télescopes** (pas d'onglet dédié). L'onglet **Éphémérides** reprend la même horloge pour sa fenêtre de 365 jours.
 
 En bas du menu, **Position observateur** affiche la ville (ou « Position manuelle ») et les coordonnées. **Modifier…** ouvre la fenêtre **Emplacement**.
 
@@ -65,7 +67,7 @@ Les disques restent éclairés pour montrer le détail : phase, cartes, relief. 
 
 ### Date, heure et animation
 
-Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle** et **Lune**. Tout ce que vous réglez ici s'applique en même temps à ces vues, et sert aussi de point de départ aux tables de l'onglet **Éphémérides** (fenêtre de 365 jours). L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur. **Aurores Boréales** n'utilise pas cette horloge.
+Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, **Lune** et **Vues Télescopes**. Tout ce que vous réglez ici s'applique en même temps à ces vues, et sert aussi de point de départ aux tables de l'onglet **Éphémérides** (fenêtre de 365 jours). L'onglet **Soleil** ne la suit pas : il reste à la date et à l'heure actuelles de l'ordinateur. **Aurores Boréales** n'utilise pas cette horloge.
 
 **À droite — Date**
 
@@ -252,6 +254,41 @@ Avec un filtre autre que **Lumière visible**, **Vu depuis** est désactivé : l
 
 Si le réseau manque, la dernière image enregistrée est réaffichée. Sans aucune image en réserve, un disque uni de secours prend la place, à la même échelle.
 
+### Vues Télescopes
+
+Sous **Soleil**, **Vues Télescopes** montre une planète ou la Lune comme dans l'oculaire, vue depuis la Terre. L'écran suit l'horloge commune : à l'ouverture, la date est celle du logiciel, puis le bandeau du bas continue de s'appliquer.
+
+**En-tête** : titre, date locale, puis six listes.
+
+| Liste | Valeurs | Défaut |
+|-------|---------|--------|
+| **Ouverture** | 50, 75, 100, 127, 150, 200, 254, 305, 400 mm | 254 mm |
+| **Focale** | 400, 500, 650, 750, 900, 1000, 1200, 1250, 1500, 1800, 2032, 2350, 2800, 3910 mm | 1250 mm |
+| **Oculaire** | 4, 6, 8, 10, 12, 15, 20, 25, 32, 40 mm | 15 mm |
+| **Champ** | 40, 50, 52, 60, 68, 70, 82, 100° | 52° |
+| **Option** | Aucun, Barlow 2x, Barlow 3x, Barlow 5x | Aucun |
+| **Objet** | Mercure, Vénus, Mars, Jupiter, Saturne, Uranus, Neptune, Lune | Lune |
+
+Ouverture et focale se choisissent séparément. Les cases **Nord vers le bas** et **Étoiles faibles** restent disponibles. Il n'y a pas de case **Axe du pôle** : cette vue ne dessine pas le trait bleu.
+
+**Au centre**, un cercle occupe toute la hauteur utile. C'est la fenêtre de vision. Son contour est opaque, rouge très foncé. Le diamètre du cercle représente le champ réel. L'objet est dessiné comme sur **Planètes à l'échelle** ou **Lune** (phase, carte, anneaux, lumière cendrée et relief lunaire s'il y a une carte), mais sa taille suit ce champ : à fort grossissement le disque peut déborder et se trouver coupé par le cercle ; à faible grossissement il est plus petit au centre. Mars, Jupiter, Saturne, Uranus et Neptune montrent aussi leurs satellites, comme dans la fenêtre satellites. Changer d'objet recentre le pointage.
+
+Le fond montre les étoiles à la même échelle. Leur éclat suit la magnitude et l'ouverture : une étoile plus brillante reste plus brillante, et une plus grande ouverture éclaircit le champ. Une étoile plus faible que la magnitude limite du télescope n'est pas dessinée. Cette limite vaut `6,5 + 5 log10(ouverture / 7 mm)` : environ 10,8 pour 50 mm, environ 14,3 pour 254 mm. Le catalogue s'arrête à la magnitude 8, ou 12 si **Étoiles faibles** est cochée. Au-delà, le logiciel ne peut pas montrer d'étoiles même si le télescope les atteindrait.
+
+**W** / **S** / **A** / **D** déplacent le télescope : W vers le haut, S vers le bas, A vers la gauche, D vers la droite. Le ciel glisse dans l'autre sens. Le déplacement est plus rapide à faible grossissement, plus lent à fort grossissement. Le glisser fait le même déplacement. Ces touches ne changent pas le grossissement : celui-ci vient seulement des listes.
+
+**Sous le cercle**, recalculé à chaque changement de liste :
+
+- rapport **f/D** (focale / ouverture) ;
+- **résolution** de Dawes, `116 / ouverture`, en secondes d'arc ;
+- **lumière** captée par rapport à un œil nu de pupille 7 mm, `(ouverture / 7)²` ;
+- **grossissement** `(focale / oculaire) × Barlow` ;
+- **champ réel** `champ de l'oculaire / grossissement`, en degrés et en minutes d'arc ;
+- **limite de magnitude** du télescope ;
+- nom de l'objet, diamètre apparent, pourcentage éclairé.
+
+Avec les réglages d'ouverture (254 mm, 1250 mm, oculaire 15 mm, champ 52°, sans Barlow), le grossissement est d'environ 83× et le champ réel d'environ 37′. Une Lune d'environ 30′ remplit alors presque le cercle.
+
 ### Éphémérides
 
 Tables sur **365 jours** à partir de l'horloge commune, pour les événements **visibles depuis vos coordonnées**. L'en-tête reprend Date / Heure / Minute / **Maintenant**. Recalcul au premier accès, si le **jour** change, ou si la position observateur change. Changer seulement l'heure ou la minute ne relance pas le calcul. Pendant une popup d'événement, le jour d'origine des tables reste figé.
@@ -320,6 +357,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 - Les prévisions d'aurores dépendent des flux NOAA / GFZ du moment ; une coupure réseau laisse les dernières valeurs, ou un écran d'attente.
 - L'éclairage du relief lunaire accentue les pentes ; il ne calcule pas les ombres profondes dans les cratères.
 - Le grossissement de la Lune et du Soleil ne descend pas sous la taille d'ouverture. Très poussé, il adoucit l'image : il n'ajoute pas de détails absents de la carte lunaire ou de la photo SDO.
+- **Vues Télescopes** reprend le dessin actuel des disques, mis à l'échelle du champ réel. La limite de magnitude et l'éclat des étoiles suivent l'ouverture. Ce n'est pas encore une image d'oculaire avec turbulence ou diffraction. Le catalogue d'étoiles s'arrête à la magnitude 12.
 - Calculs pensés pour les usages amateurs (années −100 à 2500) ; ce n'est pas un outil professionnel de mission spatiale.
 
 ### Aide rapide
@@ -331,12 +369,13 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 5. Ouvrez **Planètes à l'échelle** pour comparer les tailles et phases.
 6. Ouvrez **Lune** pour le détail lunaire et le fond d'étoiles.
 7. Ouvrez **Soleil** pour le disque du moment ; choisissez un **Filtre** si besoin.
-8. Ouvrez **Éphémérides** et cliquez une date pour animer l'événement.
-9. Ouvrez **Aurores Boréales** pour Kp, vent solaire et prévisions du site IP.
-10. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
-11. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
-12. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Suivi Satellites (Terre)**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas.
-13. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
+8. Sous **Soleil**, ouvrez **Vues Télescopes** : choisissez l'objet et les réglages, puis déplacez le pointage avec **W** / **S** / **A** / **D**.
+9. Ouvrez **Éphémérides** et cliquez une date pour animer l'événement.
+10. Ouvrez **Aurores Boréales** pour Kp, vent solaire et prévisions du site IP.
+11. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
+12. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
+13. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Suivi Satellites (Terre)**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas. Sur **Vues Télescopes**, **W** / **S** / **A** / **D** déplacent seulement le pointage.
+14. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
 
 ---
 
@@ -348,9 +387,11 @@ Open **dubPlanetar**. The window has a left-hand menu and a main sky view. On fi
 
 **Position observateur** (*observer site*) sits at the bottom of the menu. At launch the app tries IP geolocation (cached under `%LOCALAPPDATA%/dubPlanetar/`, valid 7 days). That site is used for **Éphémérides** tables, the topocentric star field on **Lune**, and other site-based calculations. **Aurores Boréales** always uses the computer's IP location, even if you typed coordinates by hand.
 
-You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, and pick a **solar filter** on the Soleil tab. **Grossissement par défaut** restores the opening framing.
+You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, pick a **solar filter** on the Soleil tab, and open **Vues Télescopes** for an eyepiece view of a planet or the Moon. **Grossissement par défaut** restores the opening framing.
 
 ### Left menu
+
+**Vues Télescopes** is indented under **Soleil**.
 
 | Button | Purpose |
 |--------|---------|
@@ -359,12 +400,13 @@ You can browse the **Solar System** in 3D, follow the satellites on **Suivi Sate
 | **Planètes à l'échelle** | Mercury through Neptune on one arcsecond scale. |
 | **Lune** | The Moon alone, large on screen, with the star field. |
 | **Soleil** | The Sun right now, on the computer's clock. |
+| **Vues Télescopes** | Eyepiece view of a planet or the Moon, for the chosen telescope. |
 | **Éphémérides** | 365-day tables of events visible from your site. |
 | **Aurores Boréales** | Aurora conditions and forecasts for the IP site. |
 
 Below those buttons, the red **?** opens the [illustrated manual](https://creations-daniel-dube.github.io/dubplanetar/documentation/) in the browser. This needs an Internet connection.
 
-**Date**, **time**, and **animation** live in the bottom bar on **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, and **Lune**. **Éphémérides** uses the same clock as the start of its 365-day window.
+**Date**, **time**, and **animation** live in the bottom bar on **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, **Lune**, and **Vues Télescopes**. **Éphémérides** uses the same clock as the start of its 365-day window.
 
 At the bottom of the menu, **Position observateur** shows the city (or “Position manuelle”) and the coordinates. **Modifier…** opens **Emplacement**.
 
@@ -381,7 +423,7 @@ Disks stay lit so phase, maps, and relief remain visible. Planets are clearly br
 
 ### Date, time, and animation
 
-The bottom bar is the **shared clock** for **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, and **Lune**. Whatever you set here applies at once to those views, and is also the start of the **Éphémérides** 365-day tables. The **Soleil** tab ignores it and stays on the computer's current date and time. **Aurores Boréales** does not use this clock.
+The bottom bar is the **shared clock** for **Système Solaire**, **Suivi Satellites (Terre)**, **Planètes à l'échelle**, **Lune**, and **Vues Télescopes**. Whatever you set here applies at once to those views, and is also the start of the **Éphémérides** 365-day tables. The **Soleil** tab ignores it and stays on the computer's current date and time. **Aurores Boréales** does not use this clock.
 
 **Right — Date**
 
@@ -568,6 +610,21 @@ On each launch (or filter change) the app downloads the matching image and keeps
 
 If the network is down, the last saved image is shown again. With no saved image, a plain fallback disk is drawn at the same scale.
 
+### Telescope views
+
+Under **Soleil**, **Vues Télescopes** shows a planet or the Moon as in an eyepiece, seen from Earth. The screen follows the shared clock: on opening, the date is the software's current instant, and the bottom bar keeps applying afterwards.
+
+**Header**: title, local date, then six lists. Defaults are aperture 254 mm, focal length 1250 mm, eyepiece 15 mm, apparent field 52°, no Barlow, and the Moon. Aperture choices are 50 to 400 mm. Focal lengths are common sold values from 400 to 3910 mm. Eyepieces run from 4 to 40 mm. Apparent fields are 40, 50, 52, 60, 68, 70, 82, and 100°. Options are none, or a 2×, 3×, or 5× Barlow. Objects are Mercury through Neptune, plus the Moon. Aperture and focal length are chosen separately. **Nord vers le bas** and **Étoiles faibles** stay available. There is no **Axe du pôle** checkbox: this view does not draw the blue axis.
+
+**In the centre**, a circle fills the useful height. It is the field of view, with an opaque very dark red rim. The circle diameter is the true field. The object is drawn as on **Planètes à l'échelle** or **Lune**, but its size follows that field: at high magnification the disk can overflow and be cut by the circle; at low magnification it sits smaller in the centre. Mars, Jupiter, Saturn, Uranus, and Neptune also show their moons. Changing the object recentres the pointing.
+
+Stars use the same scale. Their brightness follows magnitude and aperture: a brighter star stays brighter, and a larger aperture brightens the field. A star fainter than the telescope's limiting magnitude is not drawn. That limit is `6.5 + 5 log10(aperture / 7 mm)`: about 10.8 for 50 mm, about 14.3 for 254 mm. The catalogue stops at magnitude 8, or 12 when **Étoiles faibles** is checked. Beyond that, the software cannot show stars even if the telescope would reach them.
+
+**W** / **S** / **A** / **D** move the telescope: up, down, left, and right. The sky slides the other way. Motion is faster at low magnification and slower at high magnification. Drag does the same. These keys do not change magnification.
+
+**Under the circle**, recomputed whenever a list changes: f-ratio, Dawes resolution `116 / aperture` in arcseconds, light gain versus a 7 mm naked-eye pupil, magnification, true field, limiting magnitude, then the object name, apparent diameter, and illuminated percentage. With the opening settings the magnification is about 83× and the true field about 37′, so a Moon of about 30′ nearly fills the circle.
+
+
 ### Ephemerides
 
 Tables covering **365 days** from the shared clock, for events **visible from your coordinates**. The header repeats Date / Hour / Minute / **Maintenant**. Recalculation happens on first visit, when the **calendar day** changes, or when the observer site changes. Changing only the hour or minute does not restart the job. While an event popup is open, the tables keep their original start day.
@@ -633,6 +690,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 - Aurora forecasts depend on the current NOAA / GFZ feeds; a network drop keeps the last values, or a waiting screen.
 - Lunar bump shading exaggerates slopes; it does not model deep crater shadowing.
 - Moon and Sun magnification cannot go below the opening size. Pushed far, it softens the picture: it does not add detail that is not in the lunar map or the SDO photo.
+- **Vues Télescopes** reuses the current disk drawings, scaled to the true field. Magnitude limit and star brightness follow the aperture. It is not yet an eyepiece image with seeing or diffraction. The star catalogue stops at magnitude 12.
 - Suited to amateur use (years −100 to 2500), not professional mission planning.
 
 ### Quick workflow
@@ -644,12 +702,13 @@ After adding or changing a file, **change the time by one minute or click the vi
 5. Open **Planètes à l'échelle** to compare sizes and phases.
 6. Open **Lune** for the Moon and the star field.
 7. Open **Soleil** for the Sun as it is now; pick a **Filtre** if you like.
-8. Open **Éphémérides** and click a date to animate the event.
-9. Open **Aurores Boréales** for Kp, solar wind, and IP-site forecasts.
-10. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
-11. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
-12. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Suivi Satellites (Terre)**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down.
-13. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
+8. Under **Soleil**, open **Vues Télescopes**: pick the object and the optics, then move the pointing with **W** / **S** / **A** / **D**.
+9. Open **Éphémérides** and click a date to animate the event.
+10. Open **Aurores Boréales** for Kp, solar wind, and IP-site forecasts.
+11. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
+12. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
+13. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Suivi Satellites (Terre)**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down. On **Vues Télescopes**, **W** / **S** / **A** / **D** only move the pointing.
+14. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
 
 ---
 

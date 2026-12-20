@@ -24,6 +24,7 @@ mod ephemerides_panel;
 mod ephemeris;
 mod geolocation;
 mod jgrs;
+mod moon_paint;
 mod moon_panel;
 mod panel;
 mod planet_view_window;
@@ -37,6 +38,8 @@ mod solar_system_gpu;
 mod solar_system_panel;
 mod soleil_panel;
 mod star_catalog;
+mod telescope_optics;
+mod telescope_panel;
 mod state;
 mod sun_image;
 mod view_keys;
@@ -53,6 +56,7 @@ use planets_panel::PlanetsPanel;
 use solar_system_panel::SolarSystemPanel;
 use soleil_panel::SoleilPanel;
 use state::{Observation, Viewpoint};
+use telescope_panel::TelescopePanel;
 use std::sync::{Arc, Mutex};
 
 const TITLE: &str = concat!("dubPlanetar v", env!("CARGO_PKG_VERSION"));
@@ -143,6 +147,7 @@ impl DubPlanetar {
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
+                Box::new(TelescopePanel::new(Arc::clone(&geo))),
                 Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
                 Box::new(AuroraPanel::new(Arc::clone(&geo))),
             ],
@@ -577,6 +582,9 @@ fn menu(
     nav.heading(egui::RichText::new("Menu").color(FOOTER_TITLE).strong());
     nav.add_space(10.0);
     for (index, (id, label)) in entries.iter().enumerate() {
+        if *id == "telescope-views" {
+            continue;
+        }
         nav.push_id(id, |ui| {
             let width = ui.available_width();
             if ui
@@ -590,6 +598,30 @@ fn menu(
             }
         });
         nav.add_space(4.0);
+        if *id == "soleil" {
+            if let Some(tele) = entries.iter().position(|(entry, _)| *entry == "telescope-views")
+            {
+                nav.push_id("telescope-views", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        let width = ui.available_width();
+                        if ui
+                            .add_sized(
+                                egui::vec2(width, 28.0),
+                                egui::Button::selectable(
+                                    *current == tele,
+                                    entries[tele].1,
+                                ),
+                            )
+                            .clicked()
+                        {
+                            *current = tele;
+                        }
+                    });
+                });
+                nav.add_space(4.0);
+            }
+        }
     }
 
     show_manual_button(&mut nav, manual_open_failed);
