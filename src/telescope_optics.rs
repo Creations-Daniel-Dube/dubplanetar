@@ -254,12 +254,20 @@ pub fn planet_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
     (glare * (0.42 + 0.58 * pupil) * 1.64).clamp(0.0, 2.0) as f32
 }
 
-/// Points d'écran par seconde d'arc : le champ réel remplit le diamètre du cercle.
-pub fn px_per_arcsec(circle_diameter_pts: f64, true_fov_arcsec: f64) -> f64 {
-    if true_fov_arcsec <= 1e-9 {
+/// Champ apparent de référence : son cercle occupe toute la largeur de la zone.
+pub const AFOV_REF_DEG: f64 = 100.0;
+
+/// Points d'écran par seconde d'arc.
+///
+/// Le champ réel d'un oculaire de 100° remplit la largeur. L'échelle suit
+/// le grossissement et cette largeur, sans dépendre du champ apparent choisi.
+pub fn px_per_arcsec_for_width(room_width_pts: f64, magnification: f64) -> f64 {
+    let mag = magnification.max(1e-9);
+    let true_fov_arcsec = (AFOV_REF_DEG / mag) * 3600.0;
+    if room_width_pts <= 0.0 || true_fov_arcsec <= 1e-9 {
         return 0.0;
     }
-    circle_diameter_pts / true_fov_arcsec
+    room_width_pts / true_fov_arcsec
 }
 
 #[cfg(test)]
@@ -560,12 +568,27 @@ mod tests {
     }
 
     #[test]
-    fn true_field_fills_the_circle() {
-        let fov = 36.0 * 60.0;
-        let scale = px_per_arcsec(480.0, fov);
-        assert!((scale * fov - 480.0).abs() < 1e-9);
-        // Une Lune de 30′ occupe 30/36 du diamètre.
-        let moon_radius = 30.0 * 60.0 * 0.5 * scale;
-        assert!((moon_radius * 2.0 - 400.0).abs() < 1e-6);
+    fn hundred_degree_field_fills_the_width() {
+        let width = 800.0;
+        let mag = 1250.0 / 15.0;
+        let scale = px_per_arcsec_for_width(width, mag);
+        let true_fov_100 = 100.0 / mag * 3600.0;
+        assert!((scale * true_fov_100 - width).abs() < 1e-6);
+        // Un champ de 50° a un diamètre moitié, et un champ réel moitié.
+        let true_fov_50 = 50.0 / mag * 3600.0;
+        assert!((scale * true_fov_50 - width * 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apparent_field_keeps_the_same_object_scale() {
+        let width = 900.0;
+        let mag = 1250.0 / 4.0;
+        let scale = px_per_arcsec_for_width(width, mag);
+        let moon_diameter = 30.0 * 60.0 * scale;
+        // Même oculaire : 50° ou 100° ne changent pas la taille de la Lune.
+        assert!(moon_diameter > 0.0);
+        let twice = px_per_arcsec_for_width(width, mag * 2.0);
+        assert!((twice - scale * 2.0).abs() < 1e-9);
+        assert!((moon_diameter * 2.0 - 30.0 * 60.0 * twice).abs() < 1e-6);
     }
 }

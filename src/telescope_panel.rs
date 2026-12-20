@@ -47,6 +47,8 @@ pub struct TelescopePanel {
     target: Body,
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
+    /// Décalage vertical du cercle, en points. Positif : le cercle descend.
+    circle_offset_y: f32,
     pump: RasterPump,
     token: u64,
     pending: Option<DiskKey>,
@@ -71,6 +73,7 @@ impl TelescopePanel {
             target: Body::Moon,
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
+            circle_offset_y: 0.0,
             pump: RasterPump::new(),
             token: 0,
             pending: None,
@@ -136,7 +139,11 @@ impl Panel for TelescopePanel {
         let painter = ui.painter().clone();
         paint_header(&painter, full, observation);
 
+        let afov_before = self.optics.afov_deg;
         self.pickers(ui, full);
+        if self.optics.afov_deg != afov_before {
+            self.circle_offset_y = 0.0;
+        }
         ui.put(
             egui::Rect::from_min_size(
                 egui::pos2(full.left() + 16.0, full.top() + 136.0),
@@ -152,24 +159,29 @@ impl Panel for TelescopePanel {
             egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
         );
         let room = image_room(content);
-        let circle = ocular_circle(room);
+        let radius = ocular_radius(room, self.optics.afov_deg);
+        self.circle_offset_y = clamp_circle_offset(room, radius, self.circle_offset_y);
+        let mut circle = ocular_circle(room, radius, self.circle_offset_y);
+        let visible = circle.square.intersect(room);
         let hover = ui.interact(
-            circle.square,
-            ui.scope_id().with("telescope-pan"),
+            visible,
+            ui.scope_id().with("telescope-slide"),
             egui::Sense::click_and_drag(),
         );
 
         let fov_arcsec = result.true_fov_arcsec().max(1.0);
-        let scale = telescope_optics::px_per_arcsec(f64::from(circle.radius * 2.0), fov_arcsec);
+        let scale =
+            telescope_optics::px_per_arcsec_for_width(f64::from(room.width()), result.magnification);
         let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         let sign_f = f64::from(sign);
+        let can_slide = circle_can_slide(room, radius);
 
-        if hover.dragged_by(egui::PointerButton::Primary) && scale > 0.0 {
-            let delta = hover.drag_delta();
-            self.pan_east_arcsec += f64::from(delta.x) / (sign_f * scale);
-            self.pan_north_arcsec += f64::from(delta.y) / (sign_f * scale);
+        if can_slide && hover.dragged_by(egui::PointerButton::Primary) {
+            self.circle_offset_y =
+                clamp_circle_offset(room, radius, self.circle_offset_y + hover.drag_delta().y);
+            circle = ocular_circle(room, radius, self.circle_offset_y);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if hover.hovered() {
+        } else if can_slide && hover.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
 
@@ -447,9 +459,12 @@ impl TelescopePanel {
         system: Option<&MoonSystem>,
         magnitude: f64,
     ) {
-        let painter = ui.painter().with_clip_rect(circle.square);
-        painter.rect_filled(room, 0.0, egui::Color32::BLACK);
-        painter.rect_filled(circle.square, 0.0, egui::Color32::BLACK);
+        ui.painter()
+            .with_clip_rect(room)
+            .rect_filled(room, 0.0, egui::Color32::BLACK);
+        let visible = circle.square.intersect(room);
+        let painter = ui.painter().with_clip_rect(visible);
+        painter.rect_filled(visible, 0.0, egui::Color32::BLACK);
 
         let los = self.star_los(jd, app);
         let half_field = star_catalog::half_field_from_rect(
@@ -575,9 +590,25 @@ fn image_room(content: egui::Rect) -> egui::Rect {
     )
 }
 
-fn ocular_circle(room: egui::Rect) -> Ocular {
-    let radius = (room.height().min(room.width()) * 0.5 - RIM_WIDTH).max(8.0);
-    let center = room.center();
+fn ocular_radius(room: egui::Rect, afov_deg: u32) -> f32 {
+    (room.width() * (afov_deg as f32) / (telescope_optics::AFOV_REF_DEG as f32) * 0.5).max(8.0)
+}
+
+fn circle_can_slide(room: egui::Rect, radius: f32) -> bool {
+    radius * 2.0 > room.height() + 0.5
+}
+
+/// Borne le décalage pour amener le haut, puis le bas, du cercle dans la zone.
+fn clamp_circle_offset(room: egui::Rect, radius: f32, offset_y: f32) -> f32 {
+    if !circle_can_slide(room, radius) {
+        return 0.0;
+    }
+    let max_offset = radius - room.height() * 0.5;
+    offset_y.clamp(-max_offset, max_offset)
+}
+
+fn ocular_circle(room: egui::Rect, radius: f32, offset_y: f32) -> Ocular {
+    let center = egui::pos2(room.center().x, room.center().y + offset_y);
     Ocular {
         center,
         radius,
@@ -1000,7 +1031,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 58.0),
         egui::Align2::LEFT_TOP,
-        format!("Vue depuis la Terre, {north}. W/S/A/D ou glisser déplacent le télescope."),
+        format!("Vue depuis la Terre, {north}. W/S/A/D déplacent le télescope. Glisser monte ou descend le cercle."),
         egui::FontId::proportional(14.0),
         DIM,
     );
@@ -1309,10 +1340,34 @@ mod tests {
     }
 
     #[test]
-    fn circle_uses_the_room_height() {
+    fn hundred_degree_circle_uses_the_room_width() {
         let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 500.0));
-        let circle = ocular_circle(room);
-        assert!((circle.radius * 2.0 - (500.0 - RIM_WIDTH * 2.0)).abs() < 0.1);
+        let radius_100 = ocular_radius(room, 100);
+        let radius_50 = ocular_radius(room, 50);
+        assert!((radius_100 * 2.0 - 900.0).abs() < 0.1);
+        assert!((radius_50 * 2.0 - 450.0).abs() < 0.1);
+        let circle = ocular_circle(room, radius_100, 0.0);
         assert!((circle.center.x - 450.0).abs() < 0.1);
+        assert!((circle.center.y - 250.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn small_circle_stays_centered_and_large_circle_clamps() {
+        let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 500.0));
+        let small = ocular_radius(room, 50);
+        assert!(!circle_can_slide(room, small));
+        assert_eq!(clamp_circle_offset(room, small, 80.0), 0.0);
+        let centered = ocular_circle(room, small, clamp_circle_offset(room, small, 80.0));
+        assert!((centered.center.y - 250.0).abs() < 0.1);
+
+        let large = ocular_radius(room, 100);
+        assert!(circle_can_slide(room, large));
+        let max_offset = large - room.height() * 0.5;
+        assert!((clamp_circle_offset(room, large, 10_000.0) - max_offset).abs() < 0.1);
+        assert!((clamp_circle_offset(room, large, -10_000.0) + max_offset).abs() < 0.1);
+        let top = ocular_circle(room, large, clamp_circle_offset(room, large, 10_000.0));
+        assert!((top.square.top() - room.top()).abs() < 0.1);
+        let bottom = ocular_circle(room, large, clamp_circle_offset(room, large, -10_000.0));
+        assert!((bottom.square.bottom() - room.bottom()).abs() < 0.1);
     }
 }
