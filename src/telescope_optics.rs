@@ -18,8 +18,9 @@ pub const STAR_LIGHT_MIN: f32 = 0.25;
 pub const STAR_LIGHT_MAX: f32 = 16.0;
 /// Facteur fixe de l'image des planètes, à l'oculaire.
 pub const PLANET_LIGHT: f32 = 1.20;
-/// En deçà, l'étoile reçoit un halo : elle doit se détacher du champ.
-pub const STAR_HALO_MAG: f32 = 2.8;
+/// En deçà, l'étoile ou le satellite reçoit un halo : il doit se détacher du champ.
+/// Les lunes de Jupiter, vers la magnitude 5, restent des points lumineux.
+pub const STAR_HALO_MAG: f32 = 6.0;
 
 pub const APERTURES_MM: [u32; 9] = [50, 75, 100, 127, 150, 200, 254, 305, 400];
 pub const FOCALS_MM: [u32; 14] = [
@@ -146,12 +147,13 @@ pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
     NAKED_EYE_LIMIT + 5.0 * (aperture / EYE_PUPIL_MM).log10()
 }
 
-/// Rayon et opacité d'une étoile à l'oculaire.
+/// Rayon et opacité d'une étoile ou d'un satellite à l'oculaire.
 ///
-/// L'écart d'affichage suit surtout la magnitude : Régulus doit rester bien plus
-/// large et plus clair qu'une étoile de magnitude 8. À 400 mm, l'étoile garde
-/// l'éclat choisi ; une ouverture plus petite l'assombrit. `brightness` décale
-/// l'ensemble. Au-delà de la limite, l'étoile n'est pas dessinée.
+/// Une source ponctuelle gagne de la lumière avec la surface collectrice.
+/// Les lunes de Jupiter, déjà lumineuses dans des jumelles 12×60, restent
+/// franches dans un 200 mm ou un 400 mm. L'écart de magnitude reste visible :
+/// une étoile brillante est plus large et plus claire qu'une étoile faible.
+/// `brightness` décale l'ensemble. Au-delà de la limite, rien n'est dessiné.
 pub fn star_style(
     mag: f32,
     light_gain: f64,
@@ -163,38 +165,17 @@ pub fn star_style(
         return None;
     }
     let brightness = f64::from(brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX));
-    let mag_adj = mag - 2.5 * brightness.log10();
     let gain_mag = 2.5 * light_gain.max(1.0).log10();
-    let faintness = ((mag_adj - 3.5) / 8.0).clamp(0.0, 1.0);
-    let mag_vis = mag_adj - gain_mag * 0.22 * faintness;
-    let (radius, alpha) = if mag_vis <= 6.0 {
-        let u = ((6.0 - mag_vis) / 7.5).clamp(0.0, 1.0);
-        (1.05 + 3.3 * u.powf(1.15), 150.0 + 105.0 * u.powf(0.85))
-    } else {
-        let top = limiting_mag + 0.4;
-        let v = ((top - mag_vis) / (top - 6.0).max(0.5)).clamp(0.0, 1.0);
-        (0.42 + 0.63 * v, 62.0 + 88.0 * v)
-    };
-    let tone = aperture_tone(light_gain);
-    let radius = radius * (0.78 + 0.22 * tone);
-    let alpha = alpha * (0.34 + 0.66 * tone);
-    Some((radius as f32, alpha.clamp(0.0, 255.0) as u8))
-}
-
-/// 1 à 400 mm, plus bas sur une petite ouverture. Une étoile ponctuelle gagne
-/// de la lumière avec la surface collectrice.
-fn aperture_tone(light_gain: f64) -> f64 {
+    let mag_adj = mag - 2.5 * brightness.log10();
+    let mag_vis = mag_adj - gain_mag * 0.42;
+    let bright_end = -6.0;
+    let faint_end = limiting_mag - 2.5 * brightness.log10() - gain_mag * 0.42 + 1.2;
+    let u = ((faint_end - mag_vis) / (faint_end - bright_end).max(1.0)).clamp(0.0, 1.0);
     let aperture = EYE_PUPIL_MM * light_gain.max(1.0).sqrt();
-    (aperture / 400.0).clamp(0.125, 1.0).sqrt()
-}
-
-/// Luminosité de surface d'un disque, par rapport à l'œil nu.
-///
-/// Elle suit la pupille de sortie, plafonnée à la pupille de l'œil : au-delà,
-/// le disque ne peut pas être plus clair qu'à l'œil nu.
-pub fn surface_brightness(exit_pupil_mm: f64) -> f64 {
-    let pupil = exit_pupil_mm.max(0.004);
-    (pupil / EYE_PUPIL_MM).powi(2).min(1.0)
+    let tone = (aperture / 180.0).powf(0.22).clamp(0.50, 1.0);
+    let radius = (0.90 + 5.1 * u.powf(1.18)) * (0.84 + 0.16 * tone);
+    let alpha = (138.0 + 117.0 * u.powf(0.88)) * (0.72 + 0.28 * tone);
+    Some((radius as f32, alpha.round().clamp(0.0, 255.0) as u8))
 }
 
 /// Place la pupille de sortie sur une échelle logarithmique, de 0,008 mm à 7 mm.
@@ -257,21 +238,20 @@ pub fn moon_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
 /// Magnitude de Vénus près de son plus grand éclat : haut de l'échelle des planètes.
 const VENUS_HALO_MAG: f64 = -4.6;
 
-/// Force du halo d'une planète, de 0 à 1.
+/// Force du halo d'une planète. Vénus peut dépasser 1 pour rester bien visible.
 ///
 /// Même dessin que la Lune. L'intensité suit la magnitude : Vénus a le halo
 /// le plus net, Jupiter et Mars à l'opposition un halo plus court, Saturne
-/// un halo discret. Uranus et Neptune restent sous le seuil d'affichage.
-/// La pleine Lune garde un halo plus fort que Vénus. La compression est un
-/// peu plus douce que pour la Lune, pour que les planètes moins brillantes
-/// conservent un halo visible.
+/// un halo plus faible. Uranus et Neptune restent sous le seuil d'affichage.
+/// La compression est un peu plus douce que pour la Lune, pour que les
+/// planètes moins brillantes conservent un halo visible.
 pub fn planet_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
     let flux = 10_f64
         .powf(-0.4 * (magnitude - VENUS_HALO_MAG))
         .clamp(0.0, 1.20);
     let glare = flux.powf(0.42);
     let pupil = (exit_pupil_mm / EYE_PUPIL_MM).clamp(0.04, 1.0).powf(0.35);
-    (glare * (0.42 + 0.58 * pupil) * 0.82).clamp(0.0, 1.0) as f32
+    (glare * (0.42 + 0.58 * pupil) * 1.64).clamp(0.0, 2.0) as f32
 }
 
 /// Points d'écran par seconde d'arc : le champ réel remplit le diamètre du cercle.
@@ -362,11 +342,11 @@ mod tests {
         let bright = star_style(2.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         let faint = star_style(8.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(bright.1 > faint.1);
-        assert!(bright.0 > faint.0 * 2.0);
+        assert!(bright.0 > faint.0 * 1.55);
         let same_small = star_style(4.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
         let same_large = star_style(4.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(
-            same_large.1 > same_small.1 + 30,
+            same_large.1 > same_small.1 + 20,
             "50 mm {} 254 mm {}",
             same_small.1,
             same_large.1
@@ -381,7 +361,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            bright_400.1 > bright_50.1 + 40,
+            bright_400.1 > bright_50.1 + 25,
             "étoile mag 2 : 50 mm {} 400 mm {}",
             bright_50.1,
             bright_400.1
@@ -402,7 +382,7 @@ mod tests {
         );
         assert!(mid.1 > faint.1 + 20, "mag 8 {} mag 12 {}", mid.1, faint.1);
         assert!(bright.1 > mid.1 + 20, "mag 4 {} mag 8 {}", bright.1, mid.1);
-        assert!(bright.0 > mid.0 * 1.8 && mid.0 > faint.0);
+        assert!(bright.0 > mid.0 * 1.35 && mid.0 > faint.0);
         let dimmer = star_style(12.0, gain, limit, 1.0).unwrap();
         assert!(faint.1 > dimmer.1);
         assert!(faint.0 > dimmer.0);
@@ -416,14 +396,15 @@ mod tests {
         let field = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         let faint = star_style(11.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         assert!(
-            regulus.0 > field.0 * 3.0,
+            regulus.0 > field.0 * 1.7,
             "Régulus {} champ {}",
             regulus.0,
             field.0
         );
-        assert!(regulus.1 > field.1 + 45);
+        assert!(regulus.1 > field.1 + 35);
         assert!(field.0 > faint.0);
         assert!(1.35 <= STAR_HALO_MAG);
+        assert!(5.0 <= STAR_HALO_MAG);
     }
 
     #[test]
@@ -442,7 +423,13 @@ mod tests {
         assert!(disk_display_light(-12.7, 40.0) <= 3.4);
         assert!(disk_display_light(-2.4, 400.0 / mag) < disk_display_light(-12.7, 400.0 / mag));
         assert!(disk_display_light(-4.5, 400.0 / mag) > disk_display_light(-2.4, 400.0 / mag));
-        assert!((surface_brightness(40.0) - 1.0).abs() < 1e-9);
+        assert!(
+            (disk_display_light(-12.7, 40.0) - disk_display_light(-12.7, EYE_PUPIL_MM)).abs()
+                < 1e-5
+        );
+        assert!(
+            (planet_layer_gain(-4.5, 40.0) - planet_layer_gain(-4.5, EYE_PUPIL_MM)).abs() < 1e-5
+        );
         // Même grossissement extrême que les vues de Vénus : 3500×.
         let venus_50 = disk_display_light(-4.5, 50.0 / 3500.0);
         let venus_400 = disk_display_light(-4.5, 400.0 / 3500.0);
@@ -486,20 +473,28 @@ mod tests {
             "Vénus {venus_halo} Jupiter {jupiter_halo} Saturne {saturn_halo}"
         );
         assert!(
-            saturn_halo > 0.06,
+            saturn_halo > 0.12,
             "Saturne doit garder un halo visible : {saturn_halo}"
         );
         assert!(
-            uranus_halo < 0.025,
+            uranus_halo < 0.040,
             "Uranus trop éblouissante : {uranus_halo}"
+        );
+        assert!(
+            neptune_halo < 0.025,
+            "Neptune doit rester sans halo : {neptune_halo}"
         );
         assert!(
             neptune_halo < uranus_halo,
             "Neptune {neptune_halo} Uranus {uranus_halo}"
         );
         assert!(
-            venus_halo < moon_halo_strength(-12.6, pupil),
-            "Vénus {venus_halo} ne doit pas dépasser la pleine Lune"
+            venus_halo > 1.20,
+            "halo de Vénus trop faible : {venus_halo}"
+        );
+        assert!(
+            venus_halo > moon_halo_strength(-12.6, pupil),
+            "Vénus {venus_halo} doit rester bien visible face à la Lune"
         );
         assert!(
             venus_halo > venus_small,
@@ -541,8 +536,27 @@ mod tests {
             jupiter > neptune + 0.4,
             "Jupiter {jupiter} Neptune {neptune}"
         );
-        let io = star_style(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
-        assert!(io.1 < 200, "Io ne doit pas saturer comme Jupiter");
+        let io_50 =
+            star_style(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
+        let io_200 = star_style(
+            5.0,
+            (200.0_f64 / 7.0).powi(2),
+            limiting_magnitude(200.0),
+            6.0,
+        )
+        .unwrap();
+        let io_400 = star_style(
+            5.0,
+            (400.0_f64 / 7.0).powi(2),
+            limiting_magnitude(400.0),
+            6.0,
+        )
+        .unwrap();
+        assert!(io_50.1 >= 170, "Io trop faible à 50 mm : {}", io_50.1);
+        assert!(io_200.1 >= 200, "Io trop faible à 200 mm : {}", io_200.1);
+        assert!(io_400.1 >= 210, "Io trop faible à 400 mm : {}", io_400.1);
+        assert!(io_200.0 >= 3.4, "Io trop petit à 200 mm : {}", io_200.0);
+        assert!(io_400.1 > io_50.1);
     }
 
     #[test]

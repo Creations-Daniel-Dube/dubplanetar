@@ -134,11 +134,20 @@ impl MoonPainter {
                 );
             } else {
                 let [r, g, b] = moon.color;
-                // Un satellite de magnitude 5 reste un point, plus faible que le disque de Jupiter.
-                let alpha = ((f32::from(alpha) * 0.62).round() as u8).max(36);
+                // Même éclat qu'une étoile de même magnitude : une lune de
+                // Jupiter, vers la magnitude 5, reste un point lumineux.
+                let radius = star_radius.max(1.8);
+                if moon.magnitude <= f64::from(telescope_optics::STAR_HALO_MAG) {
+                    let halo_alpha = ((f32::from(alpha) * 0.34).round() as u8).max(40);
+                    painter.circle_filled(
+                        at,
+                        radius * 2.15,
+                        egui::Color32::from_rgba_unmultiplied(r, g, b, halo_alpha),
+                    );
+                }
                 painter.circle_filled(
                     at,
-                    star_radius * 0.82,
+                    radius,
                     egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
                 );
             }

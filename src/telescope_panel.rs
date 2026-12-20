@@ -463,7 +463,7 @@ impl TelescopePanel {
         let optics = self.optics.compute();
         stars.retain(|star| f64::from(star.mag) <= optics.limiting_mag);
         stars.sort_by(|a, b| b.mag.total_cmp(&a.mag));
-        let star_size = if self.target == Body::Moon { 2.2 } else { 1.0 };
+        let star_size = if self.target == Body::Moon { 2.2 } else { 1.35 };
         paint_telescope_stars(
             &painter,
             object_center,
@@ -770,7 +770,7 @@ fn halo_image(strength: f32, phase: f32, limb: (f32, f32)) -> egui::ColorImage {
     let side = 320_usize;
     let center = (side as f32 - 1.0) * 0.5;
     let moon_r = center / HALO_SPREAD;
-    let strength = strength.clamp(0.0, 1.0);
+    let strength = strength.clamp(0.0, 2.0);
     let sigma_out = moon_r * (0.10 + 0.36 * strength);
     let sigma_in = moon_r * (0.030 + 0.055 * strength);
     let sigma_night = moon_r * 0.040;
@@ -934,9 +934,9 @@ fn capped_radius(body: Body, want_px: f64, max_side: i32) -> i32 {
     want.min(cap).max(1)
 }
 
-/// Anneaux dessinés à l'oculaire. Ceux d'Uranus restent invisibles au télescope.
+/// Anneaux dessinés à l'oculaire. Ceux d'Uranus et de Neptune restent invisibles au télescope.
 fn telescope_rings(body: Body) -> &'static [bodies::RingZone] {
-    if body == Body::Uranus {
+    if matches!(body, Body::Uranus | Body::Neptune) {
         &[]
     } else {
         body.ring_zones()
@@ -1300,10 +1300,12 @@ mod tests {
     }
 
     #[test]
-    fn telescope_hides_uranus_rings() {
+    fn telescope_hides_uranus_and_neptune_rings() {
         assert!(telescope_rings(Body::Uranus).is_empty());
+        assert!(telescope_rings(Body::Neptune).is_empty());
         assert!(!telescope_rings(Body::Saturn).is_empty());
         assert!(!Body::Uranus.ring_zones().is_empty());
+        assert!(!Body::Neptune.ring_zones().is_empty());
     }
 
     #[test]
