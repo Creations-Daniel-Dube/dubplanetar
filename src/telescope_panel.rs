@@ -14,7 +14,7 @@ use crate::bodies::{self, Body, HeightMap};
 use crate::ephemerides_gen;
 use crate::ephemeris::{self, Appearance, Vec3};
 use crate::geolocation::{GeoStatus, GeoStore};
-use crate::moon_paint::MoonPainter;
+use crate::moon_paint::{MoonPainter, TelescopeSight};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem};
@@ -449,7 +449,14 @@ impl TelescopePanel {
         }
 
         if let Some(system) = system {
+            let sight = TelescopeSight {
+                limiting_mag: optics.limiting_mag,
+                light_gain: optics.light_gain,
+            };
             for moon in &system.moons {
+                if moon.magnitude > optics.limiting_mag {
+                    continue;
+                }
                 if let Some(shadow) = moon.shadow {
                     MoonPainter::paint_shadow(&painter, object_center, sign, scale, &shadow);
                 }
@@ -467,6 +474,7 @@ impl TelescopePanel {
                     moon,
                     false,
                     LABEL,
+                    Some(sight),
                 );
             }
         }

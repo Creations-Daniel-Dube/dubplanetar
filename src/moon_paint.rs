@@ -11,7 +11,15 @@ use image::{Rgba, RgbaImage};
 use crate::bodies;
 use crate::disk::{self, DiskInput};
 use crate::satellites::{MAG_LIMIT, Satellite};
+use crate::telescope_optics;
 use crate::vision;
+
+/// Limite et lumière de l'oculaire. Absent : dessin de la fenêtre satellites.
+#[derive(Clone, Copy)]
+pub struct TelescopeSight {
+    pub limiting_mag: f64,
+    pub light_gain: f64,
+}
 
 /// 1 à la magnitude 5, 0 au-delà de 16. L'étirement en puissance garde
 /// Ganymède clair et un satellite de magnitude 15 à peine visible.
@@ -83,29 +91,65 @@ impl MoonPainter {
         moon: &Satellite,
         show_name: bool,
         label_color: egui::Color32,
+        sight: Option<TelescopeSight>,
     ) {
-        let gain = point_gain(moon.magnitude);
-        if moon.hidden || gain <= 0.0 {
+        if moon.hidden {
             return;
         }
         let at = place(center, sign, scale, moon.east_arcsec, moon.north_arcsec);
         let diameter_px = moon.diameter_arcsec * scale * ppp;
-        if diameter_px >= 3.0 {
-            let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
-            let gain_q = (gain * 40.0).round() as i32;
-            let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
-            let ppp_f = ppp as f32;
-            let size = texture.size();
-            let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
-            painter.image(
-                texture.id(),
-                egui::Rect::from_center_size(at, display),
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
+        if let Some(sight) = sight {
+            let Some((star_radius, alpha)) = telescope_optics::star_style(
+                moon.magnitude as f32,
+                sight.light_gain,
+                sight.limiting_mag,
+            ) else {
+                return;
+            };
+            if diameter_px >= 3.0 {
+                let gain = f64::from(alpha) / 255.0;
+                let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
+                let gain_q = (gain * 40.0).round() as i32;
+                let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
+                let ppp_f = ppp as f32;
+                let size = texture.size();
+                let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
+                painter.image(
+                    texture.id(),
+                    egui::Rect::from_center_size(at, display),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                let [r, g, b] = moon.color;
+                painter.circle_filled(
+                    at,
+                    star_radius,
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
+                );
+            }
         } else {
-            let radius = 1.7 + 1.3 * gain as f32;
-            painter.circle_filled(at, radius, tint(moon.color, gain));
+            let gain = point_gain(moon.magnitude);
+            if gain <= 0.0 {
+                return;
+            }
+            if diameter_px >= 3.0 {
+                let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
+                let gain_q = (gain * 40.0).round() as i32;
+                let texture = self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain);
+                let ppp_f = ppp as f32;
+                let size = texture.size();
+                let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
+                painter.image(
+                    texture.id(),
+                    egui::Rect::from_center_size(at, display),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            } else {
+                let radius = 1.7 + 1.3 * gain as f32;
+                painter.circle_filled(at, radius, tint(moon.color, gain));
+            }
         }
         if !show_name {
             return;

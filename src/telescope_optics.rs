@@ -218,6 +218,21 @@ mod tests {
     }
 
     #[test]
+    fn a_satellite_follows_the_same_limit_and_light_as_a_star() {
+        // Triton, vers la magnitude 13,5 : hors de portée à 50 mm, visible à 254 mm.
+        let small = limiting_magnitude(50.0);
+        let large = limiting_magnitude(254.0);
+        let gain_small = (50.0_f64 / 7.0).powi(2);
+        let gain_large = (254.0_f64 / 7.0).powi(2);
+        assert!(star_style(13.5, gain_small, small).is_none());
+        assert!(star_style(13.5, gain_large, large).is_some());
+        let titan_small = star_style(8.4, gain_small, small).unwrap();
+        let titan_large = star_style(8.4, gain_large, large).unwrap();
+        assert!(titan_large.1 > titan_small.1);
+        assert!(titan_large.0 >= titan_small.0);
+    }
+
+    #[test]
     fn brighter_stars_and_larger_apertures_look_brighter() {
         let gain_small = (50.0_f64 / 7.0).powi(2);
         let gain_large = (254.0_f64 / 7.0).powi(2);

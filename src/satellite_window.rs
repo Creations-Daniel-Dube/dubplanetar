@@ -303,6 +303,7 @@ impl SatelliteWindow {
                 moon,
                 show_names,
                 label_color,
+                None,
             );
         }
         paint_scale(&painter, sky, scale, label_color);
