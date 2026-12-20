@@ -152,11 +152,7 @@ fn celestial_axes(los: Vec3) -> (Vec3, Vec3) {
 }
 
 /// Étoiles dans le disque de demi-champ `half_field_arcsec` autour de `los`.
-pub fn stars_in_fov(
-    los: Vec3,
-    half_field_arcsec: f64,
-    mag_limit: f32,
-) -> Vec<ProjectedStar> {
+pub fn stars_in_fov(los: Vec3, half_field_arcsec: f64, mag_limit: f32) -> Vec<ProjectedStar> {
     let los = los.normalized();
     let half = half_field_arcsec.max(1.0);
     let cos_lim = (half / ARCSEC_PER_RAD).cos();
@@ -225,7 +221,18 @@ fn append_faint_in_fov(out: &mut Vec<ProjectedStar>, los: Vec3, half_field_arcse
         let (r0, r1, wrap) = ra_span(ra0, ra_half, catalog.n_ra);
         if wrap {
             push_faint_cells(out, catalog, d, 0, r1, los, cos_lim, half, east, north);
-            push_faint_cells(out, catalog, d, r0, catalog.n_ra - 1, los, cos_lim, half, east, north);
+            push_faint_cells(
+                out,
+                catalog,
+                d,
+                r0,
+                catalog.n_ra - 1,
+                los,
+                cos_lim,
+                half,
+                east,
+                north,
+            );
         } else {
             push_faint_cells(out, catalog, d, r0, r1, los, cos_lim, half, east, north);
         }
@@ -327,11 +334,7 @@ pub fn color_for_bv(bv: Option<f32>) -> egui::Color32 {
     let t = bv.clamp(-0.4, 2.0);
     let (r, g, b) = if t < 0.0 {
         let u = (t + 0.4) / 0.4;
-        (
-            (180.0 + 55.0 * u) as u8,
-            (200.0 + 40.0 * u) as u8,
-            255u8,
-        )
+        ((180.0 + 55.0 * u) as u8, (200.0 + 40.0 * u) as u8, 255u8)
     } else if t < 0.8 {
         let u = t / 0.8;
         (
@@ -341,11 +344,7 @@ pub fn color_for_bv(bv: Option<f32>) -> egui::Color32 {
         )
     } else {
         let u = ((t - 0.8) / 1.2).clamp(0.0, 1.0);
-        (
-            255u8,
-            (195.0 - 80.0 * u) as u8,
-            (125.0 - 90.0 * u) as u8,
-        )
+        (255u8, (195.0 - 80.0 * u) as u8, (125.0 - 90.0 * u) as u8)
     };
     egui::Color32::from_rgb(r, g, b)
 }
@@ -487,7 +486,8 @@ mod tests {
         let mut cells = vec![Vec::new(); n_dec * n_ra];
         for star in stars() {
             let d = dec_band(star.dec, n_dec);
-            let r = ((star.ra.to_degrees().rem_euclid(360.0).floor() as usize) % n_ra).min(n_ra - 1);
+            let r =
+                ((star.ra.to_degrees().rem_euclid(360.0).floor() as usize) % n_ra).min(n_ra - 1);
             cells[d * n_ra + r].push((star.ra, star.dec));
         }
         cells
@@ -551,12 +551,16 @@ mod tests {
         // Petit FOV autour de l'antipode : Véga ne doit pas y apparaître.
         let hit = stars_in_fov(opposite, 120.0, 8.0);
         assert!(
-            hit.iter().all(|p| (p.mag - vega.mag).abs() > 1e-6 || p.east_arcsec.hypot(p.north_arcsec) > 1.0),
+            hit.iter()
+                .all(|p| (p.mag - vega.mag).abs() > 1e-6
+                    || p.east_arcsec.hypot(p.north_arcsec) > 1.0),
             "Véga projetée dans le FOV antipode"
         );
         let near_vega = stars_in_fov(los, 120.0, 8.0);
         assert!(
-            near_vega.iter().any(|p| p.east_arcsec.hypot(p.north_arcsec) < 1.0),
+            near_vega
+                .iter()
+                .any(|p| p.east_arcsec.hypot(p.north_arcsec) < 1.0),
             "aucune étoile au centre du FOV Véga"
         );
     }

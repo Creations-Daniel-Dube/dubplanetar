@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 use crate::bodies::{self, Body};
 use crate::comet_render::{self, N_TIERS, N_VARIANTS};
 use crate::ephemeris::{Orientation, Vec3};
-use crate::gpu::{self, Offscreen, COLOR_FORMAT, DEPTH_FORMAT};
+use crate::gpu::{self, COLOR_FORMAT, DEPTH_FORMAT, Offscreen};
 use crate::star_catalog;
 
 const SPHERE_SLICES: u32 = 48;
@@ -263,14 +263,27 @@ impl SolarSystemGpu {
             ],
         });
 
-        let frame_uniform = uniform_buffer(device, "solar-frame", std::mem::size_of::<FrameUniform>());
+        let frame_uniform =
+            uniform_buffer(device, "solar-frame", std::mem::size_of::<FrameUniform>());
         let frame_bind = bind_uniform(device, &frame_layout, &frame_uniform, "solar-frame-bind");
         let sky_uniform = uniform_buffer(device, "solar-sky", std::mem::size_of::<SkyUniform>());
         let sky_bind = bind_uniform(device, &sky_layout, &sky_uniform, "solar-sky-bind");
-        let sun_halo_uniform = uniform_buffer(device, "solar-sun-halo", std::mem::size_of::<SunUniform>());
-        let sun_halo_bind = bind_uniform(device, &sun_layout, &sun_halo_uniform, "solar-sun-halo-bind");
-        let sun_core_uniform = uniform_buffer(device, "solar-sun-core", std::mem::size_of::<SunUniform>());
-        let sun_core_bind = bind_uniform(device, &sun_layout, &sun_core_uniform, "solar-sun-core-bind");
+        let sun_halo_uniform =
+            uniform_buffer(device, "solar-sun-halo", std::mem::size_of::<SunUniform>());
+        let sun_halo_bind = bind_uniform(
+            device,
+            &sun_layout,
+            &sun_halo_uniform,
+            "solar-sun-halo-bind",
+        );
+        let sun_core_uniform =
+            uniform_buffer(device, "solar-sun-core", std::mem::size_of::<SunUniform>());
+        let sun_core_bind = bind_uniform(
+            device,
+            &sun_layout,
+            &sun_core_uniform,
+            "solar-sun-core-bind",
+        );
 
         let map_sampler = gpu::linear_sampler(device, "solar-map");
         let comet_sampler = gpu::clamp_sampler(device, "solar-comet");
@@ -281,7 +294,15 @@ impl SolarSystemGpu {
             let stamp = bodies::texture_stamp(body);
             globes.push((
                 body,
-                make_globe(device, queue, &globe_layout, &map_sampler, map.as_ref(), body, stamp),
+                make_globe(
+                    device,
+                    queue,
+                    &globe_layout,
+                    &map_sampler,
+                    map.as_ref(),
+                    body,
+                    stamp,
+                ),
             ));
         }
 
@@ -307,13 +328,37 @@ impl SolarSystemGpu {
             ],
         });
 
-        let globe_shader = shader(device, "solar-globe", include_str!("shaders/earth_moon_globe.wgsl"));
-        let line_shader = shader(device, "solar-line", include_str!("shaders/earth_moon_line.wgsl"));
-        let star_shader = shader(device, "solar-star", include_str!("shaders/solar_star.wgsl"));
+        let globe_shader = shader(
+            device,
+            "solar-globe",
+            include_str!("shaders/earth_moon_globe.wgsl"),
+        );
+        let line_shader = shader(
+            device,
+            "solar-line",
+            include_str!("shaders/earth_moon_line.wgsl"),
+        );
+        let star_shader = shader(
+            device,
+            "solar-star",
+            include_str!("shaders/solar_star.wgsl"),
+        );
         let sun_shader = shader(device, "solar-sun", include_str!("shaders/solar_sun.wgsl"));
-        let ring_shader = shader(device, "solar-ring", include_str!("shaders/solar_ring.wgsl"));
-        let comet_shader = shader(device, "solar-comet", include_str!("shaders/solar_comet.wgsl"));
-        let marker_shader = shader(device, "solar-marker", include_str!("shaders/earth_moon_sat.wgsl"));
+        let ring_shader = shader(
+            device,
+            "solar-ring",
+            include_str!("shaders/solar_ring.wgsl"),
+        );
+        let comet_shader = shader(
+            device,
+            "solar-comet",
+            include_str!("shaders/solar_comet.wgsl"),
+        );
+        let marker_shader = shader(
+            device,
+            "solar-marker",
+            include_str!("shaders/earth_moon_sat.wgsl"),
+        );
 
         let globe_pipe_layout = pipeline_layout(device, &[&frame_layout, &globe_layout]);
         let simple_layout = pipeline_layout(device, &[&frame_layout]);
@@ -508,10 +553,16 @@ impl SolarSystemGpu {
             usage: wgpu::BufferUsages::INDEX,
         });
         let corners = [
-            Corner { corner: [-1.0, -1.0] },
-            Corner { corner: [1.0, -1.0] },
+            Corner {
+                corner: [-1.0, -1.0],
+            },
+            Corner {
+                corner: [1.0, -1.0],
+            },
             Corner { corner: [1.0, 1.0] },
-            Corner { corner: [-1.0, 1.0] },
+            Corner {
+                corner: [-1.0, 1.0],
+            },
         ];
         let idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
         let corners_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -539,14 +590,38 @@ impl SolarSystemGpu {
             .max(1);
         let mut rings = Vec::with_capacity(ring_slots);
         for i in 0..ring_slots {
-            let uniform = uniform_buffer(device, &format!("solar-ring-{i}"), std::mem::size_of::<RingUniform>());
-            let bind = bind_uniform(device, &ring_layout, &uniform, &format!("solar-ring-bind-{i}"));
+            let uniform = uniform_buffer(
+                device,
+                &format!("solar-ring-{i}"),
+                std::mem::size_of::<RingUniform>(),
+            );
+            let bind = bind_uniform(
+                device,
+                &ring_layout,
+                &uniform,
+                &format!("solar-ring-bind-{i}"),
+            );
             rings.push(RingGpu { uniform, bind });
         }
 
-        let line_vb = growable(device, "solar-lines", 8192, std::mem::size_of::<LineVertex>());
-        let comet_vb = growable(device, "solar-comets", 256, std::mem::size_of::<CometInstance>());
-        let marker_vb = growable(device, "solar-markers", 256, std::mem::size_of::<MarkerInstance>());
+        let line_vb = growable(
+            device,
+            "solar-lines",
+            8192,
+            std::mem::size_of::<LineVertex>(),
+        );
+        let comet_vb = growable(
+            device,
+            "solar-comets",
+            256,
+            std::mem::size_of::<CometInstance>(),
+        );
+        let marker_vb = growable(
+            device,
+            "solar-markers",
+            256,
+            std::mem::size_of::<MarkerInstance>(),
+        );
 
         Ok(Self {
             render_state,
@@ -631,12 +706,7 @@ impl SolarSystemGpu {
             right: vec4(scene.sky_right),
             up: vec4(scene.sky_up),
             look: vec4(scene.sky_look),
-            lens: [
-                scene.focal_px,
-                width as f32 * 0.5,
-                height as f32 * 0.5,
-                0.0,
-            ],
+            lens: [scene.focal_px, width as f32 * 0.5, height as f32 * 0.5, 0.0],
         };
         self.render_state
             .queue
@@ -660,16 +730,25 @@ impl SolarSystemGpu {
                 scene.to_camera.z as f32,
             ],
         };
-        self.render_state
-            .queue
-            .write_buffer(&self.sun_halo_uniform, 0, bytemuck::bytes_of(&sun_halo));
-        self.render_state
-            .queue
-            .write_buffer(&self.sun_core_uniform, 0, bytemuck::bytes_of(&sun_core));
+        self.render_state.queue.write_buffer(
+            &self.sun_halo_uniform,
+            0,
+            bytemuck::bytes_of(&sun_halo),
+        );
+        self.render_state.queue.write_buffer(
+            &self.sun_core_uniform,
+            0,
+            bytemuck::bytes_of(&sun_core),
+        );
 
         for globe in &scene.globes {
             if let Some((_, gpu_globe)) = self.globes.iter().find(|(body, _)| *body == globe.body) {
-                write_globe(&self.render_state.queue, &gpu_globe.uniform, globe, gpu_globe.has_texture);
+                write_globe(
+                    &self.render_state.queue,
+                    &gpu_globe.uniform,
+                    globe,
+                    gpu_globe.has_texture,
+                );
             }
         }
 
@@ -702,18 +781,22 @@ impl SolarSystemGpu {
             let line_verts = build_lines(&scene.lines);
             self.ensure_line_capacity(line_verts.len() as u32);
             if !line_verts.is_empty() {
-                self.render_state
-                    .queue
-                    .write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&line_verts));
+                self.render_state.queue.write_buffer(
+                    &self.line_vb,
+                    0,
+                    bytemuck::cast_slice(&line_verts),
+                );
             }
             self.line_count = line_verts.len() as u32;
             self.line_gen = scene.lines_gen;
         }
         self.ensure_comet_capacity(scene.comets.len() as u32);
         if !scene.comets.is_empty() {
-            self.render_state
-                .queue
-                .write_buffer(&self.comet_vb, 0, bytemuck::cast_slice(&scene.comets));
+            self.render_state.queue.write_buffer(
+                &self.comet_vb,
+                0,
+                bytemuck::cast_slice(&scene.comets),
+            );
         }
         let markers: Vec<MarkerInstance> = scene
             .markers
@@ -726,18 +809,20 @@ impl SolarSystemGpu {
             .collect();
         self.ensure_marker_capacity(markers.len() as u32);
         if !markers.is_empty() {
-            self.render_state
-                .queue
-                .write_buffer(&self.marker_vb, 0, bytemuck::cast_slice(&markers));
+            self.render_state.queue.write_buffer(
+                &self.marker_vb,
+                0,
+                bytemuck::cast_slice(&markers),
+            );
         }
 
         let target = self.target.as_ref().expect("cible GPU");
-        let mut encoder = self
-            .render_state
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("solar-encoder"),
-            });
+        let mut encoder =
+            self.render_state
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("solar-encoder"),
+                });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("solar-pass"),
@@ -790,7 +875,8 @@ impl SolarSystemGpu {
             let mut ring_i = 0usize;
             for &gi in &order {
                 let globe = &scene.globes[gi];
-                if let Some((_, gpu_globe)) = self.globes.iter().find(|(body, _)| *body == globe.body)
+                if let Some((_, gpu_globe)) =
+                    self.globes.iter().find(|(body, _)| *body == globe.body)
                 {
                     pass.set_bind_group(1, &gpu_globe.bind, &[]);
                     pass.draw_indexed(0..self.sphere_index_count, 0, 0..1);
@@ -903,9 +989,24 @@ pub fn ortho_view_proj(
     let tx = -(pan_x as f32) * sx;
     let ty = -(pan_y as f32) * sy;
     [
-        [sx * right.x as f32, sy * up.x as f32, sz * look.x as f32, 0.0],
-        [sx * right.y as f32, sy * up.y as f32, sz * look.y as f32, 0.0],
-        [sx * right.z as f32, sy * up.z as f32, sz * look.z as f32, 0.0],
+        [
+            sx * right.x as f32,
+            sy * up.x as f32,
+            sz * look.x as f32,
+            0.0,
+        ],
+        [
+            sx * right.y as f32,
+            sy * up.y as f32,
+            sz * look.y as f32,
+            0.0,
+        ],
+        [
+            sx * right.z as f32,
+            sy * up.z as f32,
+            sz * look.z as f32,
+            0.0,
+        ],
         [tx, ty, tz, 1.0],
     ]
 }
@@ -968,12 +1069,7 @@ fn star_color(bv: Option<f32>, alpha: u8) -> [f32; 4] {
         let u = ((t - 0.8) / 1.2).clamp(0.0, 1.0);
         (255.0, 195.0 - 80.0 * u, 125.0 - 90.0 * u)
     };
-    [
-        r / 255.0,
-        g / 255.0,
-        b / 255.0,
-        f32::from(alpha) / 255.0,
-    ]
+    [r / 255.0, g / 255.0, b / 255.0, f32::from(alpha) / 255.0]
 }
 
 fn annulus(slices: u32) -> (Vec<RingVertex>, Vec<u32>) {
@@ -1007,7 +1103,12 @@ fn make_globe(
     );
     let (view, has_texture) = match map {
         Some(image) => (
-            gpu::upload_rgba(device, queue, image, &format!("solar-{}-map", body.file_stem())),
+            gpu::upload_rgba(
+                device,
+                queue,
+                image,
+                &format!("solar-{}-map", body.file_stem()),
+            ),
             true,
         ),
         None => (
@@ -1059,7 +1160,12 @@ fn write_globe(queue: &wgpu::Queue, buffer: &wgpu::Buffer, draw: &GlobeDraw, has
         axis_z: vec4(draw.orientation.z_axis),
         to_sun: vec4(draw.to_sun),
         to_observer: vec4(draw.orientation.to_observer),
-        albedo_lon: [draw.albedo[0], draw.albedo[1], draw.albedo[2], draw.lon_offset],
+        albedo_lon: [
+            draw.albedo[0],
+            draw.albedo[1],
+            draw.albedo[2],
+            draw.lon_offset,
+        ],
         flags: [if has_texture { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
     };
     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
@@ -1207,7 +1313,8 @@ fn triangle_pipeline(
     depth_write: bool,
     compare: wgpu::CompareFunction,
 ) -> wgpu::RenderPipeline {
-    let owned: Vec<Option<wgpu::VertexBufferLayout<'_>>> = buffers.iter().cloned().map(Some).collect();
+    let owned: Vec<Option<wgpu::VertexBufferLayout<'_>>> =
+        buffers.iter().cloned().map(Some).collect();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),

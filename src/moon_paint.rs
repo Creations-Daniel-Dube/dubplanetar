@@ -121,16 +121,8 @@ impl MoonPainter {
                     false,
                     telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm),
                 );
-                let texture = self.moon_disk(
-                    ctx,
-                    moon,
-                    minute,
-                    radius_px,
-                    gain_q,
-                    gain,
-                    moon_light,
-                    true,
-                );
+                let texture =
+                    self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain, moon_light, true);
                 let ppp_f = ppp as f32;
                 let size = texture.size();
                 let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);

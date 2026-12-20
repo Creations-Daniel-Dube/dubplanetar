@@ -212,11 +212,7 @@ impl LunarMoonRaster {
         }
 
         let map_ready = self.map.is_some() && self.map_stamp == stamp;
-        let texture = if map_ready {
-            self.map.clone()
-        } else {
-            None
-        };
+        let texture = if map_ready { self.map.clone() } else { None };
         let texture_path = if map_ready {
             None
         } else {
@@ -224,11 +220,7 @@ impl LunarMoonRaster {
         };
 
         let bump_ready = self.bump_loaded && self.bump_stamp == bump_stamp;
-        let bump = if bump_ready {
-            self.bump.clone()
-        } else {
-            None
-        };
+        let bump = if bump_ready { self.bump.clone() } else { None };
         let bump_path = if bump_ready {
             None
         } else {
@@ -348,8 +340,7 @@ impl PairPlanetRaster {
             if cached.key.body == body {
                 let [w, h] = cached.texture.size();
                 let rp = cached.key.radius_px.max(1) as f32;
-                let display =
-                    egui::vec2(w as f32 * radius_pts / rp, h as f32 * radius_pts / rp);
+                let display = egui::vec2(w as f32 * radius_pts / rp, h as f32 * radius_pts / rp);
                 let rect = egui::Rect::from_center_size(center, display);
                 ui.painter().image(
                     cached.texture.id(),
@@ -403,8 +394,7 @@ impl PairPlanetRaster {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
             } else {
-                let texture =
-                    ctx.load_texture(self.tex_name, color, egui::TextureOptions::LINEAR);
+                let texture = ctx.load_texture(self.tex_name, color, egui::TextureOptions::LINEAR);
                 self.cache = Some(PairPlanetCached {
                     key: pending,
                     texture,
@@ -681,7 +671,11 @@ impl EphemeridesEventWindow {
             }
             SelectedEvent::Jupiter(_) => {
                 if place {
-                    self.sat_view.request_sim_layout(layout.view_pos, layout.view_size, layout_token);
+                    self.sat_view.request_sim_layout(
+                        layout.view_pos,
+                        layout.view_size,
+                        layout_token,
+                    );
                 }
                 self.sat_view.ui(ctx, observation, &mut self.jupiter_body);
                 if self.jupiter_body.is_none() {
@@ -690,8 +684,11 @@ impl EphemeridesEventWindow {
             }
             SelectedEvent::Comet(_) => {
                 if place {
-                    self.comet_view
-                        .request_sim_layout(layout.view_pos, layout.view_size, layout_token);
+                    self.comet_view.request_sim_layout(
+                        layout.view_pos,
+                        layout.view_size,
+                        layout_token,
+                    );
                 }
                 self.comet_view.ui(ctx, observation, &mut self.comet_sel);
                 if self.comet_sel.is_none() {
@@ -736,7 +733,10 @@ impl EphemeridesEventWindow {
 
         let mut open = true;
         let controls = egui::Window::new(event_title(&event))
-            .id(egui::Id::unique(("ephemerides-event-controls", layout_token)))
+            .id(egui::Id::unique((
+                "ephemerides-event-controls",
+                layout_token,
+            )))
             .open(&mut open);
         let controls = apply_sim_window_frame(
             controls,
@@ -757,11 +757,9 @@ impl EphemeridesEventWindow {
                     .size(13.0),
             );
             ui.label(
-                egui::RichText::new(
-                    "Échap ferme la fenêtre. L'horloge globale est synchronisée.",
-                )
-                .color(DIM)
-                .size(12.0),
+                egui::RichText::new("Échap ferme la fenêtre. L'horloge globale est synchronisée.")
+                    .color(DIM)
+                    .size(12.0),
             );
         });
 
@@ -809,8 +807,8 @@ impl EphemeridesEventWindow {
                 (shadow.shadow_east_km.hypot(shadow.shadow_north_km) + shadow.penumbra_radius_km)
                     * 1.15,
             );
-        let px_per_km = f64::from(rect.height().min(rect.width()) * 0.42) * self.lunar_zoom
-            / field_km.max(1.0);
+        let px_per_km =
+            f64::from(rect.height().min(rect.width()) * 0.42) * self.lunar_zoom / field_km.max(1.0);
         let moon_c = rect.center();
         let moon_r = (shadow.moon_radius_km * px_per_km) as f32;
         let pen_r = (shadow.penumbra_radius_km * px_per_km) as f32;
@@ -1056,8 +1054,7 @@ impl EphemeridesEventWindow {
             )
         });
 
-        let px_per_as =
-            f64::from(rect.height().min(rect.width()) * 0.42) * self.pair_zoom / field;
+        let px_per_as = f64::from(rect.height().min(rect.width()) * 0.42) * self.pair_zoom / field;
         // Convention céleste (comme SatelliteWindow) : nord en haut → est à gauche.
         let sign: f64 = if observation.north_down { 1.0 } else { -1.0 };
 
@@ -1307,7 +1304,6 @@ fn body_disc_color(body: Body) -> egui::Color32 {
     }
 }
 
-
 /// Disposition d'ouverture des fenêtres SIM (vue + bandeau animation).
 struct SimLayout {
     view_pos: egui::Pos2,
@@ -1444,4 +1440,3 @@ fn event_summary(event: &SelectedEvent) -> String {
         ),
     }
 }
-

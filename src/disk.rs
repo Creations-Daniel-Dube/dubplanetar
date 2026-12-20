@@ -10,7 +10,7 @@
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 
-use crate::bodies::{self, Body, AXIS_REACH, CANVAS_MARGIN, HeightMap, RingZone};
+use crate::bodies::{self, AXIS_REACH, Body, CANVAS_MARGIN, HeightMap, RingZone};
 use crate::ephemeris::{self, Orientation, Vec3};
 
 const AXIS_RGBA: [u8; 4] = [70, 150, 255, 255];
@@ -208,11 +208,7 @@ fn pixel_color(
 }
 
 fn opaque_or_clear(rgba: [u8; 4]) -> Option<[u8; 4]> {
-    if rgba[3] == 0 {
-        None
-    } else {
-        Some(rgba)
-    }
+    if rgba[3] == 0 { None } else { Some(rgba) }
 }
 
 struct SurfaceHit {
@@ -283,11 +279,7 @@ fn day_factor(mu: f64, facing: f64, look: DiskLook) -> f64 {
     } else {
         let t = ((mu_s + soft) / (2.0 * soft)).clamp(0.0, 1.0);
         let s = t * t * (3.0 - 2.0 * t);
-        if look.flat_lit {
-            s
-        } else {
-            s * mu_s.max(0.0)
-        }
+        if look.flat_lit { s } else { s * mu_s.max(0.0) }
     };
     if look.flat_lit {
         lit
@@ -1065,7 +1057,10 @@ mod tests {
         let edge_flat = luma(flat.get_pixel(cx + 62, cy));
         let edge_dark = luma(dark.get_pixel(cx + 62, cy));
         let center = luma(dark.get_pixel(cx, cy));
-        assert!(edge_dark + 20 < edge_flat, "limbe {edge_dark} contre {edge_flat}");
+        assert!(
+            edge_dark + 20 < edge_flat,
+            "limbe {edge_dark} contre {edge_flat}"
+        );
         assert!(center > edge_dark + 20, "centre {center} limbe {edge_dark}");
     }
 

@@ -6,10 +6,10 @@
 //! Le Soleil est une source de lumière ; les étiquettes restent en egui.
 //! Comètes MPC (noyau + queues) filtrées autour de la date d'observation.
 
-use std::collections::HashMap;
-use std::f64::consts::FRAC_PI_2;
 #[cfg(test)]
 use image::RgbaImage;
+use std::collections::HashMap;
+use std::f64::consts::FRAC_PI_2;
 
 use crate::animation;
 use crate::bodies::{self, Body};
@@ -19,15 +19,15 @@ use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
 use crate::comet_ephemeris;
 use crate::comet_render;
 use crate::comet_view_window::CometViewWindow;
-use crate::ephemeris::{self, Vec3};
 #[cfg(test)]
 use crate::ephemeris::Orientation;
-use crate::solar_system_gpu::{
-    ecliptic_orientation, ortho_view_proj, CometInstance, GlobeDraw, LineStrip, SceneFrame,
-    SolarSystemGpu,
-};
+use crate::ephemeris::{self, Vec3};
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
+use crate::solar_system_gpu::{
+    CometInstance, GlobeDraw, LineStrip, SceneFrame, SolarSystemGpu, ecliptic_orientation,
+    ortho_view_proj,
+};
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
 use crate::view_keys;
 
@@ -564,10 +564,7 @@ impl Panel for SolarSystemPanel {
             show_periodic: self.show_periodic_comets,
             mag_q: (self.comet_mag_limit * 10.0).round() as i32,
             focus: self.orbit_focus.clone(),
-            selected: self
-                .selected_comet
-                .as_ref()
-                .map(|c| c.designation.clone()),
+            selected: self.selected_comet.as_ref().map(|c| c.designation.clone()),
         };
         if self.line_key.as_ref() != Some(&line_key) {
             let mut lines = Vec::new();
@@ -613,9 +610,8 @@ impl Panel for SolarSystemPanel {
             let display_r = planet_visual_radius_px(body, size_scale);
             let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
             let globe_r_px = display_r / extent;
-            let orientation = ecliptic_orientation(ephemeris::map_disc_orientation(
-                body, jd, pos, cam.look,
-            ));
+            let orientation =
+                ecliptic_orientation(ephemeris::map_disc_orientation(body, jd, pos, cam.look));
             let albedo = body.albedo();
             globes.push(GlobeDraw {
                 body,
@@ -649,15 +645,11 @@ impl Panel for SolarSystemPanel {
                 let style = comet_render::style_from_magnitude(mag, size_scale);
                 let dir = comet_render::anti_sun_cam(pos, cam.right, cam.up);
                 let to_sun = (-pos).normalized();
-                let sun_dir = [
-                    to_sun.dot(cam.right) as f32,
-                    to_sun.dot(cam.up) as f32,
-                ];
+                let sun_dir = [to_sun.dot(cam.right) as f32, to_sun.dot(cam.up) as f32];
                 let mag_v = mag.unwrap_or(12.0);
                 let luminous = mag_v <= COMET_LUMINOUS_MAG;
                 if luminous
-                    && let (Some(tier), Some((tx, ty))) =
-                        (comet_render::sprite_tier_of(style), dir)
+                    && let (Some(tier), Some((tx, ty))) = (comet_render::sprite_tier_of(style), dir)
                 {
                     let (width, height) = comet_render::billboard_size_px(style);
                     let layer = (tier * comet_render::N_VARIANTS
@@ -916,7 +908,11 @@ impl SolarSystemPanel {
 
         match self.comet_search_sort {
             CometSearchSort::Name => {
-                entries.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.designation.cmp(&b.designation)));
+                entries.sort_by(|a, b| {
+                    a.label
+                        .cmp(&b.label)
+                        .then_with(|| a.designation.cmp(&b.designation))
+                });
             }
             CometSearchSort::Perihelion => {
                 entries.sort_by(|a, b| {
@@ -1906,8 +1902,14 @@ mod tests {
     fn far_sun_stays_inside_inner_orbits() {
         // Vue large : le Soleil reste une étoile brillante, pas un disque géant.
         let (far_core, far_halo) = sun_screen_px(1.3, 10.0, 1.0);
-        assert!(far_core >= 1.2 && far_core <= 2.2, "noyau d'étoile : {far_core}");
-        assert!(far_halo >= 14.0 && far_halo <= 22.0, "halo étoile : {far_halo}");
+        assert!(
+            far_core >= 1.2 && far_core <= 2.2,
+            "noyau d'étoile : {far_core}"
+        );
+        assert!(
+            far_halo >= 14.0 && far_halo <= 22.0,
+            "halo étoile : {far_halo}"
+        );
         // Orbites intérieures lisibles : le halo reste dans l'orbite terrestre.
         let (_mid_core, mid_halo) = sun_screen_px(1.3, 90.0, 1.0);
         assert!(mid_halo < 90.0 * SUN_HALO_MAX_AU + 0.01, "halo {mid_halo}");
@@ -1935,8 +1937,16 @@ mod tests {
         let planet = line_color(ORBIT);
         let comet = line_color(COMET_ORBIT);
         let luma = |c: [f32; 4]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3];
-        assert!(comet[3] > 0.9, "orbite de comète trop transparente : {}", comet[3]);
-        assert!(luma(comet) > 0.16, "orbite de comète trop sombre : {}", luma(comet));
+        assert!(
+            comet[3] > 0.9,
+            "orbite de comète trop transparente : {}",
+            comet[3]
+        );
+        assert!(
+            luma(comet) > 0.16,
+            "orbite de comète trop sombre : {}",
+            luma(comet)
+        );
         assert!(
             (planet[0] - planet[1]).abs() < 0.01 && (planet[1] - planet[2]).abs() < 0.01,
             "orbite planète pas grise"

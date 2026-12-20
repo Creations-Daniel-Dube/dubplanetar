@@ -10,13 +10,11 @@ use chrono::{Local, TimeZone, Utc};
 use egui::{Color32, FontId, Pos2, RichText, Sense, Stroke, Vec2};
 use egui_plot::{HoverPosition, Line, Plot, PlotMemory, PlotPoint, PlotPoints};
 
-use crate::aurora_fetch::{
-    self, AuroraData, AuroraStatus, AuroraStore, ForecastKind, SeriesPoint,
-};
+use crate::aurora_fetch::{self, AuroraData, AuroraStatus, AuroraStore, ForecastKind, SeriesPoint};
 use crate::geolocation::{self, GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
-use crate::view_keys;
 use crate::state::Observation;
+use crate::view_keys;
 
 const BG: Color32 = Color32::from_rgb(48, 8, 10);
 const LABEL: Color32 = Color32::from_rgb(235, 210, 205);
@@ -395,7 +393,12 @@ fn intensity_color_kp(kp: f64) -> Color32 {
 }
 
 fn paint_presentement(ui: &mut egui::Ui, data: &AuroraData) {
-    ui.label(RichText::new("PRÉSENTEMENT").color(ORANGE).size(24.0).strong());
+    ui.label(
+        RichText::new("PRÉSENTEMENT")
+            .color(ORANGE)
+            .size(24.0)
+            .strong(),
+    );
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
@@ -733,11 +736,7 @@ fn paint_forecast(ui: &mut egui::Ui, data: &AuroraData, days: u8) {
                         let dt = Utc
                             .timestamp_opt(p.t as i64, 0)
                             .single()
-                            .map(|d| {
-                                d.with_timezone(&Local)
-                                    .format("%d/%m %H:%M")
-                                    .to_string()
-                            })
+                            .map(|d| d.with_timezone(&Local).format("%d/%m %H:%M").to_string())
                             .unwrap_or_else(|| "—".into());
                         let kind = match p.kind {
                             ForecastKind::Observed => "observé",

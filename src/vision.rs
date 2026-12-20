@@ -151,10 +151,7 @@ mod tests {
             (7.5..8.3).contains(&neptune),
             "Neptune {neptune}, attendu près de +8"
         );
-        assert!(
-            venus < neptune - 10.0,
-            "Vénus {venus} Neptune {neptune}"
-        );
+        assert!(venus < neptune - 10.0, "Vénus {venus} Neptune {neptune}");
     }
 
     #[test]

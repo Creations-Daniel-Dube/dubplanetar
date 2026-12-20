@@ -111,9 +111,7 @@ fn embed_faint_catalog() {
 fn embed_windows_icon() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let ico = Path::new(&manifest)
-        .join("images")
-        .join("dubPlanetar.ico");
+    let ico = Path::new(&manifest).join("images").join("dubPlanetar.ico");
     let ico = ico.to_string_lossy().replace('\\', "/");
     let rc = out.join("resource.rc");
     std::fs::write(&rc, format!("1 ICON \"{ico}\"\n")).expect("écriture du fichier de ressources");

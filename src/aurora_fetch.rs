@@ -466,11 +466,7 @@ fn fetch_ovation(lat_deg: f64, lon_deg: f64) -> Result<(f64, f64), String> {
             return None;
         }
         let idx = (lon * 181 + (lat + 90)) as usize;
-        if filled[idx] {
-            Some(grid[idx])
-        } else {
-            None
-        }
+        if filled[idx] { Some(grid[idx]) } else { None }
     };
 
     let lon_i = lon_ovation(lon_deg).round() as i32 % 360;

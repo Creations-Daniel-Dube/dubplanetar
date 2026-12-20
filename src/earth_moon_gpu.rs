@@ -10,9 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::bodies::{self, Body};
 use crate::ephemeris::{Orientation, Vec3};
-use crate::gpu::{
-    self, Offscreen, COLOR_FORMAT, DEPTH_FORMAT,
-};
+use crate::gpu::{self, COLOR_FORMAT, DEPTH_FORMAT, Offscreen};
 const SPHERE_SLICES: u32 = 64;
 const SPHERE_STACKS: u32 = 32;
 const DEPTH_KM: f32 = 8_000_000.0;
@@ -188,8 +186,22 @@ impl EarthMoonGpu {
         let max_dim = device.limits().max_texture_dimension_2d;
         let earth_map = gpu::prepare_map(bodies::load_texture(Body::Earth), max_dim);
         let moon_map = gpu::prepare_map(bodies::load_texture(Body::Moon), max_dim);
-        let earth = make_globe(device, queue, &globe_layout, &sampler, earth_map.as_ref(), "earth");
-        let moon = make_globe(device, queue, &globe_layout, &sampler, moon_map.as_ref(), "moon");
+        let earth = make_globe(
+            device,
+            queue,
+            &globe_layout,
+            &sampler,
+            earth_map.as_ref(),
+            "earth",
+        );
+        let moon = make_globe(
+            device,
+            queue,
+            &globe_layout,
+            &sampler,
+            moon_map.as_ref(),
+            "moon",
+        );
 
         let globe_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("earth-moon-globe"),
@@ -204,11 +216,12 @@ impl EarthMoonGpu {
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/earth_moon_line.wgsl").into()),
         });
 
-        let globe_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("earth-moon-globe-pipe-layout"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&globe_layout)],
-            immediate_size: 0,
-        });
+        let globe_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("earth-moon-globe-pipe-layout"),
+                bind_group_layouts: &[Some(&frame_layout), Some(&globe_layout)],
+                immediate_size: 0,
+            });
         let simple_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("earth-moon-simple-pipe-layout"),
             bind_group_layouts: &[Some(&frame_layout)],
@@ -359,10 +372,16 @@ impl EarthMoonGpu {
         });
 
         let corners = [
-            SatCorner { corner: [-1.0, -1.0] },
-            SatCorner { corner: [1.0, -1.0] },
+            SatCorner {
+                corner: [-1.0, -1.0],
+            },
+            SatCorner {
+                corner: [1.0, -1.0],
+            },
             SatCorner { corner: [1.0, 1.0] },
-            SatCorner { corner: [-1.0, 1.0] },
+            SatCorner {
+                corner: [-1.0, 1.0],
+            },
         ];
         let sat_idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
         let sat_corners = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -458,18 +477,20 @@ impl EarthMoonGpu {
         let line_verts = build_lines(&scene.lines);
         self.ensure_line_capacity(line_verts.len() as u32);
         if !line_verts.is_empty() {
-            self.render_state
-                .queue
-                .write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&line_verts));
+            self.render_state.queue.write_buffer(
+                &self.line_vb,
+                0,
+                bytemuck::cast_slice(&line_verts),
+            );
         }
 
         let target = self.target.as_ref().expect("cible GPU");
-        let mut encoder = self
-            .render_state
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("earth-moon-encoder"),
-            });
+        let mut encoder =
+            self.render_state
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("earth-moon-encoder"),
+                });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("earth-moon-pass"),
@@ -530,12 +551,15 @@ impl EarthMoonGpu {
             return;
         }
         let cap = needed.next_power_of_two().max(64);
-        self.sat_instances = self.render_state.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("earth-moon-sat-inst"),
-            size: (cap as u64) * std::mem::size_of::<SatInstance>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        self.sat_instances = self
+            .render_state
+            .device
+            .create_buffer(&wgpu::BufferDescriptor {
+                label: Some("earth-moon-sat-inst"),
+                size: (cap as u64) * std::mem::size_of::<SatInstance>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
         self.sat_capacity = cap;
     }
 
@@ -544,12 +568,15 @@ impl EarthMoonGpu {
             return;
         }
         let cap = needed.next_power_of_two().max(256);
-        self.line_vb = self.render_state.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("earth-moon-line-vb"),
-            size: (cap as u64) * std::mem::size_of::<LineVertex>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        self.line_vb = self
+            .render_state
+            .device
+            .create_buffer(&wgpu::BufferDescriptor {
+                label: Some("earth-moon-line-vb"),
+                size: (cap as u64) * std::mem::size_of::<LineVertex>() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
         self.line_capacity = cap;
     }
 }

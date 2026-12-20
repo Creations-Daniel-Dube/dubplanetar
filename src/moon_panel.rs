@@ -647,8 +647,7 @@ fn paint_labeled_star_marker(
     north_down: bool,
     star: &LabeledStar,
 ) {
-    let Some((pos, radius)) =
-        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    let Some((pos, radius)) = labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
     else {
         return;
     };
@@ -674,8 +673,7 @@ fn paint_labeled_star_name(
     north_down: bool,
     star: &LabeledStar,
 ) {
-    let Some((pos, radius)) =
-        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    let Some((pos, radius)) = labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
     else {
         return;
     };

@@ -16,7 +16,7 @@ use chrono::{Datelike, Utc};
 use crate::animation;
 use crate::bodies::Body;
 use crate::earth_moon_gpu::{
-    color32_rgba, ortho_view_proj, EarthMoonGpu, GlobeDraw, LineStrip, SatInstance, SceneFrame,
+    EarthMoonGpu, GlobeDraw, LineStrip, SatInstance, SceneFrame, color32_rgba, ortho_view_proj,
 };
 use crate::ephemeris::{self, Vec3};
 use crate::panel::Panel;
@@ -279,11 +279,9 @@ impl Panel for EarthMoonPanel {
         let moon_z = cam.project(moon_km).2;
         let show_names = self.show_labels && shown <= LABEL_CAP;
         let selected = self.selected;
-        let sun_km = ephemeris::ecliptic_to_equatorial(ephemeris::heliocentric_ecliptic(
-            Body::Earth,
-            jd,
-        ) * -1.0)
-            * ephemeris::AU_KM;
+        let sun_km = ephemeris::ecliptic_to_equatorial(
+            ephemeris::heliocentric_ecliptic(Body::Earth, jd) * -1.0,
+        ) * ephemeris::AU_KM;
         let to_observer = (-cam.look).normalized();
         let to_sun_earth = sun_km.normalized();
         let to_sun_moon = (sun_km - moon_km).normalized();
@@ -305,7 +303,10 @@ impl Panel for EarthMoonPanel {
                 }
             }
             if let Some(id) = self.selected {
-                if self.selected_orbit_key.is_some_and(|(norad, _)| norad == id) {
+                if self
+                    .selected_orbit_key
+                    .is_some_and(|(norad, _)| norad == id)
+                {
                     lines.push(LineStrip {
                         points: self.selected_orbit.clone(),
                         color: color32_rgba(SELECT_ORBIT),
@@ -396,12 +397,7 @@ impl Panel for EarthMoonPanel {
         }
 
         paint_sat_overlays(&clip, &dots, &self.fixes, selected, hover, show_names);
-        paint_body_label(
-            &clip,
-            to_screen(0.0, 0.0),
-            earth_r_px,
-            "Terre",
-        );
+        paint_body_label(&clip, to_screen(0.0, 0.0), earth_r_px, "Terre");
         paint_body_label(
             &clip,
             to_screen(cam.project(moon_km).0, cam.project(moon_km).1),
@@ -421,8 +417,7 @@ impl Panel for EarthMoonPanel {
             || self.inflight.is_some()
             || self.force_analyst
         {
-            ui.ctx()
-                .request_repaint_after(Duration::from_millis(120));
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         animation::bar_with_seconds(ui, observation, full);
     }
@@ -551,7 +546,8 @@ impl EarthMoonPanel {
         }
 
         let snap = self.store.snapshot();
-        let matched = sat_catalog::select_refs(&snap.active, &snap.analyst, self.mode, 1, &[]).matched;
+        let matched =
+            sat_catalog::select_refs(&snap.active, &snap.analyst, self.mode, 1, &[]).matched;
         let row2 = egui::Rect::from_min_size(
             egui::pos2(full.left() + 16.0, full.top() + 116.0),
             egui::vec2(full.width() - 32.0, 28.0),
@@ -620,7 +616,8 @@ impl EarthMoonPanel {
                     }
                     ui.label(egui::RichText::new(cache).color(DIM));
                 }
-                if snap.active_stale_epoch || (matches!(self.mode, ViewMode::Full) && snap.analyst_stale_epoch)
+                if snap.active_stale_epoch
+                    || (matches!(self.mode, ViewMode::Full) && snap.analyst_stale_epoch)
                 {
                     ui.label(
                         egui::RichText::new("époque > 7 jours")
@@ -794,10 +791,7 @@ fn fingerprint(snap: &Snapshot, refs: &[sat_catalog::SatRef]) -> u64 {
         let id = sat_catalog::record(&snap.active, &snap.analyst, *refer)
             .map(|rec| rec.norad_id())
             .unwrap_or(0);
-        hash = hash
-            .wrapping_mul(0x9E3779B97F4A7C15)
-            .wrapping_add(id)
-            ^ (i as u64);
+        hash = hash.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(id) ^ (i as u64);
     }
     hash
 }
@@ -832,7 +826,11 @@ fn search_hits(
         if name.contains(&needle) || id.starts_with(&needle) {
             out.push((
                 rec.norad_id(),
-                format!("{} · {}", rec.name(), sat_catalog::format_count(rec.norad_id() as usize)),
+                format!(
+                    "{} · {}",
+                    rec.name(),
+                    sat_catalog::format_count(rec.norad_id() as usize)
+                ),
             ));
         }
     };
@@ -989,7 +987,12 @@ fn hit_dot(pos: egui::Pos2, dots: &[Dot]) -> Option<u64> {
     best.map(|(_, id)| id)
 }
 
-fn paint_card(painter: &egui::Painter, room: egui::Rect, fix: &SatFix, when: chrono::DateTime<Utc>) {
+fn paint_card(
+    painter: &egui::Painter,
+    room: egui::Rect,
+    fix: &SatFix,
+    when: chrono::DateTime<Utc>,
+) {
     let age = sat_propagate::epoch_age_days(fix.epoch, when);
     let lines = [
         fix.name.clone(),
@@ -1012,7 +1015,11 @@ fn paint_card(painter: &egui::Painter, room: egui::Rect, fix: &SatFix, when: chr
         egui::pos2(room.right() - width - 12.0, room.bottom() - height - 28.0),
         egui::vec2(width, height),
     );
-    painter.rect_filled(rect, 6.0, egui::Color32::from_rgba_unmultiplied(8, 12, 22, 210));
+    painter.rect_filled(
+        rect,
+        6.0,
+        egui::Color32::from_rgba_unmultiplied(8, 12, 22, 210),
+    );
     painter.rect_stroke(
         rect,
         6.0,
@@ -1034,12 +1041,9 @@ fn paint_banner(painter: &egui::Painter, full: egui::Rect, snap: &Snapshot, mode
     let text = if snap.active.is_empty() && snap.loading_active {
         Some("Téléchargement des éléments orbitaux...".to_owned())
     } else if snap.active.is_empty() {
-        snap.active_error.as_ref().map(|err| {
-            format!(
-                "Éléments orbitaux indisponibles : {}",
-                short_err(err)
-            )
-        })
+        snap.active_error
+            .as_ref()
+            .map(|err| format!("Éléments orbitaux indisponibles : {}", short_err(err)))
     } else if matches!(mode, ViewMode::Full) && snap.analyst.is_empty() && snap.loading_analyst {
         Some("Téléchargement des débris...".to_owned())
     } else if matches!(mode, ViewMode::Full) && snap.analyst.is_empty() {
@@ -1098,10 +1102,7 @@ fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_km: f64) {
     let x0 = room.left() + 16.0;
     let stroke = egui::Stroke::new(1.5, DIM);
     painter.line_segment([egui::pos2(x0, y), egui::pos2(x0 + len, y)], stroke);
-    painter.line_segment(
-        [egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)],
-        stroke,
-    );
+    painter.line_segment([egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)], stroke);
     painter.line_segment(
         [egui::pos2(x0 + len, y - 4.0), egui::pos2(x0 + len, y + 4.0)],
         stroke,
@@ -1114,4 +1115,3 @@ fn paint_scale(painter: &egui::Painter, room: egui::Rect, px_per_km: f64) {
         DIM,
     );
 }
-

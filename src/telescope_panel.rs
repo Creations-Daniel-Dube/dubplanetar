@@ -21,7 +21,7 @@ use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
 use crate::state::{self, Observation};
 use crate::telescope_optics::{
-    self, Barlow, Optics, AFOV_DEG, APERTURES_MM, EYEPIECES_MM, FOCALS_MM, STAR_LIGHT_DEFAULT,
+    self, AFOV_DEG, APERTURES_MM, Barlow, EYEPIECES_MM, FOCALS_MM, Optics, STAR_LIGHT_DEFAULT,
     TARGETS,
 };
 use crate::view_keys;
@@ -59,7 +59,7 @@ pub struct TelescopePanel {
     moons: MoonPainter,
     /// Masque opaque hors du cercle, recalculé quand le rayon en pixels change.
     mask: Option<(i32, egui::TextureHandle)>,
-    /// Halo gaussien par-dessus la Lune.
+    /// Halo gaussien par-dessus la Lune ou la planète.
     halo: Option<(HaloKey, egui::TextureHandle)>,
 }
 
@@ -458,7 +458,8 @@ impl TelescopePanel {
             self.pan_east_arcsec,
             self.pan_north_arcsec,
         );
-        let mut stars = star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
+        let mut stars =
+            star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         let optics = self.optics.compute();
         stars.retain(|star| f64::from(star.mag) <= optics.limiting_mag);
         stars.sort_by(|a, b| b.mag.total_cmp(&a.mag));
@@ -474,7 +475,10 @@ impl TelescopePanel {
             STAR_LIGHT_DEFAULT,
         );
 
-        if let Some(cached) = self.cache.as_ref().filter(|cached| cached.key.body == self.target)
+        if let Some(cached) = self
+            .cache
+            .as_ref()
+            .filter(|cached| cached.key.body == self.target)
         {
             let [w, h] = cached.texture.size();
             let cached_radius = f64::from(cached.key.radius_px).max(1.0);
@@ -490,19 +494,22 @@ impl TelescopePanel {
             );
         }
 
-        if self.target == Body::Moon {
-            let disk_radius = (app.eq_diameter_arcsec * 0.5 * scale) as f32;
-            let limb = bright_limb_screen(app.bright_limb_pa_rad, sign);
-            self.paint_gaussian_halo(
-                ui.ctx(),
-                &painter,
-                object_center,
-                disk_radius,
-                telescope_optics::moon_halo_strength(magnitude, optics.exit_pupil_mm),
-                app.phase_angle_rad as f32,
-                limb,
-            );
-        }
+        let disk_radius = (app.eq_diameter_arcsec * 0.5 * scale) as f32;
+        let limb = bright_limb_screen(app.bright_limb_pa_rad, sign);
+        let strength = if self.target == Body::Moon {
+            telescope_optics::moon_halo_strength(magnitude, optics.exit_pupil_mm)
+        } else {
+            telescope_optics::planet_halo_strength(magnitude, optics.exit_pupil_mm)
+        };
+        self.paint_gaussian_halo(
+            ui.ctx(),
+            &painter,
+            object_center,
+            disk_radius,
+            strength,
+            app.phase_angle_rad as f32,
+            limb,
+        );
 
         if let Some(system) = system {
             let sight = TelescopeSight {
@@ -593,7 +600,8 @@ fn paint_circle_mask(
         match mask {
             Some((_, texture)) => texture.set(image, egui::TextureOptions::NEAREST),
             None => {
-                let texture = ctx.load_texture("telescope-mask", image, egui::TextureOptions::NEAREST);
+                let texture =
+                    ctx.load_texture("telescope-mask", image, egui::TextureOptions::NEAREST);
                 *mask = Some((radius_px, texture));
             }
         }
@@ -635,7 +643,10 @@ fn paint_circle_mask(
         }
         if rect.bottom() < room.bottom() {
             clip.rect_filled(
-                egui::Rect::from_min_max(egui::pos2(room.left(), rect.bottom()), room.right_bottom()),
+                egui::Rect::from_min_max(
+                    egui::pos2(room.left(), rect.bottom()),
+                    room.right_bottom(),
+                ),
                 0.0,
                 egui::Color32::BLACK,
             );
@@ -685,7 +696,7 @@ fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -
 const HALO_SPREAD: f32 = 2.60;
 
 impl TelescopePanel {
-    /// Halo gaussien par-dessus la Lune. Le bord suit la zone éclairée.
+    /// Halo gaussien par-dessus le disque. Le bord suit la zone éclairée.
     fn paint_gaussian_halo(
         &mut self,
         ctx: &egui::Context,
@@ -714,7 +725,8 @@ impl TelescopePanel {
                     *cached = key;
                 }
                 None => {
-                    let texture = ctx.load_texture("telescope-halo", image, egui::TextureOptions::LINEAR);
+                    let texture =
+                        ctx.load_texture("telescope-halo", image, egui::TextureOptions::LINEAR);
                     self.halo = Some((key, texture));
                 }
             }
@@ -751,7 +763,7 @@ fn lit_disk_point(along: f32, perp: f32, phase: f32) -> bool {
 
 /// Halo gaussien dont le bord suit la zone éclairée.
 ///
-/// Le calque passe par-dessus la Lune : un liseré suit le limbe éclairé et le
+/// Le calque passe par-dessus le disque : un liseré suit le limbe éclairé et le
 /// terminateur, puis le dégradé s'éloigne dans le ciel. Le centre de la zone
 /// éclairée et le côté nuit restent lisibles.
 fn halo_image(strength: f32, phase: f32, limb: (f32, f32)) -> egui::ColorImage {
@@ -1231,8 +1243,16 @@ mod tests {
         let far = side - 2;
         let near_px = image.pixels[center * side + near];
         let far_px = image.pixels[center * side + far];
-        assert!(inside.a() < 8, "le halo ne doit pas voiler le centre : {}", inside.a());
-        assert!(near_px.a() > 20, "halo trop faible au limbe : {}", near_px.a());
+        assert!(
+            inside.a() < 8,
+            "le halo ne doit pas voiler le centre : {}",
+            inside.a()
+        );
+        assert!(
+            near_px.a() > 20,
+            "halo trop faible au limbe : {}",
+            near_px.a()
+        );
         assert!(far_px.a() < near_px.a() / 3, "le dégradé ne s'éteint pas");
         let rim = ((center as f32 + moon_r - 2.0).round() as usize).min(side - 1);
         let rim_px = image.pixels[center * side + rim];

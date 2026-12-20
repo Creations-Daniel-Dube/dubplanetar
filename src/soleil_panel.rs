@@ -459,7 +459,9 @@ fn paint_header(
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        format!("{orientation}  {source}  Molette ou W/S pour zoomer, glisser ou A/D pour déplacer."),
+        format!(
+            "{orientation}  {source}  Molette ou W/S pour zoomer, glisser ou A/D pour déplacer."
+        ),
         egui::FontId::proportional(14.0),
         DIM,
     );

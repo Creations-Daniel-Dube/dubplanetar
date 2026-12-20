@@ -224,7 +224,12 @@ pub fn bar_with_seconds(ui: &mut egui::Ui, observation: &mut Observation, full: 
     bar_impl(ui, observation, full, true);
 }
 
-fn bar_impl(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect, with_seconds: bool) {
+fn bar_impl(
+    ui: &mut egui::Ui,
+    observation: &mut Observation,
+    full: egui::Rect,
+    with_seconds: bool,
+) {
     let rect = egui::Rect::from_min_max(
         egui::pos2(full.left() + 12.0, full.bottom() - RESERVE_H + 6.0),
         egui::pos2(full.right() - 12.0, full.bottom() - 8.0),
@@ -294,19 +299,19 @@ fn bar_impl(ui: &mut egui::Ui, observation: &mut Observation, full: egui::Rect, 
             .speed(0.25),
     );
     let mut unit = observation.step_unit;
-        egui::ComboBox::from_id_salt("animation-step-unit")
-            .selected_text(unit.label())
-            .width(108.0)
-            .show_ui(&mut left, |ui| {
-                if with_seconds {
-                    ui.selectable_value(&mut unit, StepUnit::Seconds, StepUnit::Seconds.label());
-                }
-                ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
-                ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
-                ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
-                ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
-                ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
-            });
+    egui::ComboBox::from_id_salt("animation-step-unit")
+        .selected_text(unit.label())
+        .width(108.0)
+        .show_ui(&mut left, |ui| {
+            if with_seconds {
+                ui.selectable_value(&mut unit, StepUnit::Seconds, StepUnit::Seconds.label());
+            }
+            ui.selectable_value(&mut unit, StepUnit::Minutes, StepUnit::Minutes.label());
+            ui.selectable_value(&mut unit, StepUnit::Hours, StepUnit::Hours.label());
+            ui.selectable_value(&mut unit, StepUnit::Days, StepUnit::Days.label());
+            ui.selectable_value(&mut unit, StepUnit::Months, StepUnit::Months.label());
+            ui.selectable_value(&mut unit, StepUnit::Years, StepUnit::Years.label());
+        });
     if unit != observation.step_unit {
         observation.step_unit = unit;
         observation.step_amount = observation.step_amount.clamp(1, unit.max_amount());
@@ -432,11 +437,7 @@ fn time_fields_rtl(ui: &mut egui::Ui, observation: &mut Observation) {
     apply_time_fields(observation, hour, minute, before);
 }
 
-fn date_summary(
-    ui: &mut egui::Ui,
-    observation: &mut Observation,
-    placement: CalendarPlacement,
-) {
+fn date_summary(ui: &mut egui::Ui, observation: &mut Observation, placement: CalendarPlacement) {
     let cal_id = ui.make_persistent_id("animation-calendar");
     let mut cal = ui.ctx().data_mut(|data| {
         data.get_persisted::<CalendarUi>(cal_id)
@@ -452,10 +453,7 @@ fn date_summary(
     let utc_font = egui::FontId::proportional(12.0);
     let local_galley = ui.painter().layout_no_wrap(local, local_font, TITLE);
     let utc_galley = ui.painter().layout_no_wrap(utc, utc_font, MUTED);
-    let desired = egui::vec2(
-        local_galley.size().x.max(utc_galley.size().x) + 4.0,
-        48.0,
-    );
+    let desired = egui::vec2(local_galley.size().x.max(utc_galley.size().x) + 4.0, 48.0);
     let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
     response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
