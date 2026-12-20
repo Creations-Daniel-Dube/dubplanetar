@@ -187,6 +187,7 @@ fn pixel_color(
     let globe = globe_hit(input, sky_b, los_b, sun_b, observer_b, polar);
     let ring = ring_hit(
         input.rings,
+        input.look,
         sky_b,
         los_b,
         sun_b,
@@ -315,6 +316,7 @@ fn smooth_edge(edge0: f64, edge1: f64, x: f64) -> f64 {
 
 fn ring_hit(
     zones: &[RingZone],
+    look: DiskLook,
     sky_b: Vec3,
     los_b: Vec3,
     sun_b: Vec3,
@@ -344,11 +346,16 @@ fn ring_hit(
         .iter()
         .find(|z| z.brightness > 0.0 && rho >= z.inner && rho < z.outer)?;
     let face = observer_b.z.signum();
-    let illum = (face * sun_b.z).max(0.0);
+    let sun_side = face * sun_b.z;
     let light = if in_shadow(point, sun_b, polar) {
         0.08
+    } else if look.flat_lit {
+        // Même idée que la surface : la face tournée vers le Soleil est pleinement
+        // éclairée. La face opposée reste sombre. Pas de halo autour des anneaux.
+        let lit = ((sun_side + 0.03) / 0.08).clamp(0.0, 1.0);
+        0.10 + 0.90 * lit
     } else {
-        illum.max(0.05)
+        sun_side.max(0.0).max(0.05)
     };
     let rgb = shade(RING_RGB, zone.brightness * light);
     Some(SurfaceHit {
@@ -808,6 +815,57 @@ mod tests {
         let saturn = render_face_on(Body::Saturn.ring_zones());
         let s = ring_luma(&saturn, 1.70);
         assert!(s > 120, "l'anneau B de Saturne, luma {s}");
+    }
+
+    #[test]
+    fn telescope_saturn_rings_follow_the_sunlit_face() {
+        let lit = render_rings(
+            Orientation {
+                to_sun: Vec3::new(0.0, 0.0, 1.0),
+                ..face_on()
+            },
+            DiskLook {
+                flat_lit: true,
+                hide_night: true,
+                ..DiskLook::plain()
+            },
+        );
+        let dark = render_rings(
+            Orientation {
+                to_sun: Vec3::new(0.0, 0.0, -1.0),
+                ..face_on()
+            },
+            DiskLook {
+                flat_lit: true,
+                hide_night: true,
+                ..DiskLook::plain()
+            },
+        );
+        let lit_luma = ring_luma(&lit, 1.70);
+        let dark_luma = ring_luma(&dark, 1.70);
+        assert!(lit_luma > 180, "anneau éclairé trop sombre : {lit_luma}");
+        assert!(
+            dark_luma * 3 < lit_luma,
+            "face nuit {dark_luma} contre face jour {lit_luma}"
+        );
+    }
+
+    fn render_rings(orientation: Orientation, look: DiskLook) -> RgbaImage {
+        render_disk(
+            &DiskInput {
+                orientation: &orientation,
+                flattening: 0.0,
+                albedo: [220, 210, 180],
+                texture: None,
+                lon_offset_turns: 0.0,
+                bump: None,
+                rings: Body::Saturn.ring_zones(),
+                draw_axis: false,
+                look,
+            },
+            80.0,
+            1000,
+        )
     }
 
     #[test]
