@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-13        *
+// * Dernières Modifications -->   2026-12-20        *
 // ***************************************************
 //! Disque vu de l'observateur : projection orthographique, phase solaire, anneaux.
 //!
@@ -48,6 +48,8 @@ pub struct DiskLook {
     pub crescent: f64,
     /// Côté nuit transparent : le ciel reste visible. Faux si le corps doit occulter.
     pub hide_night: bool,
+    /// Jour presque uniforme : le terminateur reste, le limbe ne s'assombrit pas.
+    pub flat_lit: bool,
 }
 
 impl DiskLook {
@@ -59,6 +61,7 @@ impl DiskLook {
             cusp_extend: 0.0,
             crescent: 0.0,
             hide_night: false,
+            flat_lit: false,
         }
     }
 }
@@ -91,7 +94,19 @@ pub fn look_for(body: Body, jd: f64, illuminated: f64) -> DiskLook {
         cusp_extend: cusp,
         crescent: (1.0 - illuminated).clamp(0.0, 1.0),
         hide_night: hide,
+        flat_lit: false,
     }
+}
+
+/// Oculaire : la surface éclairée d'une planète reste aussi claire au limbe qu'au centre.
+/// La phase garde le terminateur. La Lune conserve son relief et son limbe.
+pub fn look_for_telescope(body: Body, jd: f64, illuminated: f64) -> DiskLook {
+    let mut look = look_for(body, jd, illuminated);
+    if body != Body::Moon {
+        look.limb_darkening = 0.0;
+        look.flat_lit = true;
+    }
+    look
 }
 
 /// Satellite : surface sans air, côté nuit opaque pour cacher la planète derrière.
@@ -259,13 +274,25 @@ fn day_factor(mu: f64, facing: f64, look: DiskLook) -> f64 {
     let lit = if mu_s <= -soft {
         0.0
     } else if mu_s >= soft {
-        mu_s.clamp(0.0, 1.0)
+        if look.flat_lit {
+            1.0
+        } else {
+            mu_s.clamp(0.0, 1.0)
+        }
     } else {
         let t = ((mu_s + soft) / (2.0 * soft)).clamp(0.0, 1.0);
         let s = t * t * (3.0 - 2.0 * t);
-        s * mu_s.max(0.0)
+        if look.flat_lit {
+            s
+        } else {
+            s * mu_s.max(0.0)
+        }
     };
-    (lit * limb_factor(facing, look.limb_darkening)).clamp(0.0, 1.0)
+    if look.flat_lit {
+        lit
+    } else {
+        (lit * limb_factor(facing, look.limb_darkening)).clamp(0.0, 1.0)
+    }
 }
 
 fn limb_factor(facing: f64, darkening: f64) -> f64 {
@@ -982,5 +1009,37 @@ mod tests {
         let center = luma(dark.get_pixel(cx, cy));
         assert!(edge_dark + 20 < edge_flat, "limbe {edge_dark} contre {edge_flat}");
         assert!(center > edge_dark + 20, "centre {center} limbe {edge_dark}");
+    }
+
+    #[test]
+    fn flat_lit_keeps_the_limb_as_bright_as_the_center() {
+        let img = render_look(
+            Vec3::new(1.0, 0.0, 0.0),
+            DiskLook {
+                flat_lit: true,
+                hide_night: true,
+                ..DiskLook::plain()
+            },
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let center = luma(img.get_pixel(cx, cy));
+        let limb = luma(img.get_pixel(cx + 62, cy));
+        assert!(
+            (center as i32 - limb as i32).abs() <= 8,
+            "centre {center} limbe {limb}"
+        );
+        let quarter = render_look(
+            Vec3::new(0.0, 1.0, 0.0),
+            DiskLook {
+                flat_lit: true,
+                hide_night: true,
+                ..DiskLook::plain()
+            },
+        );
+        let lit = quarter.get_pixel(cx + 40, cy);
+        let night = quarter.get_pixel(cx - 40, cy);
+        assert_eq!(lit[3], 255, "jour {lit:?}");
+        assert_eq!(night[3], 0, "nuit {night:?}");
     }
 }

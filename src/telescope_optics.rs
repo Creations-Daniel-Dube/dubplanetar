@@ -16,6 +16,10 @@ pub const NAKED_EYE_LIMIT: f64 = 6.5;
 pub const STAR_LIGHT_DEFAULT: f32 = 6.0;
 pub const STAR_LIGHT_MIN: f32 = 0.25;
 pub const STAR_LIGHT_MAX: f32 = 16.0;
+/// Curseur de luminosité de l'image des planètes, à l'oculaire.
+pub const PLANET_LIGHT_DEFAULT: f32 = 1.0;
+pub const PLANET_LIGHT_MIN: f32 = 0.35;
+pub const PLANET_LIGHT_MAX: f32 = 2.4;
 /// En deçà, l'étoile reçoit un halo : elle doit se détacher du champ.
 pub const STAR_HALO_MAG: f32 = 2.8;
 
@@ -217,14 +221,30 @@ pub fn disk_display_light(magnitude: f64, exit_pupil_mm: f64) -> f32 {
 /// Gain appliqué à l'image du disque.
 ///
 /// La Lune garde ses mers et son relief : son gain reste dans une plage où la
-/// carte ne part pas au blanc. Les planètes suivent l'éclat calculé tant que
-/// le disque reste lisible.
+/// carte ne part pas au blanc. Les satellites résolus des planètes suivent
+/// l'éclat calculé, sans le curseur réservé au disque de la planète.
 pub fn disk_layer_gain(moon: bool, light: f32) -> f32 {
     if moon {
         (0.46 + 0.28 * light).clamp(0.42, 1.32)
     } else {
         light.clamp(0.18, 1.38)
     }
+}
+
+/// Gain de l'image d'une planète à l'oculaire.
+///
+/// Le plafond précédent laissait le disque presque aussi sage qu'en vue
+/// normale. Ici la magnitude et la pupille de sortie montent l'éclat : à même
+/// grossissement, un 400 mm est nettement plus clair qu'un 50 mm. `slider`
+/// multiplie ensuite ce gain. Les bandes restent lisibles tant que le curseur
+/// ne pousse pas le disque au blanc.
+pub fn planet_layer_gain(magnitude: f64, exit_pupil_mm: f64, slider: f32) -> f32 {
+    let flux = 10_f64.powf(-0.4 * magnitude);
+    let tone = flux.powf(0.10).clamp(0.32, 2.2);
+    let surface = pupil_unit(exit_pupil_mm).powf(1.15);
+    let slider = f64::from(slider.clamp(PLANET_LIGHT_MIN, PLANET_LIGHT_MAX));
+    let gain = (0.58 + 1.42 * tone * surface) * slider;
+    gain.clamp(0.16, 4.6) as f32
 }
 
 /// Force du halo de la Lune, de 0 à 1.
@@ -416,6 +436,27 @@ mod tests {
         assert!(crescent < 0.08, "croissant trop lumineux : {crescent}");
         assert!(full > 0.70 && full < 0.98, "pleine Lune {full}");
         assert!(full > full_small, "400 mm {full} 50 mm {full_small}");
+        let jupiter_50 = planet_layer_gain(-2.4, 50.0 / mag, PLANET_LIGHT_DEFAULT);
+        let jupiter_400 = planet_layer_gain(-2.4, 400.0 / mag, PLANET_LIGHT_DEFAULT);
+        let jupiter_low = planet_layer_gain(-2.4, 400.0 / 40.0, PLANET_LIGHT_DEFAULT);
+        let jupiter_high = planet_layer_gain(-2.4, 400.0 / 280.0, PLANET_LIGHT_DEFAULT);
+        let jupiter_dim = planet_layer_gain(-2.4, 400.0 / mag, PLANET_LIGHT_MIN);
+        let neptune = planet_layer_gain(7.8, 400.0 / mag, PLANET_LIGHT_DEFAULT);
+        assert!(
+            jupiter_400 > 1.85,
+            "Jupiter trop sombre à 400 mm : {jupiter_400}"
+        );
+        assert!(
+            jupiter_400 > jupiter_50 * 1.25,
+            "Jupiter 50 mm {jupiter_50} 400 mm {jupiter_400}"
+        );
+        assert!(jupiter_low > jupiter_high, "faible {jupiter_low} fort {jupiter_high}");
+        assert!(jupiter_dim < jupiter_400 * 0.5);
+        assert!(
+            jupiter_400 > neptune + 0.45,
+            "Jupiter {jupiter_400} Neptune {neptune}"
+        );
+        assert!(planet_layer_gain(-4.5, 400.0 / mag, 1.0) > jupiter_400);
     }
 
     #[test]

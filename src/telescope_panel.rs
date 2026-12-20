@@ -21,13 +21,13 @@ use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
 use crate::state::{self, Observation};
 use crate::telescope_optics::{
-    self, Barlow, Optics, AFOV_DEG, APERTURES_MM, EYEPIECES_MM, FOCALS_MM, STAR_LIGHT_DEFAULT,
-    TARGETS,
+    self, Barlow, Optics, AFOV_DEG, APERTURES_MM, EYEPIECES_MM, FOCALS_MM, PLANET_LIGHT_DEFAULT,
+    PLANET_LIGHT_MAX, PLANET_LIGHT_MIN, STAR_LIGHT_DEFAULT, TARGETS,
 };
 use crate::view_keys;
 use crate::vision;
 
-const HEADER_H: f32 = 168.0;
+const HEADER_H: f32 = 200.0;
 const LABEL_H: f32 = 78.0;
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
@@ -45,6 +45,7 @@ pub struct TelescopePanel {
     geo: GeoStore,
     optics: Optics,
     target: Body,
+    planet_light: f32,
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
     pump: RasterPump,
@@ -69,6 +70,7 @@ impl TelescopePanel {
             geo,
             optics: Optics::default(),
             target: Body::Moon,
+            planet_light: PLANET_LIGHT_DEFAULT,
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
             pump: RasterPump::new(),
@@ -151,6 +153,21 @@ impl Panel for TelescopePanel {
             ),
             egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
         );
+        if self.target != Body::Moon {
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 16.0, full.top() + 162.0),
+                    egui::vec2(420.0, 26.0),
+                ),
+                egui::Slider::new(
+                    &mut self.planet_light,
+                    PLANET_LIGHT_MIN..=PLANET_LIGHT_MAX,
+                )
+                .logarithmic(true)
+                .text("Luminosité planète")
+                .custom_formatter(|value, _| format!("×{:.2}", value).replace('.', ",")),
+            );
+        }
         let room = image_room(content);
         let circle = ocular_circle(room);
         let hover = ui.interact(
@@ -384,7 +401,7 @@ impl TelescopePanel {
                 bump_path,
                 rings: self.target.ring_zones(),
                 draw_axis: false,
-                look: crate::disk::look_for(self.target, jd, app.illuminated),
+                look: crate::disk::look_for_telescope(self.target, jd, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side,
             });
@@ -424,7 +441,15 @@ impl TelescopePanel {
 
     fn disk_light(&self, magnitude: f64) -> f32 {
         let result = self.optics.compute();
-        telescope_optics::disk_display_light(magnitude, result.exit_pupil_mm)
+        if self.target == Body::Moon {
+            telescope_optics::disk_display_light(magnitude, result.exit_pupil_mm)
+        } else {
+            telescope_optics::planet_layer_gain(
+                magnitude,
+                result.exit_pupil_mm,
+                self.planet_light,
+            )
+        }
     }
 
     fn paint_ocular(
@@ -668,7 +693,11 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
 
 fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    let gain = telescope_optics::disk_layer_gain(body == Body::Moon, light);
+    let gain = if body == Body::Moon {
+        telescope_optics::disk_layer_gain(true, light)
+    } else {
+        light
+    };
     vision::scale_disk(&mut color, gain);
     color
 }
