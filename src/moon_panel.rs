@@ -416,6 +416,7 @@ impl MoonPanel {
                 look: crate::disk::look_for(Body::Moon, minute as f64 / 1440.0, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side: MAX_SIDE,
+                split_rings: false,
             });
             self.requested = Some((token, key));
             self.zoom_dirty_at = None;

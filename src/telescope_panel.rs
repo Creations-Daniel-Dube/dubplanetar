@@ -14,6 +14,7 @@ use crate::bodies::{self, Body, HeightMap};
 use crate::ephemerides_gen;
 use crate::ephemeris::{self, Appearance, Vec3};
 use crate::geolocation::{GeoStatus, GeoStore};
+use crate::halo;
 use crate::moon_paint::{MoonPainter, TelescopeSight};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
@@ -61,8 +62,6 @@ pub struct TelescopePanel {
     moons: MoonPainter,
     /// Masque opaque hors du cercle, recalculé quand le rayon en pixels change.
     mask: Option<(i32, egui::TextureHandle)>,
-    /// Halo gaussien par-dessus la Lune ou la planète.
-    halo: Option<(HaloKey, egui::TextureHandle)>,
 }
 
 impl TelescopePanel {
@@ -85,7 +84,6 @@ impl TelescopePanel {
             bump: None,
             moons: MoonPainter::new(),
             mask: None,
-            halo: None,
         }
     }
 }
@@ -103,17 +101,10 @@ struct DiskKey {
 struct Cached {
     key: DiskKey,
     north_up: RgbaImage,
+    rings_up: Option<RgbaImage>,
     north_down: bool,
     light_q: i32,
     texture: egui::TextureHandle,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct HaloKey {
-    strength_q: i32,
-    phase_q: i32,
-    limb_x_q: i32,
-    limb_y_q: i32,
 }
 
 impl Panel for TelescopePanel {
@@ -170,8 +161,10 @@ impl Panel for TelescopePanel {
         );
 
         let fov_arcsec = result.true_fov_arcsec().max(1.0);
-        let scale =
-            telescope_optics::px_per_arcsec_for_width(f64::from(room.width()), result.magnification);
+        let scale = telescope_optics::px_per_arcsec_for_width(
+            f64::from(room.width()),
+            result.magnification,
+        );
         let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         let sign_f = f64::from(sign);
         let can_slide = circle_can_slide(room, radius);
@@ -239,7 +232,6 @@ impl Panel for TelescopePanel {
             minute,
             observation,
             system.as_ref(),
-            magnitude,
         );
         paint_labels(&painter, content, self.target, &app, &result, magnitude);
         if busy && self.cache.is_none() {
@@ -323,7 +315,7 @@ impl TelescopePanel {
                     self.map_stamp = key.stamp;
                     self.bump = done.loaded_bump.clone().or_else(|| self.bump.clone());
                     self.bump_stamp = key.bump;
-                    self.install(ctx, key, north_down, light, done.image);
+                    self.install(ctx, key, north_down, light, done.image, done.rings);
                 }
             }
         }
@@ -349,7 +341,14 @@ impl TelescopePanel {
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
                 if cached.north_down != north_down || cached.light_q != light_q {
-                    let color = finish_disk(self.target, &cached.north_up, north_down, light);
+                    let color = compose_disk(
+                        self.target,
+                        &cached.north_up,
+                        cached.rings_up.as_ref(),
+                        north_down,
+                        light,
+                        cached.key.radius_px,
+                    );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                     cached.light_q = light_q;
@@ -399,6 +398,7 @@ impl TelescopePanel {
                 look: crate::disk::look_for_telescope(self.target, jd, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side,
+                split_rings: self.target == Body::Saturn,
             });
             self.map_body = Some(self.target);
             self.pending = Some(key);
@@ -413,13 +413,22 @@ impl TelescopePanel {
         north_down: bool,
         light: f32,
         north_up: RgbaImage,
+        rings_up: Option<RgbaImage>,
     ) {
-        let color = finish_disk(key.body, &north_up, north_down, light);
+        let color = compose_disk(
+            key.body,
+            &north_up,
+            rings_up.as_ref(),
+            north_down,
+            light,
+            key.radius_px,
+        );
         let light_q = light_quant(light);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_up = north_up;
+            cached.rings_up = rings_up;
             cached.north_down = north_down;
             cached.light_q = light_q;
         } else {
@@ -427,6 +436,7 @@ impl TelescopePanel {
             self.cache = Some(Cached {
                 key,
                 north_up,
+                rings_up,
                 north_down,
                 light_q,
                 texture,
@@ -457,7 +467,6 @@ impl TelescopePanel {
         minute: i64,
         observation: &Observation,
         system: Option<&MoonSystem>,
-        magnitude: f64,
     ) {
         ui.painter()
             .with_clip_rect(room)
@@ -508,23 +517,6 @@ impl TelescopePanel {
                 egui::Color32::WHITE,
             );
         }
-
-        let disk_radius = (app.eq_diameter_arcsec * 0.5 * scale) as f32;
-        let limb = bright_limb_screen(app.bright_limb_pa_rad, sign);
-        let strength = if self.target == Body::Moon {
-            telescope_optics::moon_halo_strength(magnitude, optics.exit_pupil_mm)
-        } else {
-            telescope_optics::planet_halo_strength(magnitude, optics.exit_pupil_mm)
-        };
-        self.paint_gaussian_halo(
-            ui.ctx(),
-            &painter,
-            object_center,
-            disk_radius,
-            strength,
-            app.phase_angle_rad as f32,
-            limb,
-        );
 
         if let Some(system) = system {
             let sight = TelescopeSight {
@@ -723,236 +715,36 @@ fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -
     color
 }
 
-/// Le halo déborde le rayon du disque de ce facteur, pour laisser le dégradé s'éteindre.
-const HALO_SPREAD: f32 = 2.60;
-
-impl TelescopePanel {
-    /// Halo gaussien par-dessus le disque. Le bord suit la zone éclairée.
-    fn paint_gaussian_halo(
-        &mut self,
-        ctx: &egui::Context,
-        painter: &egui::Painter,
-        center: egui::Pos2,
-        radius: f32,
-        strength: f32,
-        phase: f32,
-        limb: (f32, f32),
-    ) {
-        if strength < 0.025 || radius < 1.0 {
-            return;
-        }
-        let key = HaloKey {
-            strength_q: (strength * 100.0).round() as i32,
-            phase_q: (phase.clamp(0.0, std::f32::consts::PI) * 180.0).round() as i32,
-            limb_x_q: (limb.0 * 100.0).round() as i32,
-            limb_y_q: (limb.1 * 100.0).round() as i32,
-        };
-        let stale = self.halo.as_ref().is_none_or(|(cached, _)| *cached != key);
-        if stale {
-            let image = halo_image(strength, phase, limb);
-            match &mut self.halo {
-                Some((cached, texture)) => {
-                    texture.set(image, egui::TextureOptions::LINEAR);
-                    *cached = key;
-                }
-                None => {
-                    let texture =
-                        ctx.load_texture("telescope-halo", image, egui::TextureOptions::LINEAR);
-                    self.halo = Some((key, texture));
-                }
-            }
-        }
-        let Some((_, texture)) = self.halo.as_ref() else {
-            return;
-        };
-        let side = radius * HALO_SPREAD * 2.0;
-        painter.image(
-            texture.id(),
-            egui::Rect::from_center_size(center, egui::vec2(side, side)),
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-    }
-}
-
-/// Direction écran du limbe éclairé. Nord en haut : l'est est à gauche.
-fn bright_limb_screen(pa_rad: f64, sign: f32) -> (f32, f32) {
-    let east = pa_rad.sin() as f32;
-    let north = pa_rad.cos() as f32;
-    (sign * east, sign * north)
-}
-
-/// Vrai si le point du disque, en rayons lunaires, est du côté éclairé.
-fn lit_disk_point(along: f32, perp: f32, phase: f32) -> bool {
-    let rr = along * along + perp * perp;
-    if rr > 1.0 {
-        return false;
-    }
-    let z = (1.0 - rr).max(0.0).sqrt();
-    along * phase.sin() + z * phase.cos() > 0.02
-}
-
-/// Halo gaussien dont le bord suit la zone éclairée.
-///
-/// Le calque passe par-dessus le disque : un liseré suit le limbe éclairé et le
-/// terminateur, puis le dégradé s'éloigne dans le ciel. Le centre de la zone
-/// éclairée et le côté nuit restent lisibles.
-fn halo_image(strength: f32, phase: f32, limb: (f32, f32)) -> egui::ColorImage {
-    let side = 320_usize;
-    let center = (side as f32 - 1.0) * 0.5;
-    let moon_r = center / HALO_SPREAD;
-    let strength = strength.clamp(0.0, 2.0);
-    let sigma_out = moon_r * (0.10 + 0.36 * strength);
-    let sigma_in = moon_r * (0.030 + 0.055 * strength);
-    let sigma_night = moon_r * 0.040;
-    let peak = 104.0 * strength;
-    let limb_len = (limb.0 * limb.0 + limb.1 * limb.1).sqrt().max(1e-4);
-    let limb = (limb.0 / limb_len, limb.1 / limb_len);
-    let mut lit = vec![false; side * side];
-    let mut moon = vec![false; side * side];
-    for y in 0..side {
-        for x in 0..side {
-            let dx = x as f32 + 0.5 - center;
-            let dy = y as f32 + 0.5 - center;
-            let along = (dx * limb.0 + dy * limb.1) / moon_r;
-            let perp = (-dx * limb.1 + dy * limb.0) / moon_r;
-            let i = y * side + x;
-            moon[i] = along * along + perp * perp <= 1.0;
-            lit[i] = lit_disk_point(along, perp, phase);
-        }
-    }
-    let mut to_lit = vec![1.0e6_f32; side * side];
-    let mut to_dark = vec![1.0e6_f32; side * side];
-    for i in 0..side * side {
-        if lit[i] {
-            to_lit[i] = 0.0;
-        } else {
-            to_dark[i] = 0.0;
-        }
-    }
-    chamfer_distance(&mut to_lit, side);
-    chamfer_distance(&mut to_dark, side);
-    let mut pixels = vec![0_u8; side * side * 4];
-    for y in 0..side {
-        for x in 0..side {
-            let i = y * side + x;
-            let dx = x as f32 + 0.5 - center;
-            let dy = y as f32 + 0.5 - center;
-            let along = (dx * limb.0 + dy * limb.1) / moon_r;
-            let perp = (-dx * limb.1 + dy * limb.0) / moon_r;
-            let alpha = if lit[i] {
-                let d = to_dark[i] / sigma_in.max(0.5);
-                peak * 0.48 * (-0.5 * d * d).exp()
-            } else if moon[i] {
-                let d = to_lit[i] / sigma_night.max(0.5);
-                peak * 0.16 * (-0.5 * d * d).exp()
-            } else {
-                let d = to_lit[i] / sigma_out.max(0.5);
-                let weight = lit_limb_weight(along, perp, phase);
-                peak * weight * (-0.5 * d * d).exp()
-            };
-            let alpha = alpha.round().clamp(0.0, 255.0) as u8;
-            if alpha == 0 {
-                continue;
-            }
-            let p = i * 4;
-            pixels[p] = 255;
-            pixels[p + 1] = 248;
-            pixels[p + 2] = 236;
-            pixels[p + 3] = alpha;
-        }
-    }
-    blur_halo_alpha(&mut pixels, side);
-    egui::ColorImage::from_rgba_unmultiplied([side, side], &pixels)
-}
-
-/// Adoucit le liseré pour que le bord du halo reste un dégradé, sans couture.
-fn blur_halo_alpha(pixels: &mut [u8], side: usize) {
-    let kernel = [1.0_f32, 4.0, 6.0, 4.0, 1.0];
-    let norm = 16.0;
-    let mut alpha = vec![0.0_f32; side * side];
-    for i in 0..side * side {
-        alpha[i] = f32::from(pixels[i * 4 + 3]);
-    }
-    let mut tmp = vec![0.0_f32; side * side];
-    for y in 0..side {
-        for x in 0..side {
-            let mut sum = 0.0;
-            for (k, weight) in kernel.iter().enumerate() {
-                let sx = (x as isize + k as isize - 2).clamp(0, side as isize - 1) as usize;
-                sum += alpha[y * side + sx] * weight;
-            }
-            tmp[y * side + x] = sum / norm;
-        }
-    }
-    for y in 0..side {
-        for x in 0..side {
-            let mut sum = 0.0;
-            for (k, weight) in kernel.iter().enumerate() {
-                let sy = (y as isize + k as isize - 2).clamp(0, side as isize - 1) as usize;
-                sum += tmp[sy * side + x] * weight;
-            }
-            let value = sum / norm;
-            let i = (y * side + x) * 4;
-            let alpha = value.round().clamp(0.0, 255.0) as u8;
-            if alpha == 0 {
-                pixels[i] = 0;
-                pixels[i + 1] = 0;
-                pixels[i + 2] = 0;
-                pixels[i + 3] = 0;
-            } else {
-                pixels[i] = 255;
-                pixels[i + 1] = 248;
-                pixels[i + 2] = 236;
-                pixels[i + 3] = alpha;
-            }
-        }
-    }
-}
-
-/// Hors du disque, le halo ne sort que du limbe encore éclairé.
-/// Un point un peu en retrait du bord reste allumé à la pleine Lune.
-fn lit_limb_weight(along: f32, perp: f32, phase: f32) -> f32 {
-    let radius = (along * along + perp * perp).sqrt();
-    if radius < 1.0e-4 {
-        return 1.0;
-    }
-    let inset = 0.90;
-    let sample_along = along / radius * inset;
-    let z = (1.0 - inset * inset).max(0.0).sqrt();
-    let mu = sample_along * phase.sin() + z * phase.cos();
-    ((mu + 0.06) / 0.18).clamp(0.0, 1.0)
-}
-
-fn chamfer_distance(dist: &mut [f32], side: usize) {
-    let step = |dist: &mut [f32], x: usize, y: usize, ox: isize, oy: isize, cost: f32| {
-        let nx = x as isize + ox;
-        let ny = y as isize + oy;
-        if nx < 0 || ny < 0 || nx >= side as isize || ny >= side as isize {
-            return;
-        }
-        let src = dist[ny as usize * side + nx as usize] + cost;
-        let dst = &mut dist[y * side + x];
-        if src < *dst {
-            *dst = src;
-        }
+/// Disque net, halo flouté, puis anneaux de Saturne par-dessus.
+fn compose_disk(
+    body: Body,
+    north_up: &RgbaImage,
+    rings_up: Option<&RgbaImage>,
+    north_down: bool,
+    light: f32,
+    radius_px: i32,
+) -> egui::ColorImage {
+    let globe = finish_disk(body, north_up, north_down, light);
+    let max_side = if body == Body::Moon {
+        MOON_MAX_SIDE
+    } else {
+        PLANET_MAX_SIDE
     };
-    for y in 0..side {
-        for x in 0..side {
-            step(dist, x, y, -1, 0, 1.0);
-            step(dist, x, y, 0, -1, 1.0);
-            step(dist, x, y, -1, -1, 1.414);
-            step(dist, x, y, 1, -1, 1.414);
-        }
+    let outer = bodies::outer_radius(telescope_rings(body));
+    let radius = crate::disk::fitted_radius(f64::from(radius_px), outer, max_side);
+    let mut image = if matches!(body, Body::Uranus | Body::Neptune) {
+        halo::pad_like(&globe, radius)
+    } else if body == Body::Moon {
+        halo::apply_moon(&globe, radius)
+    } else {
+        halo::apply(&globe, radius)
+    };
+    if let Some(rings_up) = rings_up {
+        let rings = finish_disk(body, rings_up, north_down, light);
+        let padded = halo::pad_like(&rings, radius);
+        image = halo::over(&image, &padded);
     }
-    for y in (0..side).rev() {
-        for x in (0..side).rev() {
-            step(dist, x, y, 1, 0, 1.0);
-            step(dist, x, y, 0, 1, 1.0);
-            step(dist, x, y, 1, 1, 1.414);
-            step(dist, x, y, -1, 1, 1.414);
-        }
-    }
+    image
 }
 
 fn light_quant(light: f32) -> i32 {
@@ -1261,62 +1053,6 @@ mod tests {
         );
         assert!(up.y > 0.0);
         assert!(left.x > 0.0);
-    }
-
-    #[test]
-    fn halo_gaussian_reste_hors_du_disque_et_s_eteint() {
-        let image = halo_image(0.40, 0.05, (1.0, 0.0));
-        let side = image.size[0];
-        let center = side / 2;
-        let moon_r = ((side as f32 - 1.0) * 0.5) / HALO_SPREAD;
-        let inside = image.pixels[center * side + center];
-        let near = ((center as f32 + moon_r + 5.0).round() as usize).min(side - 1);
-        let far = side - 2;
-        let near_px = image.pixels[center * side + near];
-        let far_px = image.pixels[center * side + far];
-        assert!(
-            inside.a() < 8,
-            "le halo ne doit pas voiler le centre : {}",
-            inside.a()
-        );
-        assert!(
-            near_px.a() > 20,
-            "halo trop faible au limbe : {}",
-            near_px.a()
-        );
-        assert!(far_px.a() < near_px.a() / 3, "le dégradé ne s'éteint pas");
-        let rim = ((center as f32 + moon_r - 2.0).round() as usize).min(side - 1);
-        let rim_px = image.pixels[center * side + rim];
-        assert!(
-            rim_px.a() > 16,
-            "le halo doit reposer sur le limbe de la Lune : {}",
-            rim_px.a()
-        );
-    }
-
-    #[test]
-    fn halo_suit_le_limbe_eclaire() {
-        // Gibbeuse, Soleil à droite : halo au limbe droit, presque rien au limbe gauche.
-        let phase = (2.0_f32 * 0.84 - 1.0).acos();
-        let image = halo_image(0.40, phase, (1.0, 0.0));
-        let side = image.size[0];
-        let center = side / 2;
-        let moon_r = ((side as f32 - 1.0) * 0.5) / HALO_SPREAD;
-        let right = ((center as f32 + moon_r + 5.0).round() as usize).min(side - 1);
-        let left = ((center as f32 - moon_r - 5.0).round() as usize).min(side - 1);
-        let right_a = image.pixels[center * side + right].a();
-        let left_a = image.pixels[center * side + left].a();
-        assert!(right_a > 18, "limbe éclairé trop faible : {right_a}");
-        assert!(
-            left_a * 3 < right_a,
-            "le limbe sombre porte trop de halo : {left_a} contre {right_a}"
-        );
-        let night = ((center as f32 - moon_r * 0.90).round() as usize).min(side - 1);
-        let night_a = image.pixels[center * side + night].a();
-        assert!(
-            night_a * 2 < right_a,
-            "la zone sombre doit rester lisible : {night_a} contre {right_a}"
-        );
     }
 
     #[test]

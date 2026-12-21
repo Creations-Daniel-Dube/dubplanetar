@@ -319,6 +319,7 @@ impl PlanetsPanel {
                     look: crate::disk::look_for(*body, jd, app.illuminated),
                     radius_px: f64::from(*radius_px),
                     max_side: 1000,
+                    split_rings: false,
                 });
             }
             self.requested = Some(Requested { token, keys });

@@ -23,6 +23,7 @@ mod ephemerides_panel;
 mod ephemeris;
 mod geolocation;
 mod gpu;
+mod halo;
 mod jgrs;
 mod moon_paint;
 mod moon_panel;

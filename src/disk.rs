@@ -4,8 +4,8 @@
 // ***************************************************
 //! Disque vu de l'observateur : projection orthographique, phase solaire, anneaux.
 //!
-//! Le côté nuit reste sombre. Sans lumière secondaire il disparaît dans le ciel,
-//! sauf sur un corps qui doit occulter ce qui est derrière lui.
+//! Le côté nuit reste sombre et opaque : le corps cache les étoiles derrière lui.
+//! Une lumière cendrée peut encore éclairer cette face.
 
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
@@ -46,7 +46,8 @@ pub struct DiskLook {
     pub cusp_extend: f64,
     /// 0 disque plein, 1 nuit totale.
     pub crescent: f64,
-    /// Côté nuit transparent : le ciel reste visible. Faux si le corps doit occulter.
+    /// Côté nuit transparent, pour les tests du raster. Les vues de corps le
+    /// laissent opaque, afin que les étoiles derrière le disque restent cachées.
     pub hide_night: bool,
     /// Jour presque uniforme : le terminateur reste, le limbe ne s'assombrit pas.
     pub flat_lit: bool,
@@ -69,23 +70,17 @@ impl DiskLook {
 /// Lumière du disque à l'instant `jd`. `illuminated` vient de l'apparence.
 pub fn look_for(body: Body, jd: f64, illuminated: f64) -> DiskLook {
     let moon_lit = ephemeris::appearance(Body::Moon, jd).illuminated;
-    let (limb, rim, cusp, night, hide) = match body {
-        Body::Mercury => (0.58, 0.0, 0.0, 0.0, true),
-        Body::Venus => (0.16, 0.0, 0.18, 0.0, true),
-        Body::Mars => (0.34, 0.0, 0.0, 0.0, true),
-        Body::Jupiter => (0.30, 0.0, 0.0, 0.0, true),
-        Body::Saturn => (0.32, 0.0, 0.0, 0.0, true),
-        Body::Uranus | Body::Neptune => (0.22, 0.0, 0.0, 0.0, true),
+    let (limb, rim, cusp, night) = match body {
+        Body::Mercury => (0.58, 0.0, 0.0, 0.0),
+        Body::Venus => (0.16, 0.0, 0.18, 0.0),
+        Body::Mars => (0.34, 0.0, 0.0, 0.0),
+        Body::Jupiter => (0.30, 0.0, 0.0, 0.0),
+        Body::Saturn => (0.32, 0.0, 0.0, 0.0),
+        Body::Uranus | Body::Neptune => (0.22, 0.0, 0.0, 0.0),
         // La Lune éclaire le côté nuit de la Terre. Pleine Lune : lumière cendrée maximale.
-        Body::Earth => (0.26, 0.0, 0.0, (moon_lit * 0.075).clamp(0.012, 0.075), true),
+        Body::Earth => (0.26, 0.0, 0.0, (moon_lit * 0.075).clamp(0.012, 0.075)),
         // La Terre éclaire le côté nuit de la Lune. Nouvelle Lune : lumière cendrée maximale.
-        Body::Moon => (
-            0.60,
-            0.0,
-            0.0,
-            ((1.0 - moon_lit) * 0.10).clamp(0.0, 0.10),
-            false,
-        ),
+        Body::Moon => (0.60, 0.0, 0.0, ((1.0 - moon_lit) * 0.10).clamp(0.0, 0.10)),
     };
     DiskLook {
         limb_darkening: limb,
@@ -93,7 +88,7 @@ pub fn look_for(body: Body, jd: f64, illuminated: f64) -> DiskLook {
         night_rim: rim,
         cusp_extend: cusp,
         crescent: (1.0 - illuminated).clamp(0.0, 1.0),
-        hide_night: hide,
+        hide_night: false,
         flat_lit: false,
     }
 }
@@ -117,10 +112,53 @@ pub fn look_airless() -> DiskLook {
     }
 }
 
-pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) -> RgbaImage {
+pub fn render_disk(input: &DiskInput<'_>, eq_radius_px: f64, max_side: i32) -> RgbaImage {
+    render_layer(
+        input,
+        eq_radius_px,
+        max_side,
+        bodies::outer_radius(input.rings),
+        true,
+        true,
+    )
+}
+
+/// Globe seul, sur le canevas des anneaux, pour flouter la planète sans les anneaux.
+pub fn render_globe_beside_rings(
+    input: &DiskInput<'_>,
+    eq_radius_px: f64,
+    max_side: i32,
+) -> RgbaImage {
+    render_layer(
+        input,
+        eq_radius_px,
+        max_side,
+        bodies::outer_radius(input.rings),
+        true,
+        false,
+    )
+}
+
+/// Anneaux seuls, même canevas que [`render_globe_beside_rings`].
+pub fn render_rings_only(input: &DiskInput<'_>, eq_radius_px: f64, max_side: i32) -> RgbaImage {
+    render_layer(
+        input,
+        eq_radius_px,
+        max_side,
+        bodies::outer_radius(input.rings),
+        false,
+        true,
+    )
+}
+
+/// Rayon équatorial réellement rasterisé, après le plafond `max_side`.
+pub fn fitted_radius(eq_radius_px: f64, outer: f64, max_side: i32) -> f32 {
+    fitted_layout(eq_radius_px, outer, max_side).0 as f32
+}
+
+fn fitted_layout(mut eq_radius_px: f64, outer: f64, max_side: i32) -> (f64, i32, i32) {
     eq_radius_px = eq_radius_px.max(0.75);
-    let outer = bodies::outer_radius(input.rings);
-    let extent = outer * CANVAS_MARGIN;
+    let extent = outer.max(1.0) * CANVAS_MARGIN;
     let mut half = (eq_radius_px * extent).ceil() as i32 + 1;
     let mut size = half * 2 + 1;
     let cap = max_side.max(8);
@@ -129,6 +167,18 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
         half = (eq_radius_px * extent).ceil() as i32 + 1;
         size = half * 2 + 1;
     }
+    (eq_radius_px, half, size)
+}
+
+fn render_layer(
+    input: &DiskInput<'_>,
+    eq_radius_px: f64,
+    max_side: i32,
+    outer: f64,
+    draw_globe: bool,
+    draw_rings: bool,
+) -> RgbaImage {
+    let (eq_radius_px, half, size) = fitted_layout(eq_radius_px, outer, max_side);
     let size_u = size as u32;
     let center = f64::from(half);
 
@@ -149,7 +199,17 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
                 let dy = (center - f64::from(y)) / eq_radius_px;
                 let sky = cam.right * dx + cam.up * dy;
                 let sky_b = to_body(input.orientation, sky);
-                let rgba = pixel_color(input, sky_b, los_b, sun_b, observer_b, polar, eq_radius_px);
+                let rgba = pixel_color(
+                    input,
+                    sky_b,
+                    los_b,
+                    sun_b,
+                    observer_b,
+                    polar,
+                    eq_radius_px,
+                    draw_globe,
+                    draw_rings,
+                );
                 if let Some(rgba) = rgba {
                     let i = (x as usize) * 4;
                     row[i] = rgba[0];
@@ -162,7 +222,7 @@ pub fn render_disk(input: &DiskInput<'_>, mut eq_radius_px: f64, max_side: i32) 
 
     let mut img = RgbaImage::from_raw(size_u, size_u, raw).expect("buffer sized for RgbaImage");
 
-    if input.draw_axis {
+    if input.draw_axis && draw_globe {
         draw_axis(
             &mut img,
             input.orientation,
@@ -183,23 +243,42 @@ fn pixel_color(
     observer_b: Vec3,
     polar: f64,
     eq_radius_px: f64,
+    draw_globe: bool,
+    draw_rings: bool,
 ) -> Option<[u8; 4]> {
-    let globe = globe_hit(input, sky_b, los_b, sun_b, observer_b, polar);
-    let ring = ring_hit(
-        input.rings,
-        input.look,
-        sky_b,
-        los_b,
-        sun_b,
-        observer_b,
-        polar,
-        eq_radius_px,
-    );
+    // Le globe sert aussi à cacher les anneaux passés derrière, même si on ne le dessine pas.
+    let globe = if draw_globe || draw_rings {
+        globe_hit(input, sky_b, los_b, sun_b, observer_b, polar)
+    } else {
+        None
+    };
+    let ring = if draw_rings {
+        ring_hit(
+            input.rings,
+            input.look,
+            sky_b,
+            los_b,
+            sun_b,
+            observer_b,
+            polar,
+            eq_radius_px,
+        )
+    } else {
+        None
+    };
+    if !draw_globe {
+        return match (globe, ring) {
+            (Some(globe), Some(ring)) if ring.lambda < globe.lambda => Some(ring.rgba),
+            (Some(_), Some(_)) => None,
+            (None, Some(ring)) => Some(ring.rgba),
+            _ => None,
+        };
+    }
     match (globe, ring) {
         (Some(globe), Some(ring)) if ring.lambda < globe.lambda => {
             Some(over_rgba(ring.rgba, ring.cover, globe.rgba))
         }
-        // Anneau derrière le globe : le corps le cache, même si le côté nuit est transparent.
+        // Anneau derrière le globe : le corps le cache.
         (Some(globe), Some(_)) => opaque_or_clear(globe.rgba),
         (Some(globe), None) => opaque_or_clear(globe.rgba),
         (None, Some(ring)) => Some(ring.rgba),
@@ -228,7 +307,13 @@ fn globe_hit(
 ) -> Option<SurfaceHit> {
     let (lambda, point) = spheroid_front(sky_b, los_b, polar)?;
     let geometric = Vec3::new(point.x, point.y, point.z / (polar * polar)).normalized();
-    let normal_b = bumped_normal(point, geometric, input.bump, input.lon_offset_turns);
+    // Une pente du côté nuit ne doit pas rallumer un cratère que le Soleil
+    // n'atteint pas. Le terminateur, lui, garde le relief.
+    let normal_b = if geometric.dot(sun_b) < -0.055 {
+        geometric
+    } else {
+        bumped_normal(point, geometric, input.bump, input.lon_offset_turns)
+    };
     let facing = normal_b.dot(observer_b).clamp(0.0, 1.0);
     let mu = normal_b.dot(sun_b);
     let albedo = match input.texture {
@@ -803,6 +888,37 @@ mod tests {
     }
 
     #[test]
+    fn split_saturn_keeps_the_ring_canvas_and_hides_the_far_ring() {
+        let orientation = face_on();
+        let input = DiskInput {
+            orientation: &orientation,
+            flattening: 0.0,
+            albedo: [220, 210, 180],
+            texture: None,
+            lon_offset_turns: 0.0,
+            bump: None,
+            rings: Body::Saturn.ring_zones(),
+            draw_axis: false,
+            look: DiskLook::plain(),
+        };
+        let globe = render_globe_beside_rings(&input, 80.0, 1000);
+        let rings = render_rings_only(&input, 80.0, 1000);
+        let full = render_disk(&input, 80.0, 1000);
+        assert_eq!(globe.dimensions(), full.dimensions());
+        assert_eq!(rings.dimensions(), full.dimensions());
+        let ring = ring_luma(&rings, 1.70);
+        assert!(ring > 120, "anneau seul trop faible : {ring}");
+        let center = globe.width() / 2;
+        let mid = globe.get_pixel(center, center);
+        assert!(mid[3] > 200, "le globe seul doit rester opaque");
+        let ring_center = rings.get_pixel(center, center);
+        assert_eq!(
+            ring_center[3], 0,
+            "l'anneau derrière le globe ne doit pas être dans la couche des anneaux"
+        );
+    }
+
+    #[test]
     fn saturn_b_ring_is_bright_face_on() {
         let saturn = render_face_on(Body::Saturn.ring_zones());
         let s = ring_luma(&saturn, 1.70);
@@ -1030,16 +1146,90 @@ mod tests {
     }
 
     #[test]
+    fn moon_night_side_keeps_unlit_craters_dark() {
+        let Some(tex) = crate::bodies::load_texture(Body::Moon) else {
+            return;
+        };
+        let bump = crate::bodies::bump_file(Body::Moon)
+            .and_then(|path| crate::bodies::load_bump_file(&path));
+        let utc = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, 20, 2, 8, 0).unwrap();
+        let jd = crate::ephemeris::julian_day_utc(utc);
+        let app = crate::ephemeris::appearance(Body::Moon, jd);
+        let look = look_for_telescope(Body::Moon, jd, app.illuminated);
+        let img = render_disk(
+            &DiskInput {
+                orientation: &app.orientation,
+                flattening: app.flattening,
+                albedo: Body::Moon.albedo(),
+                texture: Some(&tex),
+                lon_offset_turns: Body::Moon.texture_lon_offset(),
+                bump: bump.as_ref(),
+                rings: &[],
+                draw_axis: false,
+                look,
+            },
+            120.0,
+            400,
+        );
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let mut night_peak = 0;
+        for dy in -40..=40 {
+            let px = img.get_pixel(cx - 100, (cy as i32 + dy) as u32);
+            if px[3] == 255 {
+                night_peak = night_peak.max(luma(px));
+            }
+        }
+        let day = luma(img.get_pixel(cx + 40, cy));
+        assert!(
+            night_peak < 16,
+            "cratère encore éclairé sur la nuit : {night_peak}"
+        );
+        assert!(day > 40, "côté jour trop sombre : {day}");
+    }
+
+    #[test]
     fn venus_night_limb_stays_clear() {
         let look = look_for(Body::Venus, 0.0, 0.38);
         assert_eq!(look.night_rim, 0.0);
+        assert!(!look.hide_night);
         let img = render_look(Vec3::new(0.0, 1.0, 0.0), look);
         let cx = img.width() / 2;
         let cy = img.height() / 2;
         let center_night = img.get_pixel(cx - 28, cy);
         let limb = img.get_pixel(cx - 78, cy);
-        assert_eq!(center_night[3], 0, "centre nuit {center_night:?}");
-        assert_eq!(limb[3], 0, "limbe nuit {limb:?}");
+        assert_eq!(center_night[3], 255, "centre nuit {center_night:?}");
+        assert_eq!(limb[3], 255, "limbe nuit {limb:?}");
+        assert!(
+            luma(center_night) < 8,
+            "centre nuit trop clair {center_night:?}"
+        );
+        assert!(luma(limb) < 8, "limbe nuit trop clair {limb:?}");
+    }
+
+    #[test]
+    fn planet_night_side_occults_the_sky() {
+        for body in [
+            Body::Mercury,
+            Body::Venus,
+            Body::Mars,
+            Body::Jupiter,
+            Body::Saturn,
+            Body::Uranus,
+            Body::Neptune,
+            Body::Earth,
+            Body::Moon,
+        ] {
+            let look = look_for(body, 0.0, 0.38);
+            assert!(!look.hide_night, "{} doit occulter le fond", body.name_fr());
+        }
+        let look = look_for_telescope(Body::Venus, 0.0, 0.38);
+        assert!(!look.hide_night);
+        let img = render_look(Vec3::new(0.0, 1.0, 0.0), look);
+        let cx = img.width() / 2;
+        let cy = img.height() / 2;
+        let night = img.get_pixel(cx - 40, cy);
+        assert_eq!(night[3], 255, "nuit Vénus {night:?}");
     }
 
     #[test]

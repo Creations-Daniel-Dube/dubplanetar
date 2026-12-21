@@ -374,6 +374,7 @@ impl SatelliteWindow {
                 look: crate::disk::look_for(planet, minute as f64 / 1_440.0, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side: 1000,
+                split_rings: false,
             });
             self.pending = Some(key);
         }

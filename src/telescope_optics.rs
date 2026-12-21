@@ -224,36 +224,6 @@ pub fn planet_layer_gain(magnitude: f64, exit_pupil_mm: f64) -> f32 {
     gain.clamp(0.16, 4.6) as f32
 }
 
-/// Force du halo de la Lune, de 0 à 1.
-///
-/// Elle suit la magnitude du moment : un croissant reste presque sans halo,
-/// la pleine Lune en a un large. La pupille de sortie module encore l'éclat.
-pub fn moon_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
-    let flux = 10_f64.powf(-0.4 * (magnitude + 12.7)).clamp(0.0, 1.35);
-    let glare = flux.powf(0.62);
-    let pupil = (exit_pupil_mm / EYE_PUPIL_MM).clamp(0.04, 1.0).powf(0.35);
-    (glare * (0.42 + 0.58 * pupil)).clamp(0.0, 1.0) as f32
-}
-
-/// Magnitude de Vénus près de son plus grand éclat : haut de l'échelle des planètes.
-const VENUS_HALO_MAG: f64 = -4.6;
-
-/// Force du halo d'une planète. Vénus peut dépasser 1 pour rester bien visible.
-///
-/// Même dessin que la Lune. L'intensité suit la magnitude : Vénus a le halo
-/// le plus net, Jupiter et Mars à l'opposition un halo plus court, Saturne
-/// un halo plus faible. Uranus et Neptune restent sous le seuil d'affichage.
-/// La compression est un peu plus douce que pour la Lune, pour que les
-/// planètes moins brillantes conservent un halo visible.
-pub fn planet_halo_strength(magnitude: f64, exit_pupil_mm: f64) -> f32 {
-    let flux = 10_f64
-        .powf(-0.4 * (magnitude - VENUS_HALO_MAG))
-        .clamp(0.0, 1.20);
-    let glare = flux.powf(0.42);
-    let pupil = (exit_pupil_mm / EYE_PUPIL_MM).clamp(0.04, 1.0).powf(0.35);
-    (glare * (0.42 + 0.58 * pupil) * 1.64).clamp(0.0, 2.0) as f32
-}
-
 /// Champ apparent de référence : son cercle occupe toute la largeur de la zone.
 pub const AFOV_REF_DEG: f64 = 100.0;
 
@@ -461,52 +431,6 @@ mod tests {
         assert!(
             gain_400 > gain_50 + 0.15,
             "Lune 50 mm {gain_50} 400 mm {gain_400}"
-        );
-        let full = moon_halo_strength(-12.6, 5.1);
-        let crescent = moon_halo_strength(-7.2, 5.1);
-        let full_small = moon_halo_strength(-12.6, 0.6);
-        assert!(full > crescent * 8.0, "pleine {full} croissant {crescent}");
-        assert!(crescent < 0.08, "croissant trop lumineux : {crescent}");
-        assert!(full > 0.70 && full < 0.98, "pleine Lune {full}");
-        assert!(full > full_small, "400 mm {full} 50 mm {full_small}");
-        let pupil = 254.0 / mag;
-        let venus_halo = planet_halo_strength(-4.5, pupil);
-        let jupiter_halo = planet_halo_strength(-2.4, pupil);
-        let saturn_halo = planet_halo_strength(0.4, pupil);
-        let uranus_halo = planet_halo_strength(5.7, pupil);
-        let neptune_halo = planet_halo_strength(7.8, pupil);
-        let venus_small = planet_halo_strength(-4.5, 50.0 / mag);
-        assert!(
-            venus_halo > jupiter_halo && jupiter_halo > saturn_halo,
-            "Vénus {venus_halo} Jupiter {jupiter_halo} Saturne {saturn_halo}"
-        );
-        assert!(
-            saturn_halo > 0.12,
-            "Saturne doit garder un halo visible : {saturn_halo}"
-        );
-        assert!(
-            uranus_halo < 0.040,
-            "Uranus trop éblouissante : {uranus_halo}"
-        );
-        assert!(
-            neptune_halo < 0.025,
-            "Neptune doit rester sans halo : {neptune_halo}"
-        );
-        assert!(
-            neptune_halo < uranus_halo,
-            "Neptune {neptune_halo} Uranus {uranus_halo}"
-        );
-        assert!(
-            venus_halo > 1.20,
-            "halo de Vénus trop faible : {venus_halo}"
-        );
-        assert!(
-            venus_halo > moon_halo_strength(-12.6, pupil),
-            "Vénus {venus_halo} doit rester bien visible face à la Lune"
-        );
-        assert!(
-            venus_halo > venus_small,
-            "254 mm {venus_halo} 50 mm {venus_small}"
         );
         let jupiter_50 = planet_layer_gain(-2.4, 50.0 / mag);
         let jupiter_400 = planet_layer_gain(-2.4, 400.0 / mag);

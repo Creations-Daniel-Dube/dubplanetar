@@ -244,6 +244,7 @@ impl LunarMoonRaster {
             look: crate::disk::look_for(Body::Moon, minute as f64 / 1440.0, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
+            split_rings: false,
         });
         self.pending = Some(key);
         true
@@ -452,6 +453,7 @@ impl PairPlanetRaster {
             look: crate::disk::look_for(body, minute as f64 / 1440.0, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
+            split_rings: false,
         });
         self.pending = Some(key);
         true
