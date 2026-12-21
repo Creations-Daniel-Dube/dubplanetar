@@ -10,96 +10,13 @@ use egui::ColorImage;
 const BLUR_OF_DIAMETER: f32 = 0.25;
 /// En dessous, le disque est trop sombre pour laisser un halo visible.
 const DARK_PEAK: u8 = 46;
-/// À partir de cette fraction éclairée, le côté nuit est noirci avant le halo.
-const MOON_NIGHT_FROM: f64 = 0.48;
 
 /// Disque net, halo en dégradé autour de la zone éclairée.
 pub fn apply(disk: &ColorImage, globe_radius_px: f32) -> ColorImage {
-    halo(disk, globe_radius_px, None)
+    halo(disk, globe_radius_px)
 }
 
-/// Halo de la Lune. Sur la copie, le côté nuit est noir et le halo vient
-/// de la partie éclairée. Le disque affiché n'est pas modifié ici.
-/// `sun_x`, `sun_y` : direction du limbe éclairé dans l'image, y vers le bas.
-pub fn apply_moon(
-    disk: &ColorImage,
-    globe_radius_px: f32,
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-) -> ColorImage {
-    halo(
-        disk,
-        globe_radius_px,
-        Some(MoonLight {
-            illuminated,
-            sun_x,
-            sun_y,
-        }),
-    )
-}
-
-/// Direction du limbe éclairé dans l'image nord en haut, y vers le bas.
-/// `north_down` retourne l'image de 180°.
-pub fn moon_sun_image(bright_limb_pa_rad: f64, north_down: bool) -> (f32, f32) {
-    let mut sun_x = -bright_limb_pa_rad.sin() as f32;
-    let mut sun_y = -bright_limb_pa_rad.cos() as f32;
-    if north_down {
-        sun_x = -sun_x;
-        sun_y = -sun_y;
-    }
-    (sun_x, sun_y)
-}
-
-/// À partir de 48 % éclairé, le côté nuit devient noir et son limbe
-/// s'éteint dans le ciel. Le terminateur reste celui de la phase.
-/// En dessous, le disque garde la lumière cendrée et son détail.
-pub fn shade_moon_night(
-    disk: &mut ColorImage,
-    globe_radius_px: f32,
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-) {
-    if illuminated < MOON_NIGHT_FROM {
-        return;
-    }
-    let width = disk.size[0];
-    let height = disk.size[1];
-    let radius = globe_radius_px.max(1.0);
-    let cx = (width as f32 - 1.0) * 0.5;
-    let cy = (height as f32 - 1.0) * 0.5;
-    for y in 0..height {
-        for x in 0..width {
-            let i = y * width + x;
-            let px = disk.pixels[i];
-            if px.a() == 0 {
-                continue;
-            }
-            let fade = moon_night_fade(x, y, cx, cy, radius, illuminated, sun_x, sun_y);
-            if fade <= 0.001 {
-                disk.pixels[i] = egui::Color32::from_rgba_unmultiplied(0, 0, 0, px.a());
-            } else if fade < 0.999 {
-                let (r, g, b) = straight(px);
-                disk.pixels[i] = egui::Color32::from_rgba_unmultiplied(
-                    (f32::from(r) * fade).round() as u8,
-                    (f32::from(g) * fade).round() as u8,
-                    (f32::from(b) * fade).round() as u8,
-                    px.a(),
-                );
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct MoonLight {
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-}
-
-fn halo(disk: &ColorImage, globe_radius_px: f32, moon: Option<MoonLight>) -> ColorImage {
+fn halo(disk: &ColorImage, globe_radius_px: f32) -> ColorImage {
     let radius = globe_radius_px.max(1.0);
     let sigma = (radius * 2.0 * BLUR_OF_DIAMETER).max(0.8);
     let pad = (sigma * 3.0).ceil() as usize + 2;
@@ -123,11 +40,6 @@ fn halo(disk: &ColorImage, globe_radius_px: f32, moon: Option<MoonLight>) -> Col
     if peak < DARK_PEAK {
         return pad_image(disk, pad);
     }
-    let glow_disk = if let Some(light) = moon {
-        black_geometric_night(disk, radius, light)
-    } else {
-        disk.clone()
-    };
     for y in 0..height {
         for x in 0..width {
             let px = disk.pixels[y * width + x];
@@ -142,8 +54,7 @@ fn halo(disk: &ColorImage, globe_radius_px: f32, moon: Option<MoonLight>) -> Col
             sharp[o + 1] = f32::from(g) / 255.0 * cover;
             sharp[o + 2] = f32::from(b) / 255.0 * cover;
             sharp[o + 3] = cover;
-            let glow_px = glow_disk.pixels[y * width + x];
-            let (gr, gg, gb) = straight(glow_px);
+            let (gr, gg, gb) = (r, g, b);
             source[o] = lift(gr) * cover;
             source[o + 1] = lift(gg) * cover;
             source[o + 2] = lift(gb) * cover;
@@ -161,9 +72,7 @@ fn halo(disk: &ColorImage, globe_radius_px: f32, moon: Option<MoonLight>) -> Col
         let lit = sharp[o].max(sharp[o + 1]).max(sharp[o + 2]);
         // La surface éclairée reste nette. Le Lighten ne sert qu'au ciel et
         // au côté nuit, là où le flou peut dépasser le noir.
-        // Sur la Lune, tout le disque reste celui de la vue sans halo :
-        // le Lighten sur le terminateur sombre y peignait une bande grise.
-        let keep_disk = sharp_a >= 0.999 && (moon.is_some() || lit > 0.05);
+        let keep_disk = sharp_a >= 0.999 && lit > 0.05;
         if keep_disk {
             pixels.push(egui::Color32::from_rgb(
                 to_u8(sharp[o]),
@@ -172,33 +81,9 @@ fn halo(disk: &ColorImage, globe_radius_px: f32, moon: Option<MoonLight>) -> Col
             ));
             continue;
         }
-        // Le limbe anti-aliasé du côté nuit ne doit pas reprendre le halo :
-        // sinon le disque noir se redessine sur le ciel.
-        // Seulement le limbe anti-aliasé du disque. Hors du disque, sharp_a
-        // est nul : y recopier le noir ouvrait une coquille vide jusqu'à
-        // r = sqrt(1,08), et cette coquille se lisait comme deux rectangles
-        // en haut et en bas, qui se rejoignent près de la pleine Lune.
-        if let Some(light) = moon
-            && light.illuminated >= MOON_NIGHT_FROM
-            && sharp_a > 0.001
-            && moon_limb_night(i, out_w, pad, width, height, radius, light)
-        {
-            pixels.push(egui::Color32::from_rgb(
-                to_u8(sharp[o]),
-                to_u8(sharp[o + 1]),
-                to_u8(sharp[o + 2]),
-            ));
-            continue;
-        }
-        let mut r = sharp[o].max(source[o]);
-        let mut g = sharp[o + 1].max(source[o + 1]);
-        let mut b = sharp[o + 2].max(source[o + 2]);
-        if let Some(light) = moon {
-            let fade = night_limb_halo(i, out_w, pad, width, height, radius, light);
-            r *= fade;
-            g *= fade;
-            b *= fade;
-        }
+        let r = sharp[o].max(source[o]);
+        let g = sharp[o + 1].max(source[o + 1]);
+        let b = sharp[o + 2].max(source[o + 2]);
         let glow = r.max(g).max(b);
         let alpha = sharp_a.max(glow);
         if alpha <= 0.002 {
@@ -255,176 +140,6 @@ fn pad_image(disk: &ColorImage, pad: usize) -> ColorImage {
     ColorImage::new([out_w, out_h], pixels)
 }
 
-fn moon_incidence(
-    x: usize,
-    y: usize,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-) -> f32 {
-    let nx = (x as f32 + 0.5 - cx) / radius;
-    let ny = (y as f32 + 0.5 - cy) / radius;
-    let r2 = nx * nx + ny * ny;
-    if r2 > 1.08 {
-        return 1.0;
-    }
-    let nz = (1.0 - r2.min(1.0)).sqrt();
-    let sun_z = (2.0 * illuminated - 1.0) as f32;
-    let sky = (1.0 - sun_z * sun_z).max(0.0).sqrt();
-    nx * sun_x * sky + ny * sun_y * sky + nz * sun_z
-}
-
-fn moon_night_at(
-    x: usize,
-    y: usize,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-) -> bool {
-    moon_incidence(x, y, cx, cy, radius, illuminated, sun_x, sun_y) < 0.12
-}
-
-/// 1 = côté jour intact. 0 = nuit noire, fondue sur le terminateur.
-fn moon_night_fade(
-    x: usize,
-    y: usize,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    illuminated: f64,
-    sun_x: f32,
-    sun_y: f32,
-) -> f32 {
-    let mu = moon_incidence(x, y, cx, cy, radius, illuminated, sun_x, sun_y);
-    if mu >= 0.02 {
-        return 1.0;
-    }
-    if mu <= -0.06 {
-        return 0.0;
-    }
-    let t = ((mu + 0.06) / 0.08).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Copie du disque où le côté nuit est noir, pour que le halo ne suive que le jour.
-fn black_geometric_night(disk: &ColorImage, radius: f32, light: MoonLight) -> ColorImage {
-    let width = disk.size[0];
-    let height = disk.size[1];
-    let cx = (width as f32 - 1.0) * 0.5;
-    let cy = (height as f32 - 1.0) * 0.5;
-    let mut pixels = disk.pixels.clone();
-    for y in 0..height {
-        for x in 0..width {
-            let i = y * width + x;
-            let px = pixels[i];
-            if px.a() == 0 {
-                continue;
-            }
-            let night = if light.illuminated >= MOON_NIGHT_FROM {
-                moon_night_fade(
-                    x,
-                    y,
-                    cx,
-                    cy,
-                    radius,
-                    light.illuminated,
-                    light.sun_x,
-                    light.sun_y,
-                ) < 0.55
-            } else {
-                moon_night_at(
-                    x,
-                    y,
-                    cx,
-                    cy,
-                    radius,
-                    light.illuminated,
-                    light.sun_x,
-                    light.sun_y,
-                )
-            };
-            if night {
-                pixels[i] = egui::Color32::from_rgba_unmultiplied(0, 0, 0, px.a());
-            } else {
-                // Copie contrastée : la zone éclairée part au clair du disque.
-                // Le détail reste sur l'image nette, pas dans le flou.
-                pixels[i] = egui::Color32::from_rgba_unmultiplied(255, 255, 255, px.a());
-            }
-        }
-    }
-    ColorImage::new(disk.size, pixels)
-}
-
-/// Bord anti-aliasé du côté nuit, déjà noir sur le disque.
-/// Hors du disque, l'appelant ne doit pas s'en servir pour effacer le halo.
-fn moon_limb_night(
-    index: usize,
-    out_w: usize,
-    pad: usize,
-    width: usize,
-    height: usize,
-    radius: f32,
-    light: MoonLight,
-) -> bool {
-    let x = index % out_w;
-    let y = index / out_w;
-    if x < pad || y < pad || x >= pad + width || y >= pad + height {
-        return false;
-    }
-    moon_night_fade(
-        x - pad,
-        y - pad,
-        (width as f32 - 1.0) * 0.5,
-        (height as f32 - 1.0) * 0.5,
-        radius,
-        light.illuminated,
-        light.sun_x,
-        light.sun_y,
-    ) < 0.35
-}
-
-/// Hors du disque, retire le halo sur le limbe nuit pour que ce bord se fonde dans le ciel.
-fn night_limb_halo(
-    index: usize,
-    out_w: usize,
-    pad: usize,
-    width: usize,
-    height: usize,
-    radius: f32,
-    light: MoonLight,
-) -> f32 {
-    let x = index % out_w;
-    let y = index / out_w;
-    let cx = pad as f32 + (width as f32 - 1.0) * 0.5;
-    let cy = pad as f32 + (height as f32 - 1.0) * 0.5;
-    let dx = x as f32 + 0.5 - cx;
-    let dy = y as f32 + 0.5 - cy;
-    let dist = (dx * dx + dy * dy).sqrt();
-    if dist <= radius - 1.5 {
-        return 1.0;
-    }
-    let side = (dx * light.sun_x + dy * light.sun_y) / dist.max(1.0);
-    if side >= 0.02 {
-        return 1.0;
-    }
-    // À partir de 48 %, la nuit affichée est noire : un reste de halo
-    // redessinerait le limbe. Près de la pleine Lune, le limbe reste éclairé.
-    let t = ((0.02 - side) / 0.22).clamp(0.0, 1.0);
-    if light.illuminated >= MOON_NIGHT_FROM {
-        let hide = ((0.985 - light.illuminated) / 0.06).clamp(0.0, 1.0) as f32;
-        1.0 - hide * t
-    } else {
-        1.0 - 0.90 * t
-    }
-}
-
-/// Courbe : les tons moyens montent, le haut sature, le noir reste noir.
 fn lift(channel: u8) -> f32 {
     let x = f32::from(channel) / 255.0;
     (x.powf(0.62) * 1.08).min(1.0)
@@ -775,259 +490,6 @@ mod tests {
             "le contraste lunaire a disparu : {} contre {}",
             luma(highland),
             luma(maria)
-        );
-    }
-
-    fn moon_crescent() -> (ColorImage, f32) {
-        let side = 96;
-        let radius = 28.0;
-        let center = (side as f32 - 1.0) * 0.5;
-        let mut pixels = vec![egui::Color32::TRANSPARENT; side * side];
-        for y in 0..side {
-            for x in 0..side {
-                let dx = x as f32 + 0.5 - center;
-                let dy = y as f32 + 0.5 - center;
-                let rr = dx * dx + dy * dy;
-                if rr > radius * radius {
-                    continue;
-                }
-                // Croissant éclairé à droite, nuit cendrée à gauche, mer sombre sur le jour.
-                let z = (radius * radius - rr).max(0.0).sqrt();
-                let lit = dx * 0.92 + z * 0.18 > 0.08 * radius;
-                let maria = lit && dx > 8.0 && dx < 16.0 && dy.abs() < 5.0;
-                pixels[y * side + x] = if maria {
-                    egui::Color32::from_rgb(62, 62, 60)
-                } else if lit {
-                    egui::Color32::from_rgb(210, 210, 204)
-                } else {
-                    egui::Color32::from_rgb(16, 16, 15)
-                };
-            }
-        }
-        (ColorImage::new([side, side], pixels), radius)
-    }
-
-    #[test]
-    fn moon_halo_follows_the_lit_crescent_not_the_earthshine() {
-        let (disk, radius) = moon_crescent();
-        let halo = apply_moon(&disk, radius, 0.40, 1.0, 0.0);
-        let pad = (halo.size[0] - disk.size[0]) / 2;
-        let center = pad + disk.size[0] / 2;
-        let lit_limb =
-            halo.pixels[center * halo.size[0] + (center as f32 + radius + 4.0).round() as usize];
-        let night_limb =
-            halo.pixels[center * halo.size[0] + (center as f32 - radius - 4.0).round() as usize];
-        let terminator = halo.pixels
-            [center * halo.size[0] + (center as f32 - radius * 0.55).round() as usize];
-        assert!(
-            luma(lit_limb) > 18,
-            "limbe éclairé trop faible : {}",
-            luma(lit_limb)
-        );
-        assert!(
-            luma(night_limb) * 3 < luma(lit_limb),
-            "le halo lunaire suit encore tout le disque : nuit {} contre jour {}",
-            luma(night_limb),
-            luma(lit_limb)
-        );
-        assert_eq!(
-            terminator,
-            egui::Color32::from_rgb(16, 16, 15),
-            "le terminateur lunaire doit rester celui du disque, sans bande grise"
-        );
-        let maria = halo.pixels[center * halo.size[0] + (center as f32 + 12.0).round() as usize];
-        assert!(
-            luma(maria) < 100,
-            "la mer lunaire est lavée : {}",
-            luma(maria)
-        );
-        // Le chemin des planètes reste celui d'avant : la nuit cendrée y nourrit encore le halo.
-        let planet = apply(&disk, radius);
-        let planet_night =
-            planet.pixels[center * planet.size[0] + (center as f32 - radius - 4.0).round() as usize];
-        assert!(
-            luma(planet_night) > luma(night_limb),
-            "le halo des planètes ne doit pas reprendre le masque lunaire"
-        );
-    }
-
-    #[test]
-    fn moon_full_disk_halo_stays_round() {
-        let side = 80;
-        let radius = 22.0;
-        let center = (side as f32 - 1.0) * 0.5;
-        let mut pixels = vec![egui::Color32::TRANSPARENT; side * side];
-        for y in 0..side {
-            for x in 0..side {
-                let dx = x as f32 + 0.5 - center;
-                let dy = y as f32 + 0.5 - center;
-                if dx * dx + dy * dy <= radius * radius {
-                    let dark = dx.abs() < 4.0 && dy.abs() < 4.0;
-                    pixels[y * side + x] = if dark {
-                        egui::Color32::from_rgb(70, 70, 68)
-                    } else {
-                        egui::Color32::from_rgb(210, 210, 204)
-                    };
-                }
-            }
-        }
-        let disk = ColorImage::new([side, side], pixels);
-        let halo = apply_moon(&disk, radius, 0.98, 1.0, 0.0);
-        let pad = (halo.size[0] - side) / 2;
-        let mid = pad + side / 2;
-        let sample = |dx: f32| {
-            let x = (mid as f32 + dx).round() as usize;
-            luma(halo.pixels[mid * halo.size[0] + x])
-        };
-        let left = sample(-(radius + 4.0));
-        let right = sample(radius + 4.0);
-        let maria = halo.pixels[mid * halo.size[0] + mid];
-        assert!(left > 16 && right > 16, "halo lunaire plein {left} {right}");
-        assert!(
-            (i16::from(left) - i16::from(right)).unsigned_abs() < 24,
-            "halo lunaire plein dissymétrique : {left} {right}"
-        );
-        assert!(
-            luma(maria) < 110,
-            "la mer du disque plein est lavée : {}",
-            luma(maria)
-        );
-    }
-
-    #[test]
-    fn moon_gibbous_halo_uses_the_lit_side_after_black_night() {
-        let side = 96;
-        let radius = 28.0;
-        let center = (side as f32 - 1.0) * 0.5;
-        let mut pixels = vec![egui::Color32::TRANSPARENT; side * side];
-        for y in 0..side {
-            for x in 0..side {
-                let dx = x as f32 + 0.5 - center;
-                let dy = y as f32 + 0.5 - center;
-                let rr = dx * dx + dy * dy;
-                if rr > radius * radius {
-                    continue;
-                }
-                // Gibbeuse éclairée à droite, nuit sombre à gauche.
-                let z = (radius * radius - rr).max(0.0).sqrt();
-                let lit = dx * 0.72 + z * 0.22 > -0.18 * radius;
-                pixels[y * side + x] = if lit {
-                    egui::Color32::from_rgb(210, 210, 204)
-                } else {
-                    egui::Color32::from_rgb(12, 12, 11)
-                };
-            }
-        }
-        let disk = ColorImage::new([side, side], pixels);
-        let halo = apply_moon(&disk, radius, 0.78, 1.0, 0.0);
-        let pad = (halo.size[0] - disk.size[0]) / 2;
-        let mid = pad + disk.size[0] / 2;
-        let lit_limb =
-            halo.pixels[mid * halo.size[0] + (mid as f32 + radius + 4.0).round() as usize];
-        let night_limb =
-            halo.pixels[mid * halo.size[0] + (mid as f32 - radius - 4.0).round() as usize];
-        let night_disk =
-            halo.pixels[mid * halo.size[0] + (mid as f32 - radius * 0.72).round() as usize];
-        assert!(
-            luma(lit_limb) > 18,
-            "limbe éclairé trop faible : {}",
-            luma(lit_limb)
-        );
-        assert!(
-            luma(night_limb) * 2 < luma(lit_limb),
-            "le halo gibbeux suit encore le côté nuit : nuit {} contre jour {}",
-            luma(night_limb),
-            luma(lit_limb)
-        );
-        assert_eq!(
-            night_disk,
-            egui::Color32::from_rgb(12, 12, 11),
-            "le disque lunaire doit rester celui de la vue, sans noircir la nuit affichée"
-        );
-    }
-
-    #[test]
-    fn moon_halo_does_not_cut_the_limb_with_a_black_shell() {
-        let side = 220;
-        let radius = 80.0;
-        let center = (side as f32 - 1.0) * 0.5;
-        let mut pixels = vec![egui::Color32::TRANSPARENT; side * side];
-        for y in 0..side {
-            for x in 0..side {
-                let dx = x as f32 + 0.5 - center;
-                let dy = y as f32 + 0.5 - center;
-                if dx * dx + dy * dy <= radius * radius {
-                    pixels[y * side + x] = egui::Color32::from_rgb(210, 210, 204);
-                }
-            }
-        }
-        let disk = ColorImage::new([side, side], pixels);
-        // Soleil un peu vers le bas, comme la Lune gibbeuse du 21 décembre.
-        let halo = apply_moon(&disk, radius, 0.90, 0.99, 0.14);
-        let pad = (halo.size[0] - side) / 2;
-        let mid = pad + side / 2;
-        let sample = |dx: f32, dy: f32| {
-            let x = (mid as f32 + dx).round() as usize;
-            let y = (mid as f32 + dy).round() as usize;
-            luma(halo.pixels[y * halo.size[0] + x])
-        };
-        // Dans l'ancienne coquille, juste hors du limbe. Le halo y était effacé
-        // jusqu'à r = sqrt(1,08), ce qui découpait un rectangle en haut et en bas.
-        let top = sample(0.0, -(radius + 2.0));
-        let bottom = sample(0.0, radius + 2.0);
-        let lit = sample(radius + 4.0, 0.0);
-        assert!(lit > 18, "limbe éclairé trop faible : {lit}");
-        assert!(
-            top > 6,
-            "le halo est encore coupé au-dessus du limbe : {top}"
-        );
-        assert!(
-            bottom > 6,
-            "le halo est encore coupé sous le limbe : {bottom}"
-        );
-        let core = sample(0.0, 0.0);
-        assert!(core > 180, "le disque a perdu son éclat : {core}");
-    }
-
-    #[test]
-    fn moon_night_shade_follows_the_terminator() {
-        let side = 64;
-        let radius = 22.0;
-        let center = (side as f32 - 1.0) * 0.5;
-        let mut pixels = vec![egui::Color32::TRANSPARENT; side * side];
-        for y in 0..side {
-            for x in 0..side {
-                let dx = x as f32 + 0.5 - center;
-                let dy = y as f32 + 0.5 - center;
-                if dx * dx + dy * dy <= radius * radius {
-                    pixels[y * side + x] = egui::Color32::from_rgb(180, 180, 176);
-                }
-            }
-        }
-        let mut gibbous = ColorImage::new([side, side], pixels.clone());
-        shade_moon_night(&mut gibbous, radius, 0.63, 1.0, 0.0);
-        let mid = side / 2;
-        let lit = gibbous.pixels[mid * side + mid + 8];
-        let night = gibbous.pixels[mid * side + mid - 12];
-        assert!(luma(lit) > 160, "le côté jour a été noirci : {}", luma(lit));
-        assert_eq!(luma(night), 0, "le côté nuit reste visible : {}", luma(night));
-
-        let mut high = ColorImage::new([side, side], pixels.clone());
-        shade_moon_night(&mut high, radius, 0.90, 1.0, 0.0);
-        let inner = high.pixels[mid * side + mid - 6];
-        assert!(
-            luma(inner) > 160,
-            "à 90 % le disque éclairé a été mangé : {}",
-            luma(inner)
-        );
-
-        let mut crescent = ColorImage::new([side, side], pixels);
-        shade_moon_night(&mut crescent, radius, 0.24, 1.0, 0.0);
-        let earth = crescent.pixels[mid * side + mid - 12];
-        assert!(
-            luma(earth) > 160,
-            "sous 48 % la nuit cendrée a été noircie : {}",
-            luma(earth)
         );
     }
 

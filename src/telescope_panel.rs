@@ -38,9 +38,13 @@ const RIM: egui::Color32 = egui::Color32::from_rgb(72, 8, 8);
 const RIM_WIDTH: f32 = 5.0;
 const MOON_MAX_SIDE: i32 = 1400;
 const PLANET_MAX_SIDE: i32 = 1000;
-/// Vitesse de pointage à 50×, en points par seconde. Plus lent ensuite.
+/// Vitesse de pointage à 50×, en points par seconde.
 const PAN_PX_PER_SEC: f32 = 150.0;
 const PAN_REF_MAG: f64 = 50.0;
+/// Au-delà de 50×, la vitesse baisse moins vite que le grossissement.
+/// Plancher : à fort grossissement, le pointage reste assez rapide pour parcourir le disque.
+const PAN_FACTOR_MIN: f64 = 0.62;
+const PAN_FACTOR_MAX: f64 = 3.0;
 
 pub struct TelescopePanel {
     geo: GeoStore,
@@ -348,8 +352,6 @@ impl TelescopePanel {
                         north_down,
                         light,
                         cached.key.radius_px,
-                        app.illuminated,
-                        app.bright_limb_pa_rad,
                     );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
@@ -397,7 +399,11 @@ impl TelescopePanel {
                 bump_path,
                 rings: telescope_rings(self.target),
                 draw_axis: false,
-                look: crate::disk::look_for_telescope(self.target, jd, app.illuminated),
+                look: if self.target == Body::Moon {
+                    crate::disk::look_for(self.target, jd, app.illuminated)
+                } else {
+                    crate::disk::look_for_telescope(self.target, jd, app.illuminated)
+                },
                 radius_px: f64::from(radius_px),
                 max_side,
                 split_rings: self.target == Body::Saturn,
@@ -417,7 +423,6 @@ impl TelescopePanel {
         north_up: RgbaImage,
         rings_up: Option<RgbaImage>,
     ) {
-        let app = ephemeris::appearance(key.body, key.minute as f64 / 1440.0);
         let color = compose_disk(
             key.body,
             &north_up,
@@ -425,8 +430,6 @@ impl TelescopePanel {
             north_down,
             light,
             key.radius_px,
-            app.illuminated,
-            app.bright_limb_pa_rad,
         );
         let light_q = light_quant(light);
         if let Some(cached) = &mut self.cache {
@@ -452,7 +455,7 @@ impl TelescopePanel {
     fn disk_light(&self, magnitude: f64) -> f32 {
         let result = self.optics.compute();
         if self.target == Body::Moon {
-            telescope_optics::disk_display_light(magnitude, result.exit_pupil_mm)
+            vision::NORMAL_MOON_LIGHT
         } else {
             telescope_optics::planet_layer_gain(magnitude, result.exit_pupil_mm)
         }
@@ -712,7 +715,7 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
 fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
     let gain = if body == Body::Moon {
-        telescope_optics::disk_layer_gain(true, light)
+        vision::NORMAL_MOON_LIGHT
     } else {
         light
     };
@@ -720,7 +723,8 @@ fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -
     color
 }
 
-/// Disque net, halo flouté, puis anneaux de Saturne par-dessus.
+/// La Lune : même disque que l'écran Lune, sans halo.
+/// Les planètes : disque net, halo flouté, puis anneaux de Saturne par-dessus.
 fn compose_disk(
     body: Body,
     north_up: &RgbaImage,
@@ -728,25 +732,15 @@ fn compose_disk(
     north_down: bool,
     light: f32,
     radius_px: i32,
-    illuminated: f64,
-    bright_limb_pa_rad: f64,
 ) -> egui::ColorImage {
-    let mut globe = finish_disk(body, north_up, north_down, light);
-    let max_side = if body == Body::Moon {
-        MOON_MAX_SIDE
-    } else {
-        PLANET_MAX_SIDE
-    };
-    let outer = bodies::outer_radius(telescope_rings(body));
-    let radius = crate::disk::fitted_radius(f64::from(radius_px), outer, max_side);
-    let (sun_x, sun_y) = halo::moon_sun_image(bright_limb_pa_rad, north_down);
+    let globe = finish_disk(body, north_up, north_down, light);
     if body == Body::Moon {
-        halo::shade_moon_night(&mut globe, radius, illuminated, sun_x, sun_y);
+        return globe;
     }
+    let outer = bodies::outer_radius(telescope_rings(body));
+    let radius = crate::disk::fitted_radius(f64::from(radius_px), outer, PLANET_MAX_SIDE);
     let mut image = if matches!(body, Body::Uranus | Body::Neptune) {
         halo::pad_like(&globe, radius)
-    } else if body == Body::Moon {
-        halo::apply_moon(&globe, radius, illuminated, sun_x, sun_y)
     } else {
         halo::apply(&globe, radius)
     };
@@ -792,9 +786,19 @@ fn max_radius_for(body: Body, max_side: i32) -> i32 {
 }
 
 /// Déplacement écran : W monte le pointage, le ciel glisse dans l'autre sens.
+fn pan_factor(magnification: f64) -> f32 {
+    let mag = magnification.max(1.0);
+    let linear = PAN_REF_MAG / mag;
+    let eased = if mag <= PAN_REF_MAG {
+        linear
+    } else {
+        linear.sqrt()
+    };
+    eased.clamp(PAN_FACTOR_MIN, PAN_FACTOR_MAX) as f32
+}
+
 fn pan_keys(keys: view_keys::ViewKeys, magnification: f64) -> egui::Vec2 {
-    let factor = (PAN_REF_MAG / magnification.max(1.0)).clamp(0.08, 3.0) as f32;
-    let step = PAN_PX_PER_SEC * keys.dt * factor;
+    let step = PAN_PX_PER_SEC * keys.dt * pan_factor(magnification);
     let mut delta = egui::Vec2::ZERO;
     if keys.zoom_in {
         delta.y += step;
@@ -1045,6 +1049,31 @@ mod tests {
     }
 
     #[test]
+    fn high_magnification_keeps_a_usable_pan_speed() {
+        let keys = view_keys::ViewKeys {
+            dt: 1.0,
+            zoom_in: true,
+            ..view_keys::ViewKeys::default()
+        };
+        let opening = pan_keys(keys, 50.0);
+        let high = pan_keys(keys, 400.0);
+        let extreme = pan_keys(keys, 1200.0);
+        assert!(
+            high.y > opening.y * 0.55,
+            "à 400× le pointage reste trop lent : {} contre {}",
+            high.y,
+            opening.y
+        );
+        assert!(
+            (high.y - extreme.y).abs() < 0.01,
+            "le plancher doit tenir au-delà de 400× : {} contre {}",
+            high.y,
+            extreme.y
+        );
+        assert!(high.y > 80.0, "vitesse à 400× trop basse : {}", high.y);
+    }
+
+    #[test]
     fn wasd_moves_the_sky_opposite_the_pointing() {
         let up = pan_keys(
             view_keys::ViewKeys {
@@ -1096,6 +1125,50 @@ mod tests {
         let circle = ocular_circle(room, radius_100, 0.0);
         assert!((circle.center.x - 450.0).abs() < 0.1);
         assert!((circle.center.y - 250.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn moon_compose_keeps_the_disk_without_a_halo() {
+        let side = 48_u32;
+        let mut north_up = RgbaImage::new(side, side);
+        for y in 0..side {
+            for x in 0..side {
+                let dx = x as i32 - 24;
+                let dy = y as i32 - 24;
+                if dx * dx + dy * dy <= 18 * 18 {
+                    let night = x < 20;
+                    north_up.put_pixel(
+                        x,
+                        y,
+                        image::Rgba(if night {
+                            [28, 28, 26, 255]
+                        } else {
+                            [190, 190, 184, 255]
+                        }),
+                    );
+                }
+            }
+        }
+        let image = compose_disk(
+            Body::Moon,
+            &north_up,
+            None,
+            false,
+            vision::NORMAL_MOON_LIGHT,
+            18,
+        );
+        assert_eq!(image.size, [side as usize, side as usize]);
+        let night = image.pixels[24 * image.size[0] + 10];
+        let day = image.pixels[24 * image.size[0] + 32];
+        assert!(night.a() == 255, "le côté nuit doit rester opaque");
+        assert!(
+            night.r() > 8,
+            "la lumière cendrée de l'écran Lune a disparu : {}",
+            night.r()
+        );
+        assert!(day.r() > night.r() + 40, "le côté jour a perdu son contraste");
+        let beside = 24 * image.size[0] + 2;
+        assert_eq!(image.pixels[beside].a(), 0, "un halo est encore dessiné autour de la Lune");
     }
 
     #[test]

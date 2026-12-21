@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-20        *
+// * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Disque vu de l'observateur : projection orthographique, phase solaire, anneaux.
 //!
@@ -94,7 +94,7 @@ pub fn look_for(body: Body, jd: f64, illuminated: f64) -> DiskLook {
 }
 
 /// Oculaire : la surface éclairée d'une planète reste aussi claire au limbe qu'au centre.
-/// La phase garde le terminateur. La Lune conserve son relief et son limbe.
+/// La phase garde le terminateur. La Lune de l'oculaire reprend [`look_for`].
 pub fn look_for_telescope(body: Body, jd: f64, illuminated: f64) -> DiskLook {
     let mut look = look_for(body, jd, illuminated);
     if body != Body::Moon {
