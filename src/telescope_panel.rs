@@ -2,7 +2,7 @@
 // * Créations Daniel Dubé            Daniel Dubé    *
 // * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
-//! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, pointage WASD.
+//! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, cercle WASD, glisser du ciel.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,8 +53,8 @@ pub struct TelescopePanel {
     target: Body,
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
-    /// Décalage vertical du cercle, en points. Positif : le cercle descend.
-    circle_offset_y: f32,
+    /// Décalage du cercle à l'écran, en points. Positif : droite et bas.
+    circle_offset: egui::Vec2,
     pump: RasterPump,
     token: u64,
     pending: Option<DiskKey>,
@@ -78,7 +78,7 @@ impl TelescopePanel {
             target: Body::Moon,
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
-            circle_offset_y: 0.0,
+            circle_offset: egui::Vec2::ZERO,
             pump: RasterPump::new(),
             token: 0,
             pending: None,
@@ -140,7 +140,7 @@ impl Panel for TelescopePanel {
         let afov_before = self.optics.afov_deg;
         self.pickers(ui, full);
         if self.optics.afov_deg != afov_before {
-            self.circle_offset_y = 0.0;
+            self.circle_offset = egui::Vec2::ZERO;
         }
         ui.put(
             egui::Rect::from_min_size(
@@ -158,8 +158,8 @@ impl Panel for TelescopePanel {
         );
         let room = image_room(content);
         let radius = ocular_radius(room, self.optics.afov_deg);
-        self.circle_offset_y = clamp_circle_offset(room, radius, self.circle_offset_y);
-        let mut circle = ocular_circle(room, radius, self.circle_offset_y);
+        self.circle_offset = clamp_circle_offset(room, radius, self.circle_offset);
+        let mut circle = ocular_circle(room, radius, self.circle_offset);
         let visible = circle.square.intersect(room);
         let hover = ui.interact(
             visible,
@@ -174,22 +174,21 @@ impl Panel for TelescopePanel {
         );
         let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         let sign_f = f64::from(sign);
-        let can_slide = circle_can_slide(room, radius);
-
-        if can_slide && hover.dragged_by(egui::PointerButton::Primary) {
-            self.circle_offset_y =
-                clamp_circle_offset(room, radius, self.circle_offset_y + hover.drag_delta().y);
-            circle = ocular_circle(room, radius, self.circle_offset_y);
+        if hover.dragged_by(egui::PointerButton::Primary) && scale > 0.0 {
+            self.pan_by_screen(hover.drag_delta(), sign_f, scale);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if can_slide && hover.hovered() {
+        } else if hover.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
 
         let keys = view_keys::read(ui);
-        if keys.any() && scale > 0.0 {
-            let delta = pan_keys(keys, result.magnification);
-            self.pan_east_arcsec += f64::from(delta.x) / (sign_f * scale);
-            self.pan_north_arcsec += f64::from(delta.y) / (sign_f * scale);
+        if keys.any() {
+            self.circle_offset = clamp_circle_offset(
+                room,
+                radius,
+                self.circle_offset + pan_keys(keys, result.magnification),
+            );
+            circle = ocular_circle(room, radius, self.circle_offset);
         }
         let pan_limit = fov_arcsec * 2.0;
         self.pan_east_arcsec = self.pan_east_arcsec.clamp(-pan_limit, pan_limit);
@@ -304,6 +303,15 @@ impl TelescopePanel {
             self.pan_east_arcsec = 0.0;
             self.pan_north_arcsec = 0.0;
         }
+    }
+
+    /// Déplace le ciel dans le sens du geste, en points d'écran.
+    fn pan_by_screen(&mut self, delta: egui::Vec2, sign: f64, scale: f64) {
+        if scale <= 0.0 {
+            return;
+        }
+        self.pan_east_arcsec += f64::from(delta.x) / (sign * scale);
+        self.pan_north_arcsec += f64::from(delta.y) / (sign * scale);
     }
 
     fn sync(
@@ -626,21 +634,18 @@ fn ocular_radius(room: egui::Rect, afov_deg: u32) -> f32 {
     (room.width() * (afov_deg as f32) / (telescope_optics::AFOV_REF_DEG as f32) * 0.5).max(8.0)
 }
 
-fn circle_can_slide(room: egui::Rect, radius: f32) -> bool {
-    radius * 2.0 > room.height() + 0.5
+/// Borne le cercle : entier dans la zone s'il y tient, sinon déplaçable jusqu'à ses bords.
+fn clamp_circle_offset(room: egui::Rect, radius: f32, offset: egui::Vec2) -> egui::Vec2 {
+    let limit_x = (radius - room.width() * 0.5).abs();
+    let limit_y = (radius - room.height() * 0.5).abs();
+    egui::vec2(
+        offset.x.clamp(-limit_x, limit_x),
+        offset.y.clamp(-limit_y, limit_y),
+    )
 }
 
-/// Borne le décalage pour amener le haut, puis le bas, du cercle dans la zone.
-fn clamp_circle_offset(room: egui::Rect, radius: f32, offset_y: f32) -> f32 {
-    if !circle_can_slide(room, radius) {
-        return 0.0;
-    }
-    let max_offset = radius - room.height() * 0.5;
-    offset_y.clamp(-max_offset, max_offset)
-}
-
-fn ocular_circle(room: egui::Rect, radius: f32, offset_y: f32) -> Ocular {
-    let center = egui::pos2(room.center().x, room.center().y + offset_y);
+fn ocular_circle(room: egui::Rect, radius: f32, offset: egui::Vec2) -> Ocular {
+    let center = room.center() + offset;
     Ocular {
         center,
         radius,
@@ -817,7 +822,7 @@ fn max_radius_for(body: Body, max_side: i32) -> i32 {
     radius
 }
 
-/// Déplacement écran : W monte le pointage, le ciel glisse dans l'autre sens.
+/// Déplacement du cercle : W le monte, S le descend, A à gauche, D à droite.
 fn pan_factor(magnification: f64) -> f32 {
     let mag = magnification.max(1.0);
     let linear = PAN_REF_MAG / mag;
@@ -833,16 +838,16 @@ fn pan_keys(keys: view_keys::ViewKeys, magnification: f64) -> egui::Vec2 {
     let step = PAN_PX_PER_SEC * keys.dt * pan_factor(magnification);
     let mut delta = egui::Vec2::ZERO;
     if keys.zoom_in {
-        delta.y += step;
-    }
-    if keys.zoom_out {
         delta.y -= step;
     }
+    if keys.zoom_out {
+        delta.y += step;
+    }
     if keys.left {
-        delta.x += step;
+        delta.x -= step;
     }
     if keys.right {
-        delta.x -= step;
+        delta.x += step;
     }
     delta
 }
@@ -870,7 +875,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 58.0),
         egui::Align2::LEFT_TOP,
-        format!("Vue depuis la Terre, {north}. W/S/A/D déplacent le télescope. Glisser monte ou descend le cercle."),
+        format!("Vue depuis la Terre, {north}. W/S/A/D déplacent le cercle. Le glisser déplace la vue dans le cercle."),
         egui::FontId::proportional(14.0),
         DIM,
     );
@@ -1053,8 +1058,8 @@ mod tests {
         };
         let slow = pan_keys(keys, 200.0);
         let fast = pan_keys(keys, 40.0);
-        assert!(slow.y > 0.0);
-        assert!(fast.y > slow.y);
+        assert!(slow.y < 0.0);
+        assert!(fast.y < slow.y);
         assert_eq!(slow.x, 0.0);
     }
 
@@ -1069,7 +1074,7 @@ mod tests {
         let high = pan_keys(keys, 400.0);
         let extreme = pan_keys(keys, 1200.0);
         assert!(
-            high.y > opening.y * 0.55,
+            high.y.abs() > opening.y.abs() * 0.55,
             "à 400× le pointage reste trop lent : {} contre {}",
             high.y,
             opening.y
@@ -1080,11 +1085,11 @@ mod tests {
             high.y,
             extreme.y
         );
-        assert!(high.y > 80.0, "vitesse à 400× trop basse : {}", high.y);
+        assert!(high.y.abs() > 80.0, "vitesse à 400× trop basse : {}", high.y);
     }
 
     #[test]
-    fn wasd_moves_the_sky_opposite_the_pointing() {
+    fn wasd_moves_the_circle_with_the_keys() {
         let up = pan_keys(
             view_keys::ViewKeys {
                 dt: 0.05,
@@ -1101,8 +1106,8 @@ mod tests {
             },
             50.0,
         );
-        assert!(up.y > 0.0);
-        assert!(left.x > 0.0);
+        assert!(up.y < 0.0);
+        assert!(left.x < 0.0);
     }
 
     #[test]
@@ -1132,7 +1137,7 @@ mod tests {
         let radius_50 = ocular_radius(room, 50);
         assert!((radius_100 * 2.0 - 900.0).abs() < 0.1);
         assert!((radius_50 * 2.0 - 450.0).abs() < 0.1);
-        let circle = ocular_circle(room, radius_100, 0.0);
+        let circle = ocular_circle(room, radius_100, egui::Vec2::ZERO);
         assert!((circle.center.x - 450.0).abs() < 0.1);
         assert!((circle.center.y - 250.0).abs() < 0.1);
     }
@@ -1189,22 +1194,25 @@ mod tests {
     }
 
     #[test]
-    fn small_circle_stays_centered_and_large_circle_clamps() {
+    fn circle_stays_reachable_when_moved() {
         let room = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 500.0));
         let small = ocular_radius(room, 50);
-        assert!(!circle_can_slide(room, small));
-        assert_eq!(clamp_circle_offset(room, small, 80.0), 0.0);
-        let centered = ocular_circle(room, small, clamp_circle_offset(room, small, 80.0));
-        assert!((centered.center.y - 250.0).abs() < 0.1);
+        let moved = clamp_circle_offset(room, small, egui::vec2(80.0, 80.0));
+        let placed = ocular_circle(room, small, moved);
+        assert!(placed.square.right() <= room.right() + 0.1);
+        assert!(placed.square.bottom() <= room.bottom() + 0.1);
+        assert!(moved.x > 0.0 && moved.y > 0.0);
 
         let large = ocular_radius(room, 100);
-        assert!(circle_can_slide(room, large));
         let max_offset = large - room.height() * 0.5;
-        assert!((clamp_circle_offset(room, large, 10_000.0) - max_offset).abs() < 0.1);
-        assert!((clamp_circle_offset(room, large, -10_000.0) + max_offset).abs() < 0.1);
-        let top = ocular_circle(room, large, clamp_circle_offset(room, large, 10_000.0));
+        let down = clamp_circle_offset(room, large, egui::vec2(10_000.0, 10_000.0));
+        let up = clamp_circle_offset(room, large, egui::vec2(-10_000.0, -10_000.0));
+        assert!((down.y - max_offset).abs() < 0.1);
+        assert!((up.y + max_offset).abs() < 0.1);
+        assert_eq!(down.x, 0.0);
+        let top = ocular_circle(room, large, down);
         assert!((top.square.top() - room.top()).abs() < 0.1);
-        let bottom = ocular_circle(room, large, clamp_circle_offset(room, large, -10_000.0));
+        let bottom = ocular_circle(room, large, up);
         assert!((bottom.square.bottom() - room.bottom()).abs() < 0.1);
     }
 }
