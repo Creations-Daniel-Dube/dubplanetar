@@ -522,29 +522,29 @@ impl TelescopePanel {
             )
         };
 
-        if point_weight < 0.98 {
-            if let Some(cached) = self
-                .cache
-                .as_ref()
-                .filter(|cached| cached.key.body == self.target)
-            {
+        let cached_disk = self
+            .cache
+            .as_ref()
+            .filter(|cached| cached.key.body == self.target);
+        let show_disk = point_weight < 0.5 && cached_disk.is_some();
+        if show_disk {
+            if let Some(cached) = cached_disk {
                 let [w, h] = cached.texture.size();
                 let cached_radius = f64::from(cached.key.radius_px).max(1.0);
                 let want = app.eq_diameter_arcsec * 0.5 * scale * ppp;
                 let factor = (want / cached_radius) as f32;
                 let ppp_f = ui.ctx().pixels_per_point();
                 let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
-                let disk_alpha = ((1.0 - point_weight) * 255.0).round().clamp(0.0, 255.0) as u8;
                 painter.image(
                     cached.texture.id(),
                     egui::Rect::from_center_size(object_center, display),
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::from_white_alpha(disk_alpha),
+                    egui::Color32::WHITE,
                 );
             }
         }
 
-        if point_weight > 0.02 && magnitude <= optics.limiting_mag {
+        if !show_disk && magnitude <= optics.limiting_mag && self.target != Body::Moon {
             let [r, g, b] = self.target.albedo();
             self.sprites.paint(
                 &painter,
@@ -553,7 +553,7 @@ impl TelescopePanel {
                 egui::Color32::from_rgb(r, g, b),
                 optics,
                 STAR_LIGHT_DEFAULT,
-                point_weight,
+                1.0,
             );
         }
 

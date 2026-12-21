@@ -283,11 +283,18 @@ pub fn resolved_moon_alpha(
     Some(alpha.round().clamp(18.0, 255.0) as u8)
 }
 
-/// 1 quand le disque est trop petit devant le sprite, 0 quand le disque est résolu.
-pub fn point_source_weight(disk_diam_pts: f32, sprite_side: f32) -> f32 {
-    let side = sprite_side.max(1.0);
-    let ratio = disk_diam_pts / side;
-    ((0.95 - ratio) / (0.95 - 0.38)).clamp(0.0, 1.0)
+/// Diamètre à partir duquel le disque remplace l'étoile, en points.
+/// En dessous, Vénus à faible grossissement reste une étoile. Au-dessus, le disque est visible.
+pub const DISK_VISIBLE_PTS: f32 = 7.0;
+
+/// 1 tant que le disque est trop petit pour être vu, 0 dès que le disque est visible.
+/// Il n'y a pas de mélange : la croix de l'étoile disparaît avec le disque.
+pub fn point_source_weight(disk_diam_pts: f32, _sprite_side: f32) -> f32 {
+    if disk_diam_pts >= DISK_VISIBLE_PTS {
+        0.0
+    } else {
+        1.0
+    }
 }
 
 /// Place la pupille de sortie sur une échelle logarithmique, de 0,008 mm à 7 mm.
@@ -548,8 +555,10 @@ mod tests {
         let sprite = sprite_side_pts(-4.5);
         assert!(disk < 4.0, "disque de Vénus trop grand : {disk}");
         assert!(sprite > disk * 8.0, "sprite {sprite} disque {disk}");
-        assert!(point_source_weight(disk, sprite) > 0.95);
-        assert!(point_source_weight(sprite * 1.2, sprite) < 0.05);
+        assert_eq!(point_source_weight(disk, sprite), 1.0);
+        assert_eq!(point_source_weight(DISK_VISIBLE_PTS - 0.1, sprite), 1.0);
+        assert_eq!(point_source_weight(DISK_VISIBLE_PTS, sprite), 0.0);
+        assert_eq!(point_source_weight(sprite * 1.2, sprite), 0.0);
     }
 
     #[test]
