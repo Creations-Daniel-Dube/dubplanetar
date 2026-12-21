@@ -11,6 +11,7 @@ use image::{Rgba, RgbaImage};
 use crate::bodies;
 use crate::disk::{self, DiskInput};
 use crate::satellites::{MAG_LIMIT, Satellite};
+use crate::star_sprite::StarSprites;
 use crate::telescope_optics;
 use crate::vision;
 
@@ -98,6 +99,7 @@ impl MoonPainter {
         show_name: bool,
         label_color: egui::Color32,
         sight: Option<TelescopeSight>,
+        sprites: Option<&StarSprites>,
     ) {
         if moon.hidden {
             return;
@@ -105,15 +107,15 @@ impl MoonPainter {
         let at = place(center, sign, scale, moon.east_arcsec, moon.north_arcsec);
         let diameter_px = moon.diameter_arcsec * scale * ppp;
         if let Some(sight) = sight {
-            let Some((star_radius, alpha)) = telescope_optics::star_style(
-                moon.magnitude as f32,
-                sight.light_gain,
-                sight.limiting_mag,
-                sight.brightness,
-            ) else {
-                return;
-            };
             if diameter_px >= 3.0 {
+                let Some(alpha) = telescope_optics::resolved_moon_alpha(
+                    moon.magnitude as f32,
+                    sight.light_gain,
+                    sight.limiting_mag,
+                    sight.brightness,
+                ) else {
+                    return;
+                };
                 let gain = f64::from(alpha) / 255.0;
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
@@ -132,23 +134,25 @@ impl MoonPainter {
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
-            } else {
+            } else if let Some(sprites) = sprites {
                 let [r, g, b] = moon.color;
-                // Même éclat qu'une étoile de même magnitude : une lune de
-                // Jupiter, vers la magnitude 5, reste un point lumineux.
-                let radius = star_radius.max(1.8);
-                if moon.magnitude <= f64::from(telescope_optics::STAR_HALO_MAG) {
-                    let halo_alpha = ((f32::from(alpha) * 0.34).round() as u8).max(40);
-                    painter.circle_filled(
-                        at,
-                        radius * 2.15,
-                        egui::Color32::from_rgba_unmultiplied(r, g, b, halo_alpha),
-                    );
-                }
-                painter.circle_filled(
+                // Même portrait qu'une étoile de même magnitude.
+                sprites.paint(
+                    painter,
                     at,
-                    radius,
-                    egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
+                    moon.magnitude as f32,
+                    egui::Color32::from_rgb(r, g, b),
+                    telescope_optics::OpticsResult {
+                        f_ratio: 0.0,
+                        dawes_arcsec: 0.0,
+                        light_gain: sight.light_gain,
+                        magnification: 0.0,
+                        true_fov_deg: 0.0,
+                        limiting_mag: sight.limiting_mag,
+                        exit_pupil_mm: sight.exit_pupil_mm,
+                    },
+                    sight.brightness,
+                    1.0,
                 );
             }
         } else {

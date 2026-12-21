@@ -18,10 +18,6 @@ pub const STAR_LIGHT_MIN: f32 = 0.25;
 pub const STAR_LIGHT_MAX: f32 = 16.0;
 /// Facteur fixe de l'image des planètes, à l'oculaire.
 pub const PLANET_LIGHT: f32 = 1.20;
-/// En deçà, l'étoile ou le satellite reçoit un halo : il doit se détacher du champ.
-/// Les lunes de Jupiter, vers la magnitude 5, restent des points lumineux.
-pub const STAR_HALO_MAG: f32 = 6.0;
-
 pub const APERTURES_MM: [u32; 9] = [50, 75, 100, 127, 150, 200, 254, 305, 400];
 pub const FOCALS_MM: [u32; 14] = [
     400, 500, 650, 750, 900, 1000, 1200, 1250, 1500, 1800, 2032, 2350, 2800, 3910,
@@ -147,35 +143,151 @@ pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
     NAKED_EYE_LIMIT + 5.0 * (aperture / EYE_PUPIL_MM).log10()
 }
 
-/// Rayon et opacité d'une étoile ou d'un satellite à l'oculaire.
+/// Côté du sprite, en points, de la magnitude −1 à 12.
+/// Les rapports suivent la charte ; les gros plans sont réduits pour l'oculaire.
+const SPRITE_SIDES: [f32; 14] = [
+    54.0, 44.0, 34.0, 27.0, 21.0, 16.5, 12.0, 8.5, 5.6, 4.0, 3.0, 2.4, 2.0, 1.7,
+];
+
+/// Côté affiché du sprite d'une magnitude, en points.
 ///
-/// Une source ponctuelle gagne de la lumière avec la surface collectrice.
-/// Les lunes de Jupiter, déjà lumineuses dans des jumelles 12×60, restent
-/// franches dans un 200 mm ou un 400 mm. L'écart de magnitude reste visible :
-/// une étoile brillante est plus large et plus claire qu'une étoile faible.
-/// `brightness` décale l'ensemble. Au-delà de la limite, rien n'est dessiné.
-pub fn star_style(
+/// Plus brillant que −1, le portrait de la magnitude −1 grandit encore :
+/// Vénus, vers −4,5, doit dominer le champ.
+pub fn sprite_side_pts(mag: f32) -> f32 {
+    if mag <= -1.0 {
+        let extra = (-1.0 - mag).max(0.0);
+        return SPRITE_SIDES[0] * (1.0 + 0.22 * extra);
+    }
+    if mag >= 12.0 {
+        return SPRITE_SIDES[13];
+    }
+    let x = mag + 1.0;
+    let i = x.floor() as usize;
+    let t = x - i as f32;
+    SPRITE_SIDES[i] * (1.0 - t) + SPRITE_SIDES[i + 1] * t
+}
+
+/// Gain de lumière du cœur, `(D / 7 mm)²`.
+///
+/// 50 mm vaut environ 51 fois l'œil nu. 400 mm vaut 64 fois 50 mm.
+pub fn core_flux(light_gain: f64) -> f64 {
+    light_gain.max(1.0)
+}
+
+fn gain_50mm() -> f64 {
+    (50.0 / EYE_PUPIL_MM).powi(2)
+}
+
+fn magnitude_fade(mag: f32) -> f64 {
+    if mag <= 6.0 {
+        1.0
+    } else {
+        (1.0 - 0.62 * f64::from(((mag - 6.0) / 6.0).clamp(0.0, 1.0))).clamp(0.32, 1.0)
+    }
+}
+
+fn brightness_scale(brightness: f32) -> f64 {
+    f64::from(brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX) / STAR_LIGHT_DEFAULT)
+        .sqrt()
+        .clamp(0.35, 1.35)
+}
+
+/// Diamètre du cœur blanc, en points, de la magnitude −1 à 11.
+/// Assez large pour couvrir le centre du portrait, afin que la couleur reste dans le halo.
+const CORE_DIAMETERS: [f32; 13] = [
+    9.6, 6.4, 4.6, 4.05, 3.55, 2.95, 2.45, 2.05, 1.75, 1.50, 1.32, 1.18, 1.08,
+];
+
+/// Diamètre du cœur blanc, en points. Il suit la magnitude.
+///
+/// Une magnitude 12, et plus faible, tient dans un pixel (`pixel_pts`).
+pub fn core_diameter_pts(mag: f32, pixel_pts: f32) -> f32 {
+    let pixel = pixel_pts.max(0.2);
+    if mag >= 12.0 {
+        return pixel;
+    }
+    let diam = if mag <= -1.0 {
+        let extra = (-1.0 - mag).max(0.0);
+        CORE_DIAMETERS[0] * (1.0 + 0.22 * extra)
+    } else {
+        let x = mag + 1.0;
+        let i = x.floor() as usize;
+        let t = x - i as f32;
+        let lo = CORE_DIAMETERS[i.min(12)];
+        let hi = if i + 1 >= 12 {
+            pixel
+        } else {
+            CORE_DIAMETERS[i + 1]
+        };
+        lo * (1.0 - t) + hi * t
+    };
+    diam.max(pixel * 1.04)
+}
+
+/// Longueur d'une branche, en points. Une magnitude 7 ou plus faible n'en a pas.
+/// La magnitude 12 reste un cœur d'un pixel.
+pub fn spike_length_pts(mag: f32) -> f32 {
+    if mag >= 7.0 {
+        return 0.0;
+    }
+    let reach = ((7.0 - mag) / 8.0).clamp(0.0, 1.35);
+    sprite_side_pts(mag) * (0.28 + 0.22 * reach)
+}
+
+/// Force des branches et du halo. À 50 mm elle dépasse déjà l'œil nu.
+/// À 400 mm, 64 fois plus de lumière qu'à 50 mm, montrée par des branches plus franches.
+pub fn spike_gain(light_gain: f64) -> f32 {
+    let rel = (core_flux(light_gain) / gain_50mm()).max(0.35);
+    rel.powf(0.22).clamp(0.85, 1.65) as f32
+}
+
+/// Le cœur visible est toujours blanc pur. Au-delà de la limite, rien n'est dessiné.
+pub fn core_alpha(mag: f32, _light_gain: f64, limiting_mag: f64, _brightness: f32) -> Option<u8> {
+    if f64::from(mag) > limiting_mag {
+        return None;
+    }
+    Some(255)
+}
+
+/// Opacité du halo coloré. Elle monte moins vite que le cœur.
+pub fn sprite_alpha(mag: f32, light_gain: f64, limiting_mag: f64, brightness: f32) -> Option<u8> {
+    if f64::from(mag) > limiting_mag {
+        return None;
+    }
+    let rel = (core_flux(light_gain) / gain_50mm()).max(0.25);
+    let tone = rel.powf(0.22).clamp(0.72, 1.85);
+    let alpha = 150.0 * tone * magnitude_fade(mag) * brightness_scale(brightness);
+    Some(alpha.round().clamp(18.0, 255.0) as u8)
+}
+
+/// Éclat d'un satellite déjà résolu en disque. Indépendant du halo des étoiles.
+pub fn resolved_moon_alpha(
     mag: f32,
     light_gain: f64,
     limiting_mag: f64,
     brightness: f32,
-) -> Option<(f32, u8)> {
-    let mag = f64::from(mag);
-    if mag > limiting_mag {
+) -> Option<u8> {
+    if f64::from(mag) > limiting_mag {
         return None;
     }
-    let brightness = f64::from(brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX));
-    let gain_mag = 2.5 * light_gain.max(1.0).log10();
-    let mag_adj = mag - 2.5 * brightness.log10();
-    let mag_vis = mag_adj - gain_mag * 0.42;
-    let bright_end = -6.0;
-    let faint_end = limiting_mag - 2.5 * brightness.log10() - gain_mag * 0.42 + 1.2;
-    let u = ((faint_end - mag_vis) / (faint_end - bright_end).max(1.0)).clamp(0.0, 1.0);
+    let brightness = brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX) / STAR_LIGHT_DEFAULT;
     let aperture = EYE_PUPIL_MM * light_gain.max(1.0).sqrt();
-    let tone = (aperture / 180.0).powf(0.22).clamp(0.50, 1.0);
-    let radius = (0.90 + 5.1 * u.powf(1.18)) * (0.84 + 0.16 * tone);
-    let alpha = (138.0 + 117.0 * u.powf(0.88)) * (0.72 + 0.28 * tone);
-    Some((radius as f32, alpha.round().clamp(0.0, 255.0) as u8))
+    let tone = (aperture / 254.0).powf(0.16).clamp(0.70, 1.08);
+    let fade = if mag <= 6.0 {
+        1.0
+    } else {
+        (1.0 - 0.62 * ((mag - 6.0) / 6.0).clamp(0.0, 1.0)).clamp(0.32, 1.0)
+    };
+    let alpha =
+        255.0 * f64::from(tone) * f64::from(fade) * f64::from(brightness.sqrt().clamp(0.35, 1.35));
+    Some(alpha.round().clamp(18.0, 255.0) as u8)
+}
+
+/// 1 quand le disque est trop petit devant le sprite, 0 quand le disque est résolu.
+pub fn point_source_weight(disk_diam_pts: f32, sprite_side: f32) -> f32 {
+    let side = sprite_side.max(1.0);
+    let ratio = disk_diam_pts / side;
+    ((0.95 - ratio) / (0.95 - 0.38)).clamp(0.0, 1.0)
 }
 
 /// Place la pupille de sortie sur une échelle logarithmique, de 0,008 mm à 7 mm.
@@ -244,6 +356,11 @@ pub fn px_per_arcsec_for_width(room_width_pts: f64, magnification: f64) -> f64 {
 mod tests {
     use super::*;
 
+    fn look(mag: f32, light_gain: f64, limiting_mag: f64, brightness: f32) -> Option<(f32, u8)> {
+        let alpha = sprite_alpha(mag, light_gain, limiting_mag, brightness)?;
+        Some((sprite_side_pts(mag), alpha))
+    }
+
     #[test]
     fn defaults_match_the_opening_setup() {
         let optics = Optics::default();
@@ -292,8 +409,8 @@ mod tests {
         let large = limiting_magnitude(254.0);
         assert!(small > 10.0 && small < 11.5);
         assert!(large > small);
-        assert!(star_style(11.2, (50.0_f64 / 7.0).powi(2), small, STAR_LIGHT_DEFAULT).is_none());
-        assert!(star_style(11.2, (254.0_f64 / 7.0).powi(2), large, STAR_LIGHT_DEFAULT).is_some());
+        assert!(look(11.2, (50.0_f64 / 7.0).powi(2), small, STAR_LIGHT_DEFAULT).is_none());
+        assert!(look(11.2, (254.0_f64 / 7.0).powi(2), large, STAR_LIGHT_DEFAULT).is_some());
     }
 
     #[test]
@@ -303,10 +420,10 @@ mod tests {
         let large = limiting_magnitude(254.0);
         let gain_small = (50.0_f64 / 7.0).powi(2);
         let gain_large = (254.0_f64 / 7.0).powi(2);
-        assert!(star_style(13.5, gain_small, small, STAR_LIGHT_DEFAULT).is_none());
-        assert!(star_style(13.5, gain_large, large, STAR_LIGHT_DEFAULT).is_some());
-        let titan_small = star_style(8.4, gain_small, small, STAR_LIGHT_DEFAULT).unwrap();
-        let titan_large = star_style(8.4, gain_large, large, STAR_LIGHT_DEFAULT).unwrap();
+        assert!(look(13.5, gain_small, small, STAR_LIGHT_DEFAULT).is_none());
+        assert!(look(13.5, gain_large, large, STAR_LIGHT_DEFAULT).is_some());
+        let titan_small = look(8.4, gain_small, small, STAR_LIGHT_DEFAULT).unwrap();
+        let titan_large = look(8.4, gain_large, large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(titan_large.1 > titan_small.1);
         assert!(titan_large.0 >= titan_small.0);
     }
@@ -317,21 +434,21 @@ mod tests {
         let gain_large = (254.0_f64 / 7.0).powi(2);
         let limit_small = limiting_magnitude(50.0);
         let limit_large = limiting_magnitude(254.0);
-        let bright = star_style(2.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
-        let faint = star_style(8.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
+        let bright = look(2.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
+        let faint = look(8.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(bright.1 > faint.1);
         assert!(bright.0 > faint.0 * 1.55);
-        let same_small = star_style(4.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
-        let same_large = star_style(4.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
+        let same_small = look(4.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
+        let same_large = look(4.0, gain_large, limit_large, STAR_LIGHT_DEFAULT).unwrap();
         assert!(
             same_large.1 > same_small.1 + 20,
             "50 mm {} 254 mm {}",
             same_small.1,
             same_large.1
         );
-        assert!(same_large.0 > same_small.0);
-        let bright_50 = star_style(2.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
-        let bright_400 = star_style(
+        assert!((same_large.0 - same_small.0).abs() < 1e-4);
+        let bright_50 = look(2.0, gain_small, limit_small, STAR_LIGHT_DEFAULT).unwrap();
+        let bright_400 = look(
             2.0,
             (400.0_f64 / 7.0).powi(2),
             limiting_magnitude(400.0),
@@ -350,9 +467,9 @@ mod tests {
     fn default_brightness_keeps_magnitude_twelve_apart_from_brighter_stars() {
         let gain = (400.0_f64 / 7.0).powi(2);
         let limit = limiting_magnitude(400.0);
-        let faint = star_style(12.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
-        let mid = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
-        let bright = star_style(4.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let faint = look(12.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let mid = look(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let bright = look(4.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         assert!(
             faint.1 >= 70,
             "magnitude 12 trop faible à 400 mm : {}",
@@ -361,18 +478,87 @@ mod tests {
         assert!(mid.1 > faint.1 + 20, "mag 8 {} mag 12 {}", mid.1, faint.1);
         assert!(bright.1 > mid.1 + 20, "mag 4 {} mag 8 {}", bright.1, mid.1);
         assert!(bright.0 > mid.0 * 1.35 && mid.0 > faint.0);
-        let dimmer = star_style(12.0, gain, limit, 1.0).unwrap();
+        let dimmer = look(12.0, gain, limit, 1.0).unwrap();
         assert!(faint.1 > dimmer.1);
-        assert!(faint.0 > dimmer.0);
+        assert!((faint.0 - dimmer.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn chart_sprites_shrink_from_magnitude_minus_one_to_twelve() {
+        let mut previous = sprite_side_pts(-1.0);
+        for mag in 0..=12 {
+            let side = sprite_side_pts(mag as f32);
+            assert!(
+                side < previous,
+                "magnitude {mag} : {side} n'est pas plus petit que {previous}"
+            );
+            previous = side;
+        }
+        assert!(sprite_side_pts(1.0) > sprite_side_pts(6.0) * 2.5);
+        assert!(sprite_side_pts(8.0) > sprite_side_pts(12.0));
+        let venus = sprite_side_pts(-4.5);
+        assert!(venus > sprite_side_pts(-1.0));
+        assert!(venus > sprite_side_pts(1.0) * 1.8);
+        let mut previous_core = core_diameter_pts(-1.0, 1.0);
+        for mag in 0..=12 {
+            let core = core_diameter_pts(mag as f32, 1.0);
+            assert!(
+                core < previous_core,
+                "cœur magnitude {mag} : {core} n'est pas plus petit que {previous_core}"
+            );
+            previous_core = core;
+        }
+    }
+
+    #[test]
+    fn core_flux_follows_collecting_area() {
+        let gain_50 = (50.0_f64 / 7.0).powi(2);
+        let gain_400 = (400.0_f64 / 7.0).powi(2);
+        assert!((core_flux(gain_50) - 51.0).abs() < 0.1);
+        assert!((core_flux(gain_400) / core_flux(gain_50) - 64.0).abs() < 1e-9);
+        assert!(core_flux(gain_50) > 1.0);
+        let bright_50 = core_alpha(1.0, gain_50, limiting_magnitude(50.0), STAR_LIGHT_DEFAULT).unwrap();
+        let bright_400 =
+            core_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        let faint_400 =
+            core_alpha(12.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        assert_eq!(bright_50, 255);
+        assert_eq!(bright_400, 255);
+        assert_eq!(faint_400, 255);
+        assert!(spike_gain(gain_400) > spike_gain(gain_50) + 0.25);
+        assert!(spike_length_pts(-4.3) > spike_length_pts(1.0));
+        assert!(spike_length_pts(1.0) > spike_length_pts(4.0));
+        assert_eq!(spike_length_pts(8.0), 0.0);
+        assert_eq!(spike_length_pts(12.0), 0.0);
+        assert!(core_diameter_pts(1.0, 1.0) > core_diameter_pts(8.0, 1.0));
+        assert!(core_diameter_pts(8.0, 1.0) > core_diameter_pts(12.0, 1.0));
+        assert!((core_diameter_pts(12.0, 1.0) - 1.0).abs() < 1e-4);
+        assert!(core_diameter_pts(-4.3, 1.0) < spike_length_pts(-4.3));
+        let halo_bright = sprite_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        let halo_field = sprite_alpha(8.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        assert!(halo_bright > halo_field);
+    }
+
+    #[test]
+    fn venus_stays_a_point_source_with_a_40_mm_eyepiece() {
+        // 400 mm, 1250 mm, oculaire 40 mm : environ 31×. Vénus vers 28″.
+        let magnification = 1250.0 / 40.0;
+        let scale = px_per_arcsec_for_width(900.0, magnification);
+        let disk = (28.3 * scale) as f32;
+        let sprite = sprite_side_pts(-4.5);
+        assert!(disk < 4.0, "disque de Vénus trop grand : {disk}");
+        assert!(sprite > disk * 8.0, "sprite {sprite} disque {disk}");
+        assert!(point_source_weight(disk, sprite) > 0.95);
+        assert!(point_source_weight(sprite * 1.2, sprite) < 0.05);
     }
 
     #[test]
     fn regulus_stands_out_from_the_surrounding_field() {
         let gain = (75.0_f64 / 7.0).powi(2);
         let limit = limiting_magnitude(75.0);
-        let regulus = star_style(1.35, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
-        let field = star_style(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
-        let faint = star_style(11.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let regulus = look(1.35, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let field = look(8.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
+        let faint = look(11.0, gain, limit, STAR_LIGHT_DEFAULT).unwrap();
         assert!(
             regulus.0 > field.0 * 1.7,
             "Régulus {} champ {}",
@@ -381,8 +567,6 @@ mod tests {
         );
         assert!(regulus.1 > field.1 + 35);
         assert!(field.0 > faint.0);
-        assert!(1.35 <= STAR_HALO_MAG);
-        assert!(5.0 <= STAR_HALO_MAG);
     }
 
     #[test]
@@ -469,26 +653,42 @@ mod tests {
             "Jupiter {jupiter} Neptune {neptune}"
         );
         let io_50 =
-            star_style(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
-        let io_200 = star_style(
+            look(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
+        let io_200 = look(
             5.0,
             (200.0_f64 / 7.0).powi(2),
             limiting_magnitude(200.0),
             6.0,
         )
         .unwrap();
-        let io_400 = star_style(
+        let io_400 = look(
             5.0,
             (400.0_f64 / 7.0).powi(2),
             limiting_magnitude(400.0),
             6.0,
         )
         .unwrap();
-        assert!(io_50.1 >= 170, "Io trop faible à 50 mm : {}", io_50.1);
-        assert!(io_200.1 >= 200, "Io trop faible à 200 mm : {}", io_200.1);
-        assert!(io_400.1 >= 210, "Io trop faible à 400 mm : {}", io_400.1);
+        assert!(io_50.1 >= 120, "halo d'Io trop faible à 50 mm : {}", io_50.1);
+        assert!(io_200.1 >= 160, "halo d'Io trop faible à 200 mm : {}", io_200.1);
+        assert!(io_400.1 >= 180, "halo d'Io trop faible à 400 mm : {}", io_400.1);
         assert!(io_200.0 >= 3.4, "Io trop petit à 200 mm : {}", io_200.0);
         assert!(io_400.1 > io_50.1);
+        let core_50 = core_alpha(
+            5.0,
+            (50.0_f64 / 7.0).powi(2),
+            limiting_magnitude(50.0),
+            STAR_LIGHT_DEFAULT,
+        )
+        .unwrap();
+        let core_400 = core_alpha(
+            5.0,
+            (400.0_f64 / 7.0).powi(2),
+            limiting_magnitude(400.0),
+            STAR_LIGHT_DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(core_50, 255);
+        assert_eq!(core_400, 255);
     }
 
     #[test]

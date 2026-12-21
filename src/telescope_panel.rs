@@ -20,6 +20,7 @@ use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
+use crate::star_sprite::StarSprites;
 use crate::state::{self, Observation};
 use crate::telescope_optics::{
     self, AFOV_DEG, APERTURES_MM, Barlow, EYEPIECES_MM, FOCALS_MM, Optics, STAR_LIGHT_DEFAULT,
@@ -64,6 +65,7 @@ pub struct TelescopePanel {
     bump_stamp: Option<(u64, u64)>,
     bump: Option<Arc<HeightMap>>,
     moons: MoonPainter,
+    sprites: StarSprites,
     /// Masque opaque hors du cercle, recalculé quand le rayon en pixels change.
     mask: Option<(i32, egui::TextureHandle)>,
 }
@@ -87,6 +89,7 @@ impl TelescopePanel {
             bump_stamp: None,
             bump: None,
             moons: MoonPainter::new(),
+            sprites: StarSprites::new(),
             mask: None,
         }
     }
@@ -234,6 +237,7 @@ impl Panel for TelescopePanel {
             sign,
             ppp,
             minute,
+            magnitude,
             observation,
             system.as_ref(),
         );
@@ -473,6 +477,7 @@ impl TelescopePanel {
         sign: f32,
         ppp: f64,
         minute: i64,
+        magnitude: f64,
         observation: &Observation,
         system: Option<&MoonSystem>,
     ) {
@@ -482,6 +487,7 @@ impl TelescopePanel {
         let visible = circle.square.intersect(room);
         let painter = ui.painter().with_clip_rect(visible);
         painter.rect_filled(visible, 0.0, egui::Color32::BLACK);
+        self.sprites.ensure(ui.ctx());
 
         let los = self.star_los(jd, app);
         let half_field = star_catalog::half_field_from_rect(
@@ -495,34 +501,59 @@ impl TelescopePanel {
         let optics = self.optics.compute();
         stars.retain(|star| f64::from(star.mag) <= optics.limiting_mag);
         stars.sort_by(|a, b| b.mag.total_cmp(&a.mag));
-        let star_size = if self.target == Body::Moon { 2.2 } else { 1.35 };
         paint_telescope_stars(
             &painter,
+            &self.sprites,
             object_center,
             sign,
             scale,
             &stars,
-            star_size,
             optics,
             STAR_LIGHT_DEFAULT,
         );
 
-        if let Some(cached) = self
-            .cache
-            .as_ref()
-            .filter(|cached| cached.key.body == self.target)
-        {
-            let [w, h] = cached.texture.size();
-            let cached_radius = f64::from(cached.key.radius_px).max(1.0);
-            let want = app.eq_diameter_arcsec * 0.5 * scale * ppp;
-            let factor = (want / cached_radius) as f32;
-            let ppp_f = ui.ctx().pixels_per_point();
-            let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
-            painter.image(
-                cached.texture.id(),
-                egui::Rect::from_center_size(object_center, display),
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
+        let disk_diam_pts = (app.eq_diameter_arcsec * scale) as f32;
+        let point_weight = if self.target == Body::Moon {
+            0.0
+        } else {
+            telescope_optics::point_source_weight(
+                disk_diam_pts,
+                telescope_optics::sprite_side_pts(magnitude as f32),
+            )
+        };
+
+        if point_weight < 0.98 {
+            if let Some(cached) = self
+                .cache
+                .as_ref()
+                .filter(|cached| cached.key.body == self.target)
+            {
+                let [w, h] = cached.texture.size();
+                let cached_radius = f64::from(cached.key.radius_px).max(1.0);
+                let want = app.eq_diameter_arcsec * 0.5 * scale * ppp;
+                let factor = (want / cached_radius) as f32;
+                let ppp_f = ui.ctx().pixels_per_point();
+                let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
+                let disk_alpha = ((1.0 - point_weight) * 255.0).round().clamp(0.0, 255.0) as u8;
+                painter.image(
+                    cached.texture.id(),
+                    egui::Rect::from_center_size(object_center, display),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::from_white_alpha(disk_alpha),
+                );
+            }
+        }
+
+        if point_weight > 0.02 && magnitude <= optics.limiting_mag {
+            let [r, g, b] = self.target.albedo();
+            self.sprites.paint(
+                &painter,
+                object_center,
+                magnitude as f32,
+                egui::Color32::from_rgb(r, g, b),
+                optics,
+                STAR_LIGHT_DEFAULT,
+                point_weight,
             );
         }
 
@@ -555,6 +586,7 @@ impl TelescopePanel {
                     false,
                     LABEL,
                     Some(sight),
+                    Some(&self.sprites),
                 );
             }
         }
@@ -966,11 +998,11 @@ fn combo_target(ui: &mut egui::Ui, x: f32, y: f32, value: &mut Body) {
 
 fn paint_telescope_stars(
     painter: &egui::Painter,
+    sprites: &StarSprites,
     center: egui::Pos2,
     sign: f32,
     scale: f64,
     stars: &[star_catalog::ProjectedStar],
-    size_scale: f32,
     optics: telescope_optics::OpticsResult,
     star_light: f32,
 ) {
@@ -978,36 +1010,14 @@ fn paint_telescope_stars(
         return;
     }
     let scale = scale as f32;
-    let size_scale = size_scale.max(0.25);
     for star in stars {
-        let Some((radius, alpha)) = telescope_optics::star_style(
-            star.mag,
-            optics.light_gain,
-            optics.limiting_mag,
-            star_light,
-        ) else {
-            continue;
-        };
-        let radius = (radius * size_scale).max(0.45);
         let color = star_catalog::color_for_bv(star.bv);
         let pos = center
             + egui::vec2(
                 sign * star.east_arcsec as f32 * scale,
                 sign * star.north_arcsec as f32 * scale,
             );
-        if star.mag <= telescope_optics::STAR_HALO_MAG {
-            let halo_alpha = ((f32::from(alpha) * 0.30).round() as u8).max(24);
-            painter.circle_filled(
-                pos,
-                radius * 2.35,
-                egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), halo_alpha),
-            );
-        }
-        painter.circle_filled(
-            pos,
-            radius,
-            egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
-        );
+        sprites.paint(painter, pos, star.mag, color, optics, star_light, 1.0);
     }
 }
 
@@ -1166,9 +1176,16 @@ mod tests {
             "la lumière cendrée de l'écran Lune a disparu : {}",
             night.r()
         );
-        assert!(day.r() > night.r() + 40, "le côté jour a perdu son contraste");
+        assert!(
+            day.r() > night.r() + 40,
+            "le côté jour a perdu son contraste"
+        );
         let beside = 24 * image.size[0] + 2;
-        assert_eq!(image.pixels[beside].a(), 0, "un halo est encore dessiné autour de la Lune");
+        assert_eq!(
+            image.pixels[beside].a(),
+            0,
+            "un halo est encore dessiné autour de la Lune"
+        );
     }
 
     #[test]
