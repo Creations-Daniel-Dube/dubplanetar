@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-20        *
+// * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, pointage WASD.
 
@@ -348,6 +348,8 @@ impl TelescopePanel {
                         north_down,
                         light,
                         cached.key.radius_px,
+                        app.illuminated,
+                        app.bright_limb_pa_rad,
                     );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
@@ -415,6 +417,7 @@ impl TelescopePanel {
         north_up: RgbaImage,
         rings_up: Option<RgbaImage>,
     ) {
+        let app = ephemeris::appearance(key.body, key.minute as f64 / 1440.0);
         let color = compose_disk(
             key.body,
             &north_up,
@@ -422,6 +425,8 @@ impl TelescopePanel {
             north_down,
             light,
             key.radius_px,
+            app.illuminated,
+            app.bright_limb_pa_rad,
         );
         let light_q = light_quant(light);
         if let Some(cached) = &mut self.cache {
@@ -723,8 +728,10 @@ fn compose_disk(
     north_down: bool,
     light: f32,
     radius_px: i32,
+    illuminated: f64,
+    bright_limb_pa_rad: f64,
 ) -> egui::ColorImage {
-    let globe = finish_disk(body, north_up, north_down, light);
+    let mut globe = finish_disk(body, north_up, north_down, light);
     let max_side = if body == Body::Moon {
         MOON_MAX_SIDE
     } else {
@@ -732,10 +739,14 @@ fn compose_disk(
     };
     let outer = bodies::outer_radius(telescope_rings(body));
     let radius = crate::disk::fitted_radius(f64::from(radius_px), outer, max_side);
+    let (sun_x, sun_y) = halo::moon_sun_image(bright_limb_pa_rad, north_down);
+    if body == Body::Moon {
+        halo::shade_moon_night(&mut globe, radius, illuminated, sun_x, sun_y);
+    }
     let mut image = if matches!(body, Body::Uranus | Body::Neptune) {
         halo::pad_like(&globe, radius)
     } else if body == Body::Moon {
-        halo::apply_moon(&globe, radius)
+        halo::apply_moon(&globe, radius, illuminated, sun_x, sun_y)
     } else {
         halo::apply(&globe, radius)
     };
