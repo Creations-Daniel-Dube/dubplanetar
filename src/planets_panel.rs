@@ -18,7 +18,9 @@ use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
 use crate::star_catalog;
+use crate::star_sprite::{self, StarSprites};
 use crate::state::{Observation, Viewpoint};
+use crate::telescope_optics;
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -34,6 +36,7 @@ pub struct PlanetsPanel {
     requested: Option<Requested>,
     moons: Option<Body>,
     satellite_window: SatelliteWindow,
+    sprites: StarSprites,
 }
 
 impl Default for PlanetsPanel {
@@ -45,6 +48,7 @@ impl Default for PlanetsPanel {
             requested: None,
             moons: None,
             satellite_window: SatelliteWindow::new(),
+            sprites: StarSprites::new(),
         }
     }
 }
@@ -128,6 +132,7 @@ impl Panel for PlanetsPanel {
             }
         }
 
+        self.sprites.ensure(ui.ctx());
         let painter = ui.painter().clone();
         paint_header(&painter, full, observation, scale);
         paint_rows(&painter, content);
@@ -187,6 +192,7 @@ impl Panel for PlanetsPanel {
             );
             paint_slot_stars(
                 &painter,
+                &self.sprites,
                 sky,
                 center,
                 app,
@@ -194,16 +200,46 @@ impl Panel for PlanetsPanel {
                 sign,
                 observation.show_faint_stars,
             );
-            if let Some(cached) = self.cache.get(body) {
-                let [w, h] = cached.texture.size();
-                let ppp_f = ui.ctx().pixels_per_point();
-                let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
-                let image_rect = egui::Rect::from_center_size(center, display);
-                let response = ui.put(
-                    image_rect,
-                    egui::Image::from_texture(&cached.texture)
-                        .fit_to_exact_size(display)
-                        .sense(egui::Sense::click()),
+            let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
+            let show_disk = disk_pts >= telescope_optics::DISK_VISIBLE_PTS;
+            if show_disk {
+                if let Some(cached) = self.cache.get(body) {
+                    let [w, h] = cached.texture.size();
+                    let ppp_f = ui.ctx().pixels_per_point();
+                    let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
+                    let image_rect = egui::Rect::from_center_size(center, display);
+                    let response = ui.put(
+                        image_rect,
+                        egui::Image::from_texture(&cached.texture)
+                            .fit_to_exact_size(display)
+                            .sense(egui::Sense::click()),
+                    );
+                    let mut tip = tooltip(app);
+                    if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
+                        tip.push_str("\nDouble-clic : satellites");
+                        if response.double_clicked() {
+                            opened = Some(*body);
+                        }
+                    }
+                    response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(tip);
+                }
+            } else {
+                let [r, g, b] = body.albedo();
+                star_sprite::paint_point(
+                    &self.sprites,
+                    &painter.with_clip_rect(sky),
+                    center,
+                    vision::body_magnitude(*body, jd, app) as f32,
+                    egui::Color32::from_rgb(r, g, b),
+                    12.0,
+                );
+                let hit = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
+                let response = ui.interact(
+                    hit,
+                    ui.scope_id().with(("planet-point", body.file_stem())),
+                    egui::Sense::click(),
                 );
                 let mut tip = tooltip(app);
                 if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
@@ -496,6 +532,7 @@ fn image_room(slot: egui::Rect) -> (f32, f32) {
 /// Fond d'étoiles du créneau, à la même échelle angulaire que les disques.
 fn paint_slot_stars(
     painter: &egui::Painter,
+    sprites: &StarSprites,
     sky: egui::Rect,
     center: egui::Pos2,
     app: &Appearance,
@@ -511,7 +548,16 @@ fn paint_slot_stars(
     let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
     let los = -app.orientation.to_observer;
     let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
-    star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars, 1.0);
+    star_sprite::paint_projected(
+        sprites,
+        &clip,
+        center,
+        sign,
+        sign,
+        scale,
+        &field_stars,
+        star_sprite::catalog_limit(faint),
+    );
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation, scale: f64) {

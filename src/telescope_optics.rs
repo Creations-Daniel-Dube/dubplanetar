@@ -136,6 +136,20 @@ impl OpticsResult {
     }
 }
 
+/// Vue à l'œil nu : gain 1, pupille de 7 mm.
+/// `catalog_limit` reste la limite du catalogue affiché, pas 6,5.
+pub fn naked_eye(catalog_limit: f64) -> OpticsResult {
+    OpticsResult {
+        f_ratio: 0.0,
+        dawes_arcsec: DAWES_ARCSEC_MM / EYE_PUPIL_MM,
+        light_gain: 1.0,
+        magnification: 1.0,
+        true_fov_deg: 0.0,
+        limiting_mag: catalog_limit,
+        exit_pupil_mm: EYE_PUPIL_MM,
+    }
+}
+
 /// Magnitude limite : l'œil nu gagne 5 magnitudes quand la surface collectrice
 /// est multipliée par 100. `m = 6,5 + 5 log10(D / 7 mm)`.
 pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
@@ -544,6 +558,17 @@ mod tests {
         let halo_bright = sprite_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
         let halo_field = sprite_alpha(8.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
         assert!(halo_bright > halo_field);
+    }
+
+    #[test]
+    fn naked_eye_keeps_the_catalog_limit() {
+        let eye = naked_eye(12.0);
+        assert_eq!(eye.light_gain, 1.0);
+        assert_eq!(eye.exit_pupil_mm, EYE_PUPIL_MM);
+        assert_eq!(eye.limiting_mag, 12.0);
+        assert!(core_alpha(12.0, eye.light_gain, eye.limiting_mag, STAR_LIGHT_DEFAULT).is_some());
+        assert!(core_alpha(12.1, eye.light_gain, eye.limiting_mag, STAR_LIGHT_DEFAULT).is_none());
+        assert!(naked_eye(8.0).limiting_mag < 12.0);
     }
 
     #[test]

@@ -160,7 +160,8 @@ impl MoonPainter {
             if gain <= 0.0 {
                 return;
             }
-            if diameter_px >= 3.0 {
+            let diameter_pts = (moon.diameter_arcsec * scale) as f32;
+            if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
                 let texture = self.moon_disk(
@@ -182,9 +183,16 @@ impl MoonPainter {
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
-            } else {
-                let radius = 1.7 + 1.3 * gain as f32;
-                painter.circle_filled(at, radius, tint(moon.color, gain));
+            } else if let Some(sprites) = sprites {
+                let [r, g, b] = moon.color;
+                crate::star_sprite::paint_point(
+                    sprites,
+                    painter,
+                    at,
+                    moon.magnitude as f32,
+                    egui::Color32::from_rgb(r, g, b),
+                    MAG_LIMIT,
+                );
             }
         }
         if !show_name {
@@ -327,9 +335,4 @@ fn tint_disk(src: &RgbaImage, gain: f64) -> RgbaImage {
         ]);
     }
     dst
-}
-
-fn tint(color: [u8; 3], gain: f64) -> egui::Color32 {
-    let ch = |c: u8| (f64::from(c) * gain).round().clamp(0.0, 255.0) as u8;
-    egui::Color32::from_rgb(ch(color[0]), ch(color[1]), ch(color[2]))
 }

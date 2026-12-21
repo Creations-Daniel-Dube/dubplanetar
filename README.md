@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.2.205**
+**Version 3.3.206**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -42,7 +42,7 @@ Les entrées du menu mènent aux parties du logiciel. **Vues Télescopes** est i
 | **Système Solaire** | Carte 3D du Système solaire (Soleil, planètes et comètes). |
 | **Suivi Satellites (Terre)** | Terre, Lune et satellites artificiels, vue géocentrique 3D. |
 | **Planètes à l'échelle** | Mercure à Neptune sur une même échelle en secondes d'arc. |
-| **Lune** | La Lune seule, en grand sur tout l'écran, avec le fond d'étoiles. |
+| **Lune** | La Lune en grand sur tout l'écran, avec le fond d'étoiles et les planètes proches. |
 | **Soleil** | Le Soleil maintenant, à l'heure de l'ordinateur. |
 | **Vues Télescopes** | Vue à l'oculaire d'une planète ou de la Lune, selon le télescope choisi. |
 | **Éphémérides** | Tables de 365 jours, visibles depuis vos coordonnées. |
@@ -172,6 +172,7 @@ Cette vue imite une page de revue d'astronomie : **toutes les planètes du Syst�
 **Rendu visuel**
 
 - Phase solaire : le côté jour est éclairé par le Soleil, le limbe s'assombrit un peu, le terminateur est adouci. Le côté nuit reste sombre et cache les étoiles derrière le disque. Sur la Terre vue depuis une autre planète, la Lune y laisse une lumière cendrée faible. Les cornes de Vénus s'allongent un peu en croissant.
+- Les étoiles ont le même portrait que dans **Vues Télescopes** : cœur blanc pur dont le diamètre suit la magnitude, halo coloré, branches fines pour les plus brillantes. Une magnitude 12 garde un cœur blanc d'un pixel au plus. La vue est à l'œil nu : pas le gain d'un télescope. Un disque de planète sous 7 points se dessine comme une étoile de sa magnitude ; dès 7 points, seul le disque reste.
 - Trait bleu : **axe du pôle nord** de la planète (si la case est cochée).
 - **Saturne** et les autres mondes à anneaux : anneaux inclus lorsque l'inclinaison le permet ; ombre portée simplifiée sur les anneaux à certains angles.
 - Sans photo personnelle : couleur unie typique de la planète.
@@ -207,13 +208,13 @@ La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si de
 | Uranus | Miranda, Ariel, Umbriel, Titania, Obéron |
 | Neptune | Triton (les autres sont trop faibles) |
 
-Le champ de départ contient l'orbite la plus large : les lunes sont alors des points, classés par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite fait au moins trois pixels (surtout les lunes de Jupiter, et Titan), il devient un petit disque avec sa phase. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
+Le champ de départ contient l'orbite la plus large : les lunes sont alors des étoiles, classées par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite atteint 7 points, il devient un disque avec sa phase, sans la croix de l'étoile. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
 
 La fenêtre suit la date et l'animation. Elle reprend les cases **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles** et **Noms des satellites**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
 
 ### Lune
 
-Même date et heure que les planètes, mais **un seul disque**, aussi grand que le cadre le permet. Une Lune de **35′** le remplit ; plus elle est loin, plus le disque rétrécit (super-Lune près du périgée, plus petite à l'apogée). Le fond montre les **étoiles** HYG (magnitude ≤ 8) et, si **Étoiles faibles** est cochée, les étoiles faibles jusqu'à la magnitude 12, alignées sur la Lune vue du site observateur (topocentrique dès que les coordonnées sont connues). Le disque cache les étoiles derrière lui, y compris le côté non éclairé.
+Même date et heure que les planètes, mais **un seul disque**, aussi grand que le cadre le permet. Une Lune de **35′** le remplit ; plus elle est loin, plus le disque rétrécit (super-Lune près du périgée, plus petite à l'apogée). Le fond montre les **étoiles** HYG (magnitude ≤ 8) et, si **Étoiles faibles** est cochée, les étoiles faibles jusqu'à la magnitude 12, alignées sur la Lune vue du site observateur (topocentrique dès que les coordonnées sont connues). Leur portrait est celui des **Vues Télescopes**, à l'éclat de l'œil nu. Le disque cache les étoiles derrière lui, y compris le côté non éclairé. Mercure à Neptune apparaissent lorsqu'elles sont dans le champ, à leur place topocentrique dès que le site est connu. Une planète plus lointaine que la Lune passe derrière le disque ; une planète plus proche passe devant. Sous 7 points, la planète est une étoile de sa magnitude ; à partir de 7 points, c'est un disque avec sa phase.
 
 **En-tête** : titre, date, cases **Nord vers le bas**, **Axe du pôle** et **Étoiles faibles**. Pendant la molette, un cercle vert suit le zoom ; l'image détaillée n'est recalculée qu'à l'arrêt.
 
@@ -296,7 +297,7 @@ Tables sur **365 jours** à partir de l'horloge commune, pour les événements *
 
 Le calcul tourne en arrière-plan : les autres onglets restent utilisables. Un message **Calcul en cours** indique l'étape. Sans coordonnées, les tables restent vides.
 
-Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi. Sur une conjonction ou une occultation planète, la case **Étoiles faibles** ajoute les étoiles faibles jusqu'à la magnitude 12 ; l'éclipse solaire reste sur HYG (magnitude ≤ 8).
+Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi. Sur une conjonction ou une occultation planète, la case **Étoiles faibles** ajoute les étoiles faibles jusqu'à la magnitude 12 ; l'éclipse solaire reste sur HYG (magnitude ≤ 8). Les étoiles et les satellites de ces vues ont le même portrait que dans **Vues Télescopes**, à l'éclat de l'œil nu. Sous 7 points, une planète ou un satellite reste une étoile ; dès 7 points, seul le disque est dessiné.
 
 Disposition des cases :
 
@@ -399,7 +400,7 @@ You can browse the **Solar System** in 3D, follow the satellites on **Suivi Sate
 | **Système Solaire** | 3D map of the Solar System (Sun, planets, and comets). |
 | **Suivi Satellites (Terre)** | Earth, Moon, and artificial satellites, geocentric 3D. |
 | **Planètes à l'échelle** | Mercury through Neptune on one arcsecond scale. |
-| **Lune** | The Moon alone, large on screen, with the star field. |
+| **Lune** | The Moon, large on screen, with the star field and nearby planets. |
 | **Soleil** | The Sun right now, on the computer's clock. |
 | **Vues Télescopes** | Eyepiece view of a planet or the Moon, for the chosen telescope. |
 | **Éphémérides** | 365-day tables of events visible from your site. |
@@ -529,6 +530,7 @@ All **major planets (Mercury to Neptune) at one instant**, on a **common scale i
 **Appearance**
 
 - Solar phase: the day side is lit by the Sun, the limb darkens a little, the terminator is softened. The night side stays dark and hides the stars behind the disk. On Earth seen from another planet, the Moon leaves a faint earthshine. Venus horns stretch a little in a crescent.
+- Stars use the same portrait as in **Vues Télescopes**: a pure white core whose diameter follows magnitude, a coloured halo, and thin spikes for the brightest ones. A magnitude 12 star keeps a white core at most one pixel across. The view is naked-eye: not the gain of a telescope. A planet disk under 7 points is drawn as a star of its magnitude; from 7 points, only the disk remains.
 - Blue line: planet **north pole axis** (when the checkbox is on).
 - **Saturn** and other ringed worlds: rings when geometry allows; simplified ring shadow at some angles.
 - Without custom images: solid representative colors.
@@ -564,13 +566,13 @@ The planet is drawn as on the grid (phase, map, rings, axis if requested). The f
 | Uranus | Miranda, Ariel, Umbriel, Titania, Oberon |
 | Neptune | Triton (the others are too faint) |
 
-The opening field contains the widest orbit, so the moons are points ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon is at least three pixels across (mainly Jupiter's moons, and Titan), it is drawn as a small disk with its phase. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
+The opening field contains the widest orbit, so the moons are stars ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon reaches 7 points, it becomes a disk with its phase, without the star cross. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
 
 The window follows the date and the animation. It uses **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles**, and **Noms des satellites**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
 
 ### Moon
 
-Same date and time as the planets, with a **single disk** as large as the frame allows. A Moon of **35′** fills it; a more distant Moon is drawn smaller (a supermoon near perigee, a smaller one at apogee). The field shows HYG **stars** (magnitude ≤ 8) and, when **Étoiles faibles** is checked, faint stars down to magnitude 12, aligned on the Moon as seen from the observer site (topocentric once coordinates are known). The disk hides the stars behind it, including the unlit side.
+Same date and time as the planets, with a **single disk** as large as the frame allows. A Moon of **35′** fills it; a more distant Moon is drawn smaller (a supermoon near perigee, a smaller one at apogee). The field shows HYG **stars** (magnitude ≤ 8) and, when **Étoiles faibles** is checked, faint stars down to magnitude 12, aligned on the Moon as seen from the observer site (topocentric once coordinates are known). Their portrait is the one from **Vues Télescopes**, at naked-eye brightness. The disk hides the stars behind it, including the unlit side. Mercury through Neptune appear when they are in the field, at their topocentric place once the site is known. A planet farther than the Moon passes behind the disk; a closer planet passes in front. Under 7 points, the planet is a star of its magnitude; from 7 points, it is a disk with its phase.
 
 **Header**: title, date, **Nord vers le bas**, **Axe du pôle**, and **Étoiles faibles** checkboxes. While the wheel moves, a green circle follows the zoom; the detailed image is rebuilt only when the gesture stops.
 
@@ -632,7 +634,7 @@ Tables covering **365 days** from the shared clock, for events **visible from yo
 
 The job runs in the background: other tabs stay usable. A **Calcul en cours** message names the current step. With no coordinates, the tables stay empty.
 
-Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan. On a conjunction or planetary occultation, **Étoiles faibles** adds faint stars down to magnitude 12; the solar eclipse stays on HYG (magnitude ≤ 8).
+Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan. On a conjunction or planetary occultation, **Étoiles faibles** adds faint stars down to magnitude 12; the solar eclipse stays on HYG (magnitude ≤ 8). Stars and moons in these views use the same portrait as in **Vues Télescopes**, at naked-eye brightness. Under 7 points, a planet or moon stays a star; from 7 points, only the disk is drawn.
 
 | Row | Tables |
 |-----|--------|

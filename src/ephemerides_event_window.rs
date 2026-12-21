@@ -23,8 +23,11 @@ use crate::geolocation::ObserverSite;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
+use crate::moon_paint::MoonPainter;
 use crate::star_catalog;
+use crate::star_sprite::{self, StarSprites};
 use crate::state::{self, Observation, Playback, StepUnit, Viewpoint};
+use crate::telescope_optics;
 use crate::view_keys;
 use crate::vision;
 
@@ -507,6 +510,8 @@ pub struct EphemeridesEventWindow {
     /// Incrémenté à chaque ouverture pour forcer une taille/position neuves (egui mémorise sinon).
     layout_gen: u64,
     sat_view: SatelliteWindow,
+    sprites: StarSprites,
+    moons: MoonPainter,
     comet_view: CometViewWindow,
     jupiter_body: Option<Body>,
     comet_sel: Option<CometElements>,
@@ -530,6 +535,8 @@ impl EphemeridesEventWindow {
             place_windows: false,
             layout_gen: 0,
             sat_view: SatelliteWindow::new(),
+            sprites: StarSprites::new(),
+            moons: MoonPainter::new(),
             comet_view: CometViewWindow::new(),
             jupiter_body: None,
             comet_sel: None,
@@ -880,6 +887,7 @@ impl EphemeridesEventWindow {
             apply_wheel_zoom(ui, &mut self.solar_zoom);
         }
         apply_key_zoom(ui, &mut self.solar_zoom);
+        self.sprites.ensure(ui.ctx());
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
@@ -912,7 +920,16 @@ impl EphemeridesEventWindow {
         let half_field = star_catalog::half_field_from_rect(rect, px_per_as, 0.0, 0.0);
         let field_stars = star_catalog::stars_in_fov_default(view.los, half_field);
         // Convention de cette vue : est à droite, nord en haut.
-        star_catalog::paint_stars(&painter, center, 1.0, -1.0, px_per_as, &field_stars, 1.0);
+        star_sprite::paint_projected(
+            &self.sprites,
+            &painter,
+            center,
+            1.0,
+            -1.0,
+            px_per_as,
+            &field_stars,
+            star_sprite::catalog_limit(false),
+        );
 
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
@@ -1020,6 +1037,7 @@ impl EphemeridesEventWindow {
             apply_wheel_zoom(ui, &mut self.pair_zoom);
         }
         apply_key_zoom(ui, &mut self.pair_zoom);
+        self.sprites.ensure(ui.ctx());
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
@@ -1091,6 +1109,8 @@ impl EphemeridesEventWindow {
                 (sign * self.pair_pan_east_arcsec * px_per_as) as f32,
                 (sign * self.pair_pan_north_arcsec * px_per_as) as f32,
             );
+        let a_diam = (view.diam_a_arcsec * px_per_as) as f32;
+        let b_diam = (view.diam_b_arcsec * px_per_as) as f32;
         let a_r = (r_a * px_per_as).max(2.0) as f32;
         let b_r = (r_b * px_per_as).max(2.0) as f32;
         let center_b = egui::pos2(
@@ -1107,14 +1127,15 @@ impl EphemeridesEventWindow {
         let field_stars =
             star_catalog::stars_in_fov_view(view.los, half_field, observation.show_faint_stars);
         let sign_f = sign as f32;
-        star_catalog::paint_stars(
+        star_sprite::paint_projected(
+            &self.sprites,
             &painter,
             center_a,
             sign_f,
             sign_f,
             px_per_as,
             &field_stars,
-            1.0,
+            star_sprite::catalog_limit(observation.show_faint_stars),
         );
 
         let dist_a = ephemeris::appearance(body_a, jd).distance_au;
@@ -1122,14 +1143,14 @@ impl EphemeridesEventWindow {
 
         // Corps le plus loin d'abord (occultation : Lune devant la planète).
         if dist_a >= dist_b {
-            self.paint_pair_body(ui, observation, body_a, center_a, a_r, true);
+            self.paint_pair_body(ui, observation, body_a, center_a, a_r, a_diam, true);
             self.paint_pair_moons(ui, body_a, center_a, sign, px_per_as, jd);
-            self.paint_pair_body(ui, observation, body_b, center_b, b_r, false);
+            self.paint_pair_body(ui, observation, body_b, center_b, b_r, b_diam, false);
             self.paint_pair_moons(ui, body_b, center_b, sign, px_per_as, jd);
         } else {
-            self.paint_pair_body(ui, observation, body_b, center_b, b_r, false);
+            self.paint_pair_body(ui, observation, body_b, center_b, b_r, b_diam, false);
             self.paint_pair_moons(ui, body_b, center_b, sign, px_per_as, jd);
-            self.paint_pair_body(ui, observation, body_a, center_a, a_r, true);
+            self.paint_pair_body(ui, observation, body_a, center_a, a_r, a_diam, true);
             self.paint_pair_moons(ui, body_a, center_a, sign, px_per_as, jd);
         }
 
@@ -1181,11 +1202,26 @@ impl EphemeridesEventWindow {
         body: Body,
         center: egui::Pos2,
         radius_pts: f32,
+        diam_pts: f32,
         is_a: bool,
     ) {
         if body == Body::Moon {
             self.lunar_moon
                 .paint_centered(ui, observation, center, radius_pts);
+            return;
+        }
+        if body != Body::Earth && diam_pts < telescope_optics::DISK_VISIBLE_PTS {
+            let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&Utc));
+            let app = ephemeris::appearance(body, jd);
+            let [r, g, b] = body.albedo();
+            star_sprite::paint_point(
+                &self.sprites,
+                ui.painter(),
+                center,
+                vision::body_magnitude(body, jd, &app) as f32,
+                egui::Color32::from_rgb(r, g, b),
+                12.0,
+            );
             return;
         }
         if is_a {
@@ -1210,36 +1246,27 @@ impl EphemeridesEventWindow {
             return;
         };
         let painter = ui.painter();
+        let sign_f = sign as f32;
+        let ppp = f64::from(ui.ctx().pixels_per_point());
+        let minute = (jd * 1440.0).round() as i64;
+        let sprites = &self.sprites;
+        let moon_painter = &mut self.moons;
         for moon in &system.moons {
-            if moon.hidden {
-                continue;
-            }
-            let at = egui::pos2(
-                planet_c.x + (sign * moon.east_arcsec * px_per_as) as f32,
-                planet_c.y + (sign * moon.north_arcsec * px_per_as) as f32,
+            let show_name = moon.diameter_arcsec * px_per_as >= 5.0;
+            moon_painter.paint_moon(
+                &painter,
+                ui.ctx(),
+                planet_c,
+                sign_f,
+                px_per_as,
+                ppp,
+                minute,
+                moon,
+                show_name,
+                DIM,
+                None,
+                Some(sprites),
             );
-            let r = ((moon.diameter_arcsec * 0.5 * px_per_as) as f32).max(1.6);
-            let rgb = moon.color;
-            painter.circle_filled(
-                at,
-                r * 2.4,
-                egui::Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], 55),
-            );
-            painter.circle_filled(
-                at,
-                r * 1.45,
-                egui::Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], 110),
-            );
-            painter.circle_filled(at, r, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-            if r >= 2.5 {
-                painter.text(
-                    egui::pos2(at.x + r + 3.0, at.y),
-                    egui::Align2::LEFT_CENTER,
-                    moon.name,
-                    egui::FontId::proportional(11.0),
-                    DIM,
-                );
-            }
         }
         for moon in &system.moons {
             let Some(shadow) = &moon.shadow else {

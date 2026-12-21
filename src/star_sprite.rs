@@ -2,7 +2,7 @@
 // * Créations Daniel Dubé            Daniel Dubé    *
 // * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
-//! Sprites d'étoiles découpés dans la charte de magnitude, pour l'oculaire.
+//! Sprites d'étoiles découpés dans la charte de magnitude.
 
 use crate::telescope_optics::{self, OpticsResult};
 
@@ -156,6 +156,68 @@ impl StarSprites {
             tint,
         );
     }
+}
+
+/// Étoiles projetées, avec le portrait commun : cœur blanc, halo coloré, branches.
+pub fn paint_projected(
+    sprites: &StarSprites,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    east_sign: f32,
+    north_sign: f32,
+    px_per_arcsec: f64,
+    stars: &[crate::star_catalog::ProjectedStar],
+    catalog_limit: f64,
+) {
+    if px_per_arcsec <= 0.0 || stars.is_empty() {
+        return;
+    }
+    let optics = telescope_optics::naked_eye(catalog_limit);
+    let scale = px_per_arcsec as f32;
+    let mut order: Vec<usize> = (0..stars.len()).collect();
+    order.sort_by(|&a, &b| stars[b].mag.total_cmp(&stars[a].mag));
+    for index in order {
+        let star = stars[index];
+        let pos = center
+            + egui::vec2(
+                east_sign * star.east_arcsec as f32 * scale,
+                north_sign * star.north_arcsec as f32 * scale,
+            );
+        sprites.paint(
+            painter,
+            pos,
+            star.mag,
+            crate::star_catalog::color_for_bv(star.bv),
+            optics,
+            telescope_optics::STAR_LIGHT_DEFAULT,
+            1.0,
+        );
+    }
+}
+
+/// Planète ou satellite encore trop petit pour un disque : même portrait qu'une étoile.
+pub fn paint_point(
+    sprites: &StarSprites,
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    mag: f32,
+    color: egui::Color32,
+    catalog_limit: f64,
+) {
+    sprites.paint(
+        painter,
+        pos,
+        mag,
+        color,
+        telescope_optics::naked_eye(catalog_limit),
+        telescope_optics::STAR_LIGHT_DEFAULT,
+        1.0,
+    );
+}
+
+/// Limite du catalogue d'étoiles : 8, ou 12 si les étoiles faibles sont affichées.
+pub fn catalog_limit(faint: bool) -> f64 {
+    if faint { 12.0 } else { 8.0 }
 }
 
 fn sprite_pair(mag: f32) -> (usize, usize, f32) {

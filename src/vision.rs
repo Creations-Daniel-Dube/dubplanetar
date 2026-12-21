@@ -42,6 +42,22 @@ pub fn visual_magnitude(body: Body, r_au: f64, delta_au: f64, phase_deg: f64, la
     }
 }
 
+/// Magnitude visuelle d'un corps à partir de son aspect à l'instant `jd`.
+pub fn body_magnitude(body: Body, jd: f64, app: &crate::ephemeris::Appearance) -> f64 {
+    let r_au = if body == Body::Moon {
+        1.0
+    } else {
+        crate::ephemeris::heliocentric(body, jd).length()
+    };
+    visual_magnitude(
+        body,
+        r_au,
+        app.distance_au,
+        app.phase_angle_rad.to_degrees(),
+        app.sub_observer_lat_rad.to_degrees(),
+    )
+}
+
 /// Distance moyenne de la Lune, en UA.
 const MEAN_MOON_AU: f64 = 384_400.0 / 149_597_870.7;
 

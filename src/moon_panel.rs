@@ -4,6 +4,7 @@
 // ***************************************************
 //! La Lune seule, aussi grande que le cadre, à l'instant partagé.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,9 @@ use crate::geolocation::{GeoStatus, GeoStore};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
+use crate::star_sprite::{self, StarSprites};
 use crate::state::{self, LabeledStar, Observation};
+use crate::telescope_optics;
 use crate::view_keys;
 use crate::vision;
 
@@ -62,6 +65,58 @@ pub struct MoonPanel {
     pending_radius: Option<i32>,
     /// Instant du dernier changement de rayon cible (debounce).
     zoom_dirty_at: Option<Instant>,
+    sprites: StarSprites,
+    sky_planets: SkyDisks,
+}
+
+const SKY_PLANETS: [Body; 7] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+];
+
+struct SkyPlanet {
+    body: Body,
+    east_arcsec: f64,
+    north_arcsec: f64,
+    diameter_arcsec: f64,
+    distance_au: f64,
+    magnitude: f64,
+}
+
+struct SkyDisks {
+    pump: RasterPump,
+    maps: HashMap<Body, (Option<(u64, u64)>, Option<Arc<RgbaImage>>)>,
+    cache: HashMap<Body, SkyCached>,
+    requested: Option<(u64, HashMap<Body, SkyKey>)>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SkyKey {
+    minute: i64,
+    radius_px: i32,
+    stamp: Option<(u64, u64)>,
+    north_down: bool,
+}
+
+struct SkyCached {
+    key: SkyKey,
+    texture: egui::TextureHandle,
+}
+
+impl SkyDisks {
+    fn new() -> Self {
+        Self {
+            pump: RasterPump::new(),
+            maps: HashMap::new(),
+            cache: HashMap::new(),
+            requested: None,
+        }
+    }
 }
 
 impl MoonPanel {
@@ -83,6 +138,8 @@ impl MoonPanel {
             requested: None,
             pending_radius: None,
             zoom_dirty_at: None,
+            sprites: StarSprites::new(),
+            sky_planets: SkyDisks::new(),
         }
     }
 }
@@ -240,8 +297,10 @@ impl Panel for MoonPanel {
             .as_ref()
             .and_then(|s| ephemerides_gen::topocentric_moon_dir(jd, s))
             .unwrap_or_else(|| -app.orientation.to_observer);
+        self.sprites.ensure(ui.ctx());
         paint_moon_stars(
             ui.painter(),
+            &self.sprites,
             room,
             moon_center,
             stars_los,
@@ -250,11 +309,38 @@ impl Panel for MoonPanel {
             self.pan,
             observation.show_faint_stars,
         );
+        let sky = planets_near_moon(jd, stars_los, site.as_ref(), px_per_as, room, self.pan);
+        let planets_busy = self.sky_planets.sync(
+            ui.ctx(),
+            &sky,
+            jd,
+            minute,
+            px_per_as,
+            ppp,
+            observation.north_down,
+        );
+        if planets_busy {
+            observation.waiting_for_image = true;
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
+        paint_sky_planets(
+            ui.painter(),
+            &self.sprites,
+            &self.sky_planets,
+            room,
+            moon_center,
+            observation.north_down,
+            px_per_as,
+            &sky,
+            app.distance_au,
+            true,
+        );
         // Marqueur derrière la Lune (occultation) ; le nom est redessiné après le disque.
         let labeled = observation.labeled_star.clone();
         if let Some(star) = labeled.as_ref() {
             paint_labeled_star_marker(
                 ui.painter(),
+                &self.sprites,
                 room,
                 moon_center,
                 stars_los,
@@ -279,6 +365,18 @@ impl Panel for MoonPanel {
                 hover.on_hover_text(tooltip(&app));
             }
         }
+        paint_sky_planets(
+            ui.painter(),
+            &self.sprites,
+            &self.sky_planets,
+            room,
+            moon_center,
+            observation.north_down,
+            px_per_as,
+            &sky,
+            app.distance_au,
+            false,
+        );
         if let Some(star) = labeled.as_ref() {
             paint_labeled_star_name(
                 ui.painter(),
@@ -449,6 +547,129 @@ impl MoonPanel {
     }
 }
 
+impl SkyDisks {
+    fn map_for(&mut self, body: Body, stamp: Option<(u64, u64)>) -> Option<Arc<RgbaImage>> {
+        if let Some((stored, image)) = self.maps.get(&body) {
+            if *stored == stamp {
+                return image.clone();
+            }
+        }
+        let image = stamp.and_then(|_| bodies::load_texture(body)).map(Arc::new);
+        self.maps.insert(body, (stamp, image.clone()));
+        image
+    }
+
+    fn sync(
+        &mut self,
+        ctx: &egui::Context,
+        planets: &[SkyPlanet],
+        jd: f64,
+        minute: i64,
+        px_per_arcsec: f64,
+        ppp: f64,
+        north_down: bool,
+    ) -> bool {
+        for done in self.pump.poll() {
+            let Some((token, keys)) = self.requested.clone() else {
+                continue;
+            };
+            if done.token != token {
+                continue;
+            }
+            let Some((body, key)) = keys.iter().find(|(body, _)| sky_body_id(**body) == done.id) else {
+                continue;
+            };
+            let mut color = vision::present_disk(&done.image, north_down);
+            vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+            if let Some(cached) = self.cache.get_mut(body) {
+                cached.texture.set(color, egui::TextureOptions::LINEAR);
+                cached.key = key.clone();
+            } else {
+                let texture = ctx.load_texture(
+                    format!("moon-sky-{}", body.file_stem()),
+                    color,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.cache.insert(
+                    *body,
+                    SkyCached {
+                        key: key.clone(),
+                        texture,
+                    },
+                );
+            }
+        }
+
+        let mut missing = Vec::new();
+        for planet in planets {
+            let diam_pts = (planet.diameter_arcsec * px_per_arcsec) as f32;
+            if diam_pts < telescope_optics::DISK_VISIBLE_PTS {
+                continue;
+            }
+            let radius_px = ((f64::from(diam_pts) * 0.5 * ppp).round() as i32).clamp(4, 240);
+            let key = SkyKey {
+                minute,
+                radius_px,
+                stamp: bodies::texture_stamp(planet.body),
+                north_down,
+            };
+            if self.cache.get(&planet.body).is_some_and(|cached| cached.key == key) {
+                continue;
+            }
+            missing.push((planet.body, key));
+        }
+        if missing.is_empty() {
+            return false;
+        }
+        let already = self.requested.as_ref().is_some_and(|(_, keys)| {
+            missing.iter().all(|(body, key)| keys.get(body) == Some(key))
+        });
+        if !already {
+            let token = self.pump.bump_token();
+            let mut keys = HashMap::new();
+            for (body, key) in &missing {
+                let app = ephemeris::appearance(*body, jd);
+                let texture = self.map_for(*body, key.stamp);
+                keys.insert(*body, key.clone());
+                self.pump.submit(DiskJob {
+                    token,
+                    id: sky_body_id(*body),
+                    orientation: app.orientation,
+                    flattening: app.flattening,
+                    albedo: body.albedo(),
+                    texture,
+                    texture_path: None,
+                    lon_offset_turns: body.texture_lon_offset(),
+                    bump: None,
+                    bump_path: None,
+                    rings: body.ring_zones(),
+                    draw_axis: false,
+                    look: crate::disk::look_for(*body, jd, app.illuminated),
+                    radius_px: f64::from(key.radius_px),
+                    max_side: 480,
+                    split_rings: false,
+                });
+            }
+            self.requested = Some((token, keys));
+        }
+        true
+    }
+}
+
+fn sky_body_id(body: Body) -> u64 {
+    match body {
+        Body::Mercury => 0,
+        Body::Venus => 1,
+        Body::Mars => 2,
+        Body::Jupiter => 3,
+        Body::Saturn => 4,
+        Body::Uranus => 5,
+        Body::Neptune => 6,
+        Body::Earth => 8,
+        Body::Moon => 7,
+    }
+}
+
 fn finish_moon(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
     vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
@@ -593,6 +814,7 @@ fn image_room(full: egui::Rect) -> egui::Rect {
 /// Fond d'étoiles derrière la Lune, à l'échelle angulaire du limbe affiché.
 fn paint_moon_stars(
     painter: &egui::Painter,
+    sprites: &StarSprites,
     room: egui::Rect,
     center: egui::Pos2,
     los: Vec3,
@@ -611,8 +833,119 @@ fn paint_moon_stars(
     let pan_north = f64::from(pan.y.abs()) / px_per_arcsec;
     let half_field = star_catalog::half_field_from_rect(room, px_per_arcsec, pan_east, pan_north);
     let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
-    // Points un peu plus gros : occultations (mag ≤ 4) lisibles près du limbe.
-    star_catalog::paint_stars(&clip, center, sign, sign, px_per_arcsec, &field_stars, 2.2);
+    star_sprite::paint_projected(
+        sprites,
+        &clip,
+        center,
+        sign,
+        sign,
+        px_per_arcsec,
+        &field_stars,
+        star_sprite::catalog_limit(faint),
+    );
+}
+
+fn planets_near_moon(
+    jd: f64,
+    los: Vec3,
+    site: Option<&crate::geolocation::ObserverSite>,
+    px_per_arcsec: f64,
+    room: egui::Rect,
+    pan: egui::Vec2,
+) -> Vec<SkyPlanet> {
+    if px_per_arcsec <= 0.0 {
+        return Vec::new();
+    }
+    let pan_east = f64::from(pan.x.abs()) / px_per_arcsec;
+    let pan_north = f64::from(pan.y.abs()) / px_per_arcsec;
+    let half_field = star_catalog::half_field_from_rect(room, px_per_arcsec, pan_east, pan_north);
+    let mut out = Vec::new();
+    for body in SKY_PLANETS {
+        let app = ephemeris::appearance(body, jd);
+        let (east, north, diameter) = if let Some(site) = site {
+            let Some(view) = ephemerides_gen::pair_sky_view(jd, site, Body::Moon, body) else {
+                continue;
+            };
+            (view.east_arcsec, view.north_arcsec, view.diam_b_arcsec)
+        } else {
+            let Some((east, north)) = sky_offset(los, -app.orientation.to_observer) else {
+                continue;
+            };
+            (east, north, app.eq_diameter_arcsec)
+        };
+        let reach = half_field + diameter;
+        if east.hypot(north) > reach {
+            continue;
+        }
+        out.push(SkyPlanet {
+            body,
+            east_arcsec: east,
+            north_arcsec: north,
+            diameter_arcsec: diameter,
+            distance_au: app.distance_au,
+            magnitude: vision::body_magnitude(body, jd, &app),
+        });
+    }
+    out
+}
+
+fn sky_offset(los: Vec3, dir: Vec3) -> Option<(f64, f64)> {
+    let dir = dir.normalized();
+    let ra = dir.y.atan2(dir.x);
+    let dec = dir.z.clamp(-1.0, 1.0).asin();
+    star_catalog::project_star(los, ra, dec)
+}
+
+fn paint_sky_planets(
+    painter: &egui::Painter,
+    sprites: &StarSprites,
+    disks: &SkyDisks,
+    room: egui::Rect,
+    center: egui::Pos2,
+    north_down: bool,
+    px_per_arcsec: f64,
+    planets: &[SkyPlanet],
+    moon_distance_au: f64,
+    behind_moon: bool,
+) {
+    let clip = painter.with_clip_rect(room);
+    let sign: f32 = if north_down { 1.0 } else { -1.0 };
+    for planet in planets {
+        let farther = planet.distance_au >= moon_distance_au;
+        if farther != behind_moon {
+            continue;
+        }
+        let at = center
+            + egui::vec2(
+                sign * planet.east_arcsec as f32 * px_per_arcsec as f32,
+                sign * planet.north_arcsec as f32 * px_per_arcsec as f32,
+            );
+        let diam_pts = (planet.diameter_arcsec * px_per_arcsec) as f32;
+        if diam_pts >= telescope_optics::DISK_VISIBLE_PTS {
+            if let Some(cached) = disks.cache.get(&planet.body) {
+                let [w, h] = cached.texture.size();
+                let radius_px = cached.key.radius_px.max(1) as f32;
+                let radius_pts = diam_pts * 0.5;
+                let display = egui::vec2(w as f32 * radius_pts / radius_px, h as f32 * radius_pts / radius_px);
+                clip.image(
+                    cached.texture.id(),
+                    egui::Rect::from_center_size(at, display),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                continue;
+            }
+        }
+        let [r, g, b] = planet.body.albedo();
+        star_sprite::paint_point(
+            sprites,
+            &clip,
+            at,
+            planet.magnitude as f32,
+            egui::Color32::from_rgb(r, g, b),
+            12.0,
+        );
+    }
 }
 
 fn labeled_star_screen_pos(
@@ -641,6 +974,7 @@ fn labeled_star_screen_pos(
 /// Point / halo derrière le disque lunaire.
 fn paint_labeled_star_marker(
     painter: &egui::Painter,
+    sprites: &StarSprites,
     room: egui::Rect,
     center: egui::Pos2,
     los: Vec3,
@@ -653,14 +987,19 @@ fn paint_labeled_star_marker(
         return;
     };
     let clip = painter.with_clip_rect(room);
-    let mut color = star_catalog::color_for_bv(star.bv);
-    color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 255);
     clip.circle_filled(
         pos,
         radius * 2.4,
         egui::Color32::from_rgba_unmultiplied(40, 220, 80, 70),
     );
-    clip.circle_filled(pos, radius, color);
+    star_sprite::paint_point(
+        sprites,
+        &clip,
+        pos,
+        star.mag,
+        star_catalog::color_for_bv(star.bv),
+        12.0,
+    );
     clip.circle_stroke(pos, radius + 1.5, egui::Stroke::new(1.5, SKY_GREEN));
 }
 

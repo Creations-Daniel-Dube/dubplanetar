@@ -14,7 +14,9 @@ use crate::moon_paint::{self, MoonPainter};
 use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem, Satellite};
 use crate::star_catalog;
+use crate::star_sprite::{self, StarSprites};
 use crate::state::{self, Observation, Viewpoint};
+use crate::telescope_optics;
 use crate::view_keys;
 use crate::vision;
 
@@ -36,6 +38,7 @@ pub struct SatelliteWindow {
     map_stamp: Option<(u64, u64)>,
     map: Option<Arc<RgbaImage>>,
     moons: MoonPainter,
+    sprites: StarSprites,
     close_request: bool,
     /// Disposition forcée (éphémérides SIM) : pos une fois, taille/id tant que ouvert.
     sim_place_pos: Option<egui::Pos2>,
@@ -78,6 +81,7 @@ impl SatelliteWindow {
             map_stamp: None,
             map: None,
             moons: MoonPainter::new(),
+            sprites: StarSprites::new(),
             close_request: false,
             sim_place_pos: None,
             sim_size: None,
@@ -255,6 +259,7 @@ impl SatelliteWindow {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(40));
         }
+        self.sprites.ensure(ui.ctx());
         let painter = ui.painter().with_clip_rect(sky);
         let center = sky.center()
             + egui::vec2(
@@ -271,17 +276,39 @@ impl SatelliteWindow {
         let los = -app.orientation.to_observer;
         let field_stars =
             star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
-        star_catalog::paint_stars(&painter, center, sign, sign, scale, &field_stars, 1.0);
+        star_sprite::paint_projected(
+            &self.sprites,
+            &painter,
+            center,
+            sign,
+            sign,
+            scale,
+            &field_stars,
+            star_sprite::catalog_limit(observation.show_faint_stars),
+        );
         let label_color = LABEL;
-        if let Some(cached) = &self.cache {
-            let [w, h] = cached.texture.size();
-            let display = egui::vec2(w as f32 / ppp as f32, h as f32 / ppp as f32);
-            let rect = egui::Rect::from_center_size(center, display);
-            painter.image(
-                cached.texture.id(),
-                rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
+        let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
+        if disk_pts >= telescope_optics::DISK_VISIBLE_PTS {
+            if let Some(cached) = &self.cache {
+                let [w, h] = cached.texture.size();
+                let display = egui::vec2(w as f32 / ppp as f32, h as f32 / ppp as f32);
+                let rect = egui::Rect::from_center_size(center, display);
+                painter.image(
+                    cached.texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        } else {
+            let [r, g, b] = planet.albedo();
+            star_sprite::paint_point(
+                &self.sprites,
+                &painter,
+                center,
+                system.planet_magnitude as f32,
+                egui::Color32::from_rgb(r, g, b),
+                12.0,
             );
         }
         for moon in &system.moons {
@@ -291,8 +318,10 @@ impl SatelliteWindow {
         }
         let moons: Vec<Satellite> = system.moons.clone();
         let show_names = self.show_moon_names;
+        let sprites = &self.sprites;
+        let moon_painter = &mut self.moons;
         for moon in &moons {
-            self.moons.paint_moon(
+            moon_painter.paint_moon(
                 &painter,
                 ui.ctx(),
                 center,
@@ -304,7 +333,7 @@ impl SatelliteWindow {
                 show_names,
                 label_color,
                 None,
-                None,
+                Some(sprites),
             );
         }
         paint_scale(&painter, sky, scale, label_color);
