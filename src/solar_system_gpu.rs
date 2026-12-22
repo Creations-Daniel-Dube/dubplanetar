@@ -1047,7 +1047,13 @@ fn build_stars() -> Vec<StarInstance> {
         }
         let dir = star_catalog::ra_dec_unit(star.ra, star.dec);
         let (radius, alpha) = star_catalog::style_for_mag(star.mag);
-        let color = star_color(star.bv, alpha);
+        let rgb = star_catalog::color_for_bv(star.bv);
+        let color = [
+            f32::from(rgb.r()) / 255.0,
+            f32::from(rgb.g()) / 255.0,
+            f32::from(rgb.b()) / 255.0,
+            f32::from(alpha) / 255.0,
+        ];
         out.push(StarInstance {
             dir: [dir.x as f32, dir.y as f32, dir.z as f32],
             size_px: radius.max(0.6),
@@ -1055,21 +1061,6 @@ fn build_stars() -> Vec<StarInstance> {
         });
     }
     out
-}
-
-fn star_color(bv: Option<f32>, alpha: u8) -> [f32; 4] {
-    let t = bv.unwrap_or(0.6);
-    let (r, g, b) = if t < 0.0 {
-        let u = (t + 0.4) / 0.4;
-        (180.0 + 55.0 * u, 200.0 + 40.0 * u, 255.0)
-    } else if t < 0.8 {
-        let u = t / 0.8;
-        (235.0 + 20.0 * u, 235.0 - 40.0 * u, 245.0 - 120.0 * u)
-    } else {
-        let u = ((t - 0.8) / 1.2).clamp(0.0, 1.0);
-        (255.0, 195.0 - 80.0 * u, 125.0 - 90.0 * u)
-    };
-    [r / 255.0, g / 255.0, b / 255.0, f32::from(alpha) / 255.0]
 }
 
 fn annulus(slices: u32) -> (Vec<RingVertex>, Vec<u32>) {

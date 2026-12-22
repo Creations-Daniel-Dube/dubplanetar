@@ -430,27 +430,36 @@ pub fn project_star(los: Vec3, ra: f64, dec: f64) -> Option<(f64, f64)> {
     Some((d.dot(east) * ARCSEC_PER_RAD, d.dot(north) * ARCSEC_PER_RAD))
 }
 
-/// Teinte approximative B−V → RVB (blanc si inconnu).
+/// Teinte approximative B−V → RVB (blanc froid si inconnu).
+///
+/// Nœuds type blackbody amateur : bleu jusqu'aux A/F, jaune solaire, orange K/M.
 pub fn color_for_bv(bv: Option<f32>) -> egui::Color32 {
     let Some(bv) = bv else {
         return egui::Color32::from_rgb(235, 235, 245);
     };
-    // Courbe simple type blackbody amateur.
-    let t = bv.clamp(-0.4, 2.0);
-    let (r, g, b) = if t < 0.0 {
-        let u = (t + 0.4) / 0.4;
-        ((180.0 + 55.0 * u) as u8, (200.0 + 40.0 * u) as u8, 255u8)
-    } else if t < 0.8 {
-        let u = t / 0.8;
-        (
-            (235.0 + 20.0 * u) as u8,
-            (235.0 - 40.0 * u) as u8,
-            (245.0 - 120.0 * u) as u8,
-        )
+    const KNOTS: [(f32, [f32; 3]); 6] = [
+        (-0.40, [140.0, 180.0, 255.0]),
+        (0.00, [210.0, 225.0, 255.0]),
+        (0.30, [245.0, 248.0, 255.0]),
+        (0.65, [255.0, 244.0, 214.0]),
+        (1.20, [255.0, 190.0, 110.0]),
+        (1.70, [255.0, 130.0, 60.0]),
+    ];
+    let t = bv.clamp(KNOTS[0].0, KNOTS[KNOTS.len() - 1].0);
+    let mut i = 0;
+    while i + 1 < KNOTS.len() && t > KNOTS[i + 1].0 {
+        i += 1;
+    }
+    let (t0, c0) = KNOTS[i];
+    let (t1, c1) = KNOTS[(i + 1).min(KNOTS.len() - 1)];
+    let u = if (t1 - t0).abs() < 1e-6 {
+        0.0
     } else {
-        let u = ((t - 0.8) / 1.2).clamp(0.0, 1.0);
-        (255u8, (195.0 - 80.0 * u) as u8, (125.0 - 90.0 * u) as u8)
+        ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
     };
+    let r = (c0[0] + (c1[0] - c0[0]) * u).round().clamp(0.0, 255.0) as u8;
+    let g = (c0[1] + (c1[1] - c0[1]) * u).round().clamp(0.0, 255.0) as u8;
+    let b = (c0[2] + (c1[2] - c0[2]) * u).round().clamp(0.0, 255.0) as u8;
     egui::Color32::from_rgb(r, g, b)
 }
 
@@ -729,5 +738,38 @@ mod tests {
         let northish = Vec3::new(0.0, 0.8, 0.6).normalized();
         let north = project_sky_dir(northish, right, up, look).expect("nord");
         assert!(north.0.abs() < 1e-12 && (north.1 - 0.8 / 0.6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn color_for_bv_a_types_stay_blue_white() {
+        for bv in [0.17, 0.20, 0.24] {
+            let c = color_for_bv(Some(bv));
+            assert!(
+                c.b() > c.r(),
+                "B−V {bv}: attendu B > R, obtenu ({}, {}, {})",
+                c.r(),
+                c.g(),
+                c.b()
+            );
+        }
+    }
+
+    #[test]
+    fn color_for_bv_cool_stars_stay_orange() {
+        for bv in [1.24, 1.66] {
+            let c = color_for_bv(Some(bv));
+            assert!(
+                c.r() > c.b(),
+                "B−V {bv}: attendu R > B, obtenu ({}, {}, {})",
+                c.r(),
+                c.g(),
+                c.b()
+            );
+        }
+    }
+
+    #[test]
+    fn color_for_bv_unknown_is_cold_white() {
+        assert_eq!(color_for_bv(None), egui::Color32::from_rgb(235, 235, 245));
     }
 }

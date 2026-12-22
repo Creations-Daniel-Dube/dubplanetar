@@ -275,4 +275,15 @@ mod tests {
         let gray = saturate_halo_rgb(egui::Color32::from_rgb(200, 200, 200));
         assert_eq!(gray, [200, 200, 200]);
     }
+
+    #[test]
+    fn halo_tint_keeps_a_type_blue_white() {
+        let base = crate::star_catalog::color_for_bv(Some(0.20));
+        let tint = saturate_halo_rgb(base);
+        assert!(
+            tint[2] > tint[0],
+            "B−V 0.20 saturé doit rester B > R, obtenu {:?}",
+            tint
+        );
+    }
 }
