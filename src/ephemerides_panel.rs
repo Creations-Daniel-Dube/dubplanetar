@@ -774,10 +774,18 @@ fn show_lunar_star_occultation_table(
             header_cell(ui, "Alt. Lune / étoile");
             ui.end_row();
             for ev in events {
-                let star_label = match ev.star_hip {
-                    Some(hip) => format!("HIP {hip}"),
-                    None => "—".to_string(),
-                };
+                let star_label = ev
+                    .star_hip
+                    .and_then(|hip| {
+                        crate::star_catalog::stars()
+                            .iter()
+                            .find(|s| s.hip == Some(hip))
+                            .map(|s| s.display_name())
+                    })
+                    .unwrap_or_else(|| match ev.star_hip {
+                        Some(hip) => format!("HIP {hip}"),
+                        None => "—".to_string(),
+                    });
                 if date_cell(ui, &state::format_local(ev.immersion_local)) {
                     observation.playback = state::Playback::Stopped;
                     observation.next_step = None;

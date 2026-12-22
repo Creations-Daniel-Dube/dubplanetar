@@ -7,6 +7,7 @@
 use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, TimeZone, Timelike, Utc};
 
 use crate::bodies::Body;
+use crate::star_info::StarInfoBubble;
 
 /// Planète depuis laquelle on regarde. `Earth` est le réglage de départ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +171,8 @@ pub struct Observation {
     pub pending_panel: Option<&'static str>,
     /// Étoile occultée à étiqueter sur la page Lune.
     pub labeled_star: Option<LabeledStar>,
+    /// Bulle d'info au clic sur une étoile de champ (vues 2D).
+    pub star_info: Option<StarInfoBubble>,
 }
 
 impl Observation {
@@ -187,6 +190,7 @@ impl Observation {
             show_faint_stars: true,
             pending_panel: None,
             labeled_star: None,
+            star_info: None,
         }
     }
 }

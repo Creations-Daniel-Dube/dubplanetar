@@ -76,16 +76,23 @@ impl StarSprites {
         let pixel = 1.0 / painter.ctx().pixels_per_point().max(0.5);
         let radius = telescope_optics::core_diameter_pts(mag, pixel) * 0.5;
         if mag < 12.0 {
-            let halo_r = (radius * 1.35).max(radius + pixel);
-            let halo_a = ((f32::from(halo) * 0.38).round() as u8).max(1);
+            let tint_rgb = saturate_halo_rgb(color);
+            // Halo assez large et opaque pour que le B−V se lise autour du cœur blanc.
+            let halo_r = (radius * 2.2).max(radius + pixel * 1.5);
+            let halo_a = ((f32::from(halo) * 0.70).round() as u8).max(1);
             painter.circle_filled(
                 pos,
                 halo_r,
-                egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), halo_a),
+                egui::Color32::from_rgba_unmultiplied(tint_rgb[0], tint_rgb[1], tint_rgb[2], halo_a),
             );
             let side = telescope_optics::sprite_side_pts(mag);
             let (lo, hi, t) = sprite_pair(mag);
-            let tint = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), halo);
+            let tint = egui::Color32::from_rgba_unmultiplied(
+                tint_rgb[0],
+                tint_rgb[1],
+                tint_rgb[2],
+                halo,
+            );
             self.paint_one(painter, pos, lo, side, tint, 1.0 - t);
             if t > 0.01 && hi != lo {
                 self.paint_one(painter, pos, hi, side, tint, t);
@@ -177,7 +184,7 @@ pub fn paint_projected(
     let mut order: Vec<usize> = (0..stars.len()).collect();
     order.sort_by(|&a, &b| stars[b].mag.total_cmp(&stars[a].mag));
     for index in order {
-        let star = stars[index];
+        let star = &stars[index];
         let pos = center
             + egui::vec2(
                 east_sign * star.east_arcsec as f32 * scale,
@@ -220,6 +227,16 @@ pub fn catalog_limit(faint: bool) -> f64 {
     if faint { 12.0 } else { 8.0 }
 }
 
+/// Éloigne un peu la teinte B−V du gris, pour le halo seulement (pas le cœur).
+fn saturate_halo_rgb(color: egui::Color32) -> [u8; 3] {
+    let r = f32::from(color.r());
+    let g = f32::from(color.g());
+    let b = f32::from(color.b());
+    let gray = (r + g + b) / 3.0;
+    let push = |c: f32| (gray + (c - gray) * 1.45).round().clamp(0.0, 255.0) as u8;
+    [push(r), push(g), push(b)]
+}
+
 fn sprite_pair(mag: f32) -> (usize, usize, f32) {
     if mag <= -1.0 {
         return (0, 0, 0.0);
@@ -239,4 +256,23 @@ fn decode_sprite(bytes: &[u8]) -> egui::ColorImage {
         .to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halo_tint_pushes_away_from_gray() {
+        let blue = saturate_halo_rgb(egui::Color32::from_rgb(180, 200, 255));
+        assert!(blue[2] > blue[0], "le bleu doit rester plus bleu");
+        assert!(blue[2] >= 255 || blue[2] > 200);
+
+        let orange = saturate_halo_rgb(egui::Color32::from_rgb(255, 180, 80));
+        assert!(orange[0] > orange[2], "l'orange doit rester plus rouge");
+        assert!(orange[2] < 80, "le bleu de l'orange doit baisser");
+
+        let gray = saturate_halo_rgb(egui::Color32::from_rgb(200, 200, 200));
+        assert_eq!(gray, [200, 200, 200]);
+    }
 }

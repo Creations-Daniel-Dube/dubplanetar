@@ -870,7 +870,7 @@ impl EphemeridesEventWindow {
     fn paint_solar_eclipse(
         &mut self,
         ui: &mut egui::Ui,
-        observation: &Observation,
+        observation: &mut Observation,
         site: Option<&ObserverSite>,
     ) {
         ui.label(
@@ -882,7 +882,7 @@ impl EphemeridesEventWindow {
         if rect.width() < 40.0 || rect.height() < 40.0 {
             return;
         }
-        let response = ui.allocate_rect(rect, egui::Sense::hover());
+        let response = ui.allocate_rect(rect, egui::Sense::click());
         if response.hovered() {
             apply_wheel_zoom(ui, &mut self.solar_zoom);
         }
@@ -930,6 +930,15 @@ impl EphemeridesEventWindow {
             &field_stars,
             star_sprite::catalog_limit(false),
         );
+        crate::star_info::handle_field_click(
+            observation,
+            &response,
+            &field_stars,
+            center,
+            1.0,
+            -1.0,
+            px_per_as,
+        );
 
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
@@ -947,6 +956,7 @@ impl EphemeridesEventWindow {
             egui::FontId::proportional(13.0),
             LABEL,
         );
+        crate::star_info::show_bubble(ui, observation);
     }
 
     fn close(&mut self, observation: &mut Observation) {
@@ -1137,6 +1147,15 @@ impl EphemeridesEventWindow {
             &field_stars,
             star_sprite::catalog_limit(observation.show_faint_stars),
         );
+        crate::star_info::handle_field_click(
+            observation,
+            &response,
+            &field_stars,
+            center_a,
+            sign_f,
+            sign_f,
+            px_per_as,
+        );
 
         let dist_a = ephemeris::appearance(body_a, jd).distance_au;
         let dist_b = ephemeris::appearance(body_b, jd).distance_au;
@@ -1193,6 +1212,7 @@ impl EphemeridesEventWindow {
             egui::FontId::proportional(12.0),
             LABEL,
         );
+        crate::star_info::show_bubble(ui, observation);
     }
 
     fn paint_pair_body(

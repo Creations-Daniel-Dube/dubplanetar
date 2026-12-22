@@ -190,7 +190,7 @@ impl Panel for PlanetsPanel {
                 egui::pos2(slot.rect.left() + 2.0, slot.rect.top() + 2.0),
                 egui::pos2(slot.rect.right() - 2.0, slot.rect.top() + 4.0 + area_h),
             );
-            paint_slot_stars(
+            let field_stars = paint_slot_stars(
                 &painter,
                 &self.sprites,
                 sky,
@@ -200,8 +200,14 @@ impl Panel for PlanetsPanel {
                 sign,
                 observation.show_faint_stars,
             );
+            let sky_click = ui.interact(
+                sky,
+                ui.scope_id().with(("planet-slot-stars", body.file_stem())),
+                egui::Sense::click(),
+            );
             let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
             let show_disk = disk_pts >= telescope_optics::DISK_VISIBLE_PTS;
+            let mut planet_clicked = false;
             if show_disk {
                 if let Some(cached) = self.cache.get(body) {
                     let [w, h] = cached.texture.size();
@@ -214,6 +220,7 @@ impl Panel for PlanetsPanel {
                             .fit_to_exact_size(display)
                             .sense(egui::Sense::click()),
                     );
+                    planet_clicked = response.clicked() || response.double_clicked();
                     let mut tip = tooltip(app);
                     if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
                         tip.push_str("\nDouble-clic : satellites");
@@ -241,6 +248,7 @@ impl Panel for PlanetsPanel {
                     ui.scope_id().with(("planet-point", body.file_stem())),
                     egui::Sense::click(),
                 );
+                planet_clicked = response.clicked() || response.double_clicked();
                 let mut tip = tooltip(app);
                 if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
                     tip.push_str("\nDouble-clic : satellites");
@@ -252,6 +260,17 @@ impl Panel for PlanetsPanel {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(tip);
             }
+            if !planet_clicked {
+                crate::star_info::handle_field_click(
+                    observation,
+                    &sky_click,
+                    &field_stars,
+                    center,
+                    sign,
+                    sign,
+                    scale,
+                );
+            }
             paint_labels(&painter, slot, app);
         }
         if let Some(body) = opened {
@@ -261,6 +280,7 @@ impl Panel for PlanetsPanel {
         if busy && self.cache.is_empty() {
             raster_pump::paint_busy(ui.painter(), content);
         }
+        crate::star_info::show_bubble(ui, observation);
         animation::bar(ui, observation, full);
         self.satellite_window
             .ui(ui.ctx(), observation, &mut self.moons);
@@ -539,9 +559,9 @@ fn paint_slot_stars(
     scale: f64,
     sign: f32,
     faint: bool,
-) {
+) -> Vec<star_catalog::ProjectedStar> {
     if sky.width() < 8.0 || sky.height() < 8.0 || scale <= 0.0 {
-        return;
+        return Vec::new();
     }
     let clip = painter.with_clip_rect(sky);
     clip.rect_filled(sky, 0.0, egui::Color32::BLACK);
@@ -558,6 +578,7 @@ fn paint_slot_stars(
         &field_stars,
         star_sprite::catalog_limit(faint),
     );
+    field_stars
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation, scale: f64) {

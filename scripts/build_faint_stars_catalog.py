@@ -2,7 +2,8 @@
 """Produit data/faint_mag12.bin (8 < V <= 12) à partir de Stellarium hip_gaia3.
 
 Lit stars_2, stars_3 et stars_4 (magnitude jusqu'à 12), dédoublonne vs HYG, écrit le
-binaire embarqué par dubPlanetar.
+binaire embarqué par dubPlanetar (FG12 v2 : Gaia, HIP, B−V).
+Copie aussi name.fab → data/star_names.fab.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ import os
 import struct
 import sys
 import urllib.request
-import zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -24,6 +24,7 @@ RAW = DATA / "faint_raw"
 STELLARIUM_CACHE = RAW / "stellarium"
 HYG = DATA / "hyg_mag8.csv"
 OUT = DATA / "faint_mag12.bin"
+NAMES_OUT = DATA / "star_names.fab"
 
 MAG_MIN = 8.0  # exclusif
 MAG_MAX = 12.0  # inclus
@@ -32,11 +33,13 @@ MATCH_RAD = MATCH_ARCSEC / 206_264.806_247_096_36
 DEG = math.pi / 180.0
 
 MAGIC = b"FG12"
-VERSION = 1
+VERSION = 2
 N_DEC = 180
 N_RA = 360
-STAR_STRUCT = struct.Struct("<HIfff")
+# gaia u64, hip u32, ra f32, dec f32, mag f32, bv_milli i16
+STAR_STRUCT = struct.Struct("<QIfffh")
 HEADER_STRUCT = struct.Struct("<4sI I HH")
+BV_UNKNOWN = -32768
 
 FILE_MAGIC = 0x835F040A
 FILE_MAGIC_OTHER = 0x0A045F83
@@ -162,29 +165,32 @@ def rect_to_sphe(u: tuple[float, float, float]) -> tuple[float, float]:
     return ra, de
 
 
-def star1_ra_dec_millimag(blob: bytes, dyrs: float = 0.0) -> tuple[float, float, float]:
+def star1_fields(blob: bytes, dyrs: float = 0.0) -> tuple[int, int, float, float, float, int]:
     (
-        _gaia,
+        gaia,
         x0,
         x1,
         x2,
         dx0,
         dx1,
         dx2,
-        _b_v,
+        b_v,
         vmag,
         plx_u,
         _plx_err_u,
         rv_u,
         _sp,
         _obj,
-        _hip,
+        hip_bytes,
     ) = STAR1_STRUCT.unpack(blob)
     mag = vmag / 1000.0
     r0, r1, r2 = x0 / 2.0e9, x1 / 2.0e9, x2 / 2.0e9
     pm0, pm1, pm2 = dx0 / 1000.0, dx1 / 1000.0, dx2 / 1000.0
     plx = plx_u * 0.02
     rv = rv_u / 10.0
+    hip_combined = hip_bytes[0] | (hip_bytes[1] << 8) | (hip_bytes[2] << 16)
+    hip = hip_combined >> 5
+    bv_milli = int(b_v)
 
     if x2 != 0 or dx2 != 0:
         have_plx = plx != 0.0
@@ -200,47 +206,49 @@ def star1_ra_dec_millimag(blob: bytes, dyrs: float = 0.0) -> tuple[float, float,
             (r2 * (1.0 + pmr0 * dyrs) + pmvec[2] * dyrs) * f,
         )
         ra, de = rect_to_sphe(u)
-        return ra, de, mag
+        return gaia, hip, ra, de, mag, bv_milli
 
     if dx0 != 0 or dx1 != 0:
         ra = r0 + dyrs * pm0 * MAS2RAD
         de = r1 + dyrs * pm1 * MAS2RAD
-        return ra, de, mag
+        return gaia, hip, ra, de, mag, bv_milli
 
-    return r0, r1, mag
+    return gaia, hip, r0, r1, mag, bv_milli
 
 
-def star2_ra_dec_millimag(blob: bytes, dyrs: float = 0.0) -> tuple[float, float, float]:
-    _gaia, x0, x1, dx0, dx1, _b_v, vmag, _plx, _plx_err = STAR2_STRUCT.unpack(blob)
+def star2_fields(blob: bytes, dyrs: float = 0.0) -> tuple[int, int, float, float, float, int]:
+    gaia, x0, x1, dx0, dx1, b_v, vmag, _plx, _plx_err = STAR2_STRUCT.unpack(blob)
     ra = x0 * MAS2RAD + dyrs * (dx0 / 1000.0) * MAS2RAD
     de = x1 * MAS2RAD + dyrs * (dx1 / 1000.0) * MAS2RAD
-    return ra, de, vmag / 1000.0
+    return gaia, 0, ra, de, vmag / 1000.0, int(b_v)
 
 
-def star3_ra_dec_millimag(blob: bytes) -> tuple[float, float, float]:
-    _gaia, x0_b, x1_b, _b_v, vmag_b = STAR3_STRUCT.unpack(blob)
+def star3_fields(blob: bytes) -> tuple[int, int, float, float, float, int]:
+    gaia, x0_b, x1_b, b_v, vmag_b = STAR3_STRUCT.unpack(blob)
     x0 = x0_b[0] | (x0_b[1] << 8) | (x0_b[2] << 16)
     x1 = x1_b[0] | (x1_b[1] << 8) | (x1_b[2] << 16)
     ra = x0 * 100.0 * MAS2RAD
     de = (x1 - 90.0 * 36000.0) * 100.0 * MAS2RAD
     mag = (vmag_b * 20 + 16000) / 1000.0
-    return ra, de, mag
+    # Stellarium: (0.025 * b_v) - 1.0  → millimag
+    bv = 0.025 * b_v - 1.0
+    bv_milli = int(round(bv * 1000.0))
+    return gaia, 0, ra, de, mag, bv_milli
 
 
-def gaia_to_zone_seq(gaia_id: int, ra: float, dec: float) -> tuple[int, int]:
-    if gaia_id:
-        return (gaia_id >> 32) & 0xFFFF, gaia_id & 0xFFFFFFFF
-    h = zlib.crc32(struct.pack("<dd", ra, dec)) & 0xFFFFFFFF
-    return (h >> 16) & 0xFFFF, h & 0xFFFFFFFF
-
-
-def rec_from_star(gaia_id: int, ra: float, dec: float, mag: float) -> tuple[int, int, float, float, float] | None:
+def rec_from_star(
+    gaia_id: int, hip: int, ra: float, dec: float, mag: float, bv_milli: int
+) -> tuple[int, int, float, float, float, int] | None:
     if not (MAG_MIN < mag <= MAG_MAX):
         return None
     if mag >= 90.0:
         return None
-    zone, seq = gaia_to_zone_seq(gaia_id, ra, dec)
-    return zone, seq, ra, dec, mag
+    if gaia_id == 0:
+        # Identifiant obligatoire : pas de CRC silencieux.
+        return None
+    if bv_milli <= -9000 or bv_milli >= 9000:
+        bv_milli = BV_UNKNOWN
+    return gaia_id, hip, ra, dec, mag, bv_milli
 
 
 def stellarium_catalog_dirs() -> list[Path]:
@@ -332,18 +340,15 @@ def iter_stellarium_cat(path: Path):
             for i in range(zsize):
                 blob = block[i * star_size : (i + 1) * star_size]
                 if cat_type == 0:
-                    gaia = STAR1_STRUCT.unpack(blob)[0]
-                    ra, de, mag = star1_ra_dec_millimag(blob)
+                    gaia, hip, ra, de, mag, bv_milli = star1_fields(blob)
                 elif cat_type == 1:
-                    gaia = STAR2_STRUCT.unpack(blob)[0]
-                    ra, de, mag = star2_ra_dec_millimag(blob)
+                    gaia, hip, ra, de, mag, bv_milli = star2_fields(blob)
                 else:
-                    gaia = STAR3_STRUCT.unpack(blob)[0]
-                    ra, de, mag = star3_ra_dec_millimag(blob)
+                    gaia, hip, ra, de, mag, bv_milli = star3_fields(blob)
                 count += 1
                 if count % 500_000 == 0:
                     print(f"    … {count:,}/{nr_stars:,}", flush=True)
-                yield gaia, ra, de, mag
+                yield gaia, hip, ra, de, mag, bv_milli
 
 
 def iter_stellarium_records(cat_dir: Path, download_missing: bool):
@@ -367,25 +372,36 @@ def iter_stellarium_records(cat_dir: Path, download_missing: bool):
                 "(téléchargez-le depuis Stellarium ou --download-missing)"
             )
         print(f"lecture {path.name}", flush=True)
-        for gaia, ra, de, mag in iter_stellarium_cat(path):
-            rec = rec_from_star(gaia, ra, de, mag)
+        for gaia, hip, ra, de, mag, bv_milli in iter_stellarium_cat(path):
+            rec = rec_from_star(gaia, hip, ra, de, mag, bv_milli)
             if rec is not None:
                 yield rec
 
 
-def build_from_records(records) -> None:
+def copy_name_fab(cat_dir: Path) -> None:
+    src = cat_dir / "name.fab"
+    if not src.is_file():
+        print(f"avertissement: {src} introuvable", flush=True)
+        return
+    NAMES_OUT.write_bytes(src.read_bytes())
+    print(f"copié {src} → {NAMES_OUT}", flush=True)
+
+
+def build_from_records(records, cat_dir: Path | None = None) -> None:
     hyg = load_hyg()
     hyg_index: dict[tuple[int, int], list[tuple[float, float]]] = defaultdict(list)
     for ra, dec in hyg:
         hyg_index[cell_key(ra, dec)].append((ra, dec))
     print(f"HYG mag<=8: {len(hyg)} étoiles")
 
-    kept: list[tuple[int, int, float, float, float]] = []
-    seen_ids: set[tuple[int, int]] = set()
+    # (gaia, hip, ra, dec, mag, bv_milli)
+    kept: list[tuple[int, int, float, float, float, int]] = []
+    seen_ids: set[int] = set()
     faint_index: dict[tuple[int, int], list[int]] = defaultdict(list)
     skipped_hyg = 0
     skipped_dup = 0
     accepted_mag = 0
+    with_bv = 0
 
     def near_hyg(ra: float, dec: float) -> bool:
         for key in nearby_keys(ra, dec):
@@ -397,29 +413,30 @@ def build_from_records(records) -> None:
     def near_kept(ra: float, dec: float) -> bool:
         for key in nearby_keys(ra, dec):
             for idx in faint_index.get(key, ()):
-                _, _, ora, odec, _ = kept[idx]
+                _, _, ora, odec, _, _ = kept[idx]
                 if angsep(ra, dec, ora, odec) <= MATCH_RAD:
                     return True
         return False
 
     for rec in records:
         accepted_mag += 1
-        zone, seq, ra, dec, mag = rec
-        ident = (zone, seq)
-        if ident in seen_ids:
+        gaia, hip, ra, dec, mag, bv_milli = rec
+        if gaia in seen_ids:
             skipped_dup += 1
             continue
         if near_hyg(ra, dec):
             skipped_hyg += 1
-            seen_ids.add(ident)
+            seen_ids.add(gaia)
             continue
         if near_kept(ra, dec):
             skipped_dup += 1
-            seen_ids.add(ident)
+            seen_ids.add(gaia)
             continue
-        seen_ids.add(ident)
+        seen_ids.add(gaia)
         faint_index[cell_key(ra, dec)].append(len(kept))
         kept.append(rec)
+        if bv_milli != BV_UNKNOWN:
+            with_bv += 1
         if accepted_mag % 200_000 == 0:
             print(
                 f"  mag OK {accepted_mag:,} · retenues {len(kept):,} · HYG {skipped_hyg:,} · doublons {skipped_dup:,}",
@@ -428,16 +445,18 @@ def build_from_records(records) -> None:
 
     print(
         f"8<V<=12 {accepted_mag:,} · retenues {len(kept):,} · "
-        f"HYG {skipped_hyg:,} · doublons {skipped_dup:,}"
+        f"HYG {skipped_hyg:,} · doublons {skipped_dup:,} · B−V {with_bv:,}"
     )
     if len(kept) < 100_000:
         raise SystemExit("trop peu d'étoiles faibles retenues")
 
-    buckets: dict[tuple[int, int], list[tuple[int, int, float, float, float]]] = defaultdict(list)
+    buckets: dict[tuple[int, int], list[tuple[int, int, float, float, float, int]]] = defaultdict(
+        list
+    )
     for rec in kept:
         buckets[cell_key(rec[2], rec[3])].append(rec)
 
-    ordered: list[tuple[int, int, float, float, float]] = []
+    ordered: list[tuple[int, int, float, float, float, int]] = []
     index = [(0, 0)] * (N_DEC * N_RA)
     for d in range(N_DEC):
         for r in range(N_RA):
@@ -451,12 +470,14 @@ def build_from_records(records) -> None:
         fh.write(HEADER_STRUCT.pack(MAGIC, VERSION, len(ordered), N_DEC, N_RA))
         for start, count in index:
             fh.write(struct.pack("<II", start, count))
-        for zone, seq, ra, dec, mag in ordered:
-            fh.write(STAR_STRUCT.pack(zone, seq, ra, dec, mag))
+        for gaia, hip, ra, dec, mag, bv_milli in ordered:
+            fh.write(STAR_STRUCT.pack(gaia, hip, ra, dec, mag, bv_milli))
     size_mb = OUT.stat().st_size / (1024 * 1024)
     print(f"écrit {OUT} · {len(ordered):,} étoiles · {size_mb:.1f} Mo")
     if OUT.stat().st_size > 95 * 1024 * 1024:
         raise SystemExit("fichier trop proche de la limite GitHub 100 Mo")
+    if cat_dir is not None:
+        copy_name_fab(cat_dir)
 
 
 def build_from_stellarium(cat_dir: Path | None, download_missing: bool) -> None:
@@ -468,7 +489,10 @@ def build_from_stellarium(cat_dir: Path | None, download_missing: bool) -> None:
         )
     for directory in dirs:
         try:
-            build_from_records(iter_stellarium_records(directory, download_missing))
+            build_from_records(
+                iter_stellarium_records(directory, download_missing),
+                cat_dir=directory,
+            )
             return
         except FileNotFoundError:
             continue

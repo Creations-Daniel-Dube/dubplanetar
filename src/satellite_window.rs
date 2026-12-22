@@ -286,6 +286,15 @@ impl SatelliteWindow {
             &field_stars,
             star_sprite::catalog_limit(observation.show_faint_stars),
         );
+        crate::star_info::handle_field_click(
+            observation,
+            &response,
+            &field_stars,
+            center,
+            sign,
+            sign,
+            scale,
+        );
         let label_color = LABEL;
         let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
         if disk_pts >= telescope_optics::DISK_VISIBLE_PTS {
@@ -337,6 +346,7 @@ impl SatelliteWindow {
             );
         }
         paint_scale(&painter, sky, scale, label_color);
+        crate::star_info::show_bubble(ui, observation);
     }
 
     fn sync(

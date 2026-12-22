@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Embarque l'icône Windows, le catalogue HYG (mag ≤ 8) et les étoiles faibles (8 < mag ≤ 12).
 
@@ -17,16 +17,21 @@ struct Star {
     dec: f64,
     mag: f32,
     bv: Option<f32>,
+    proper: Option<String>,
+    bf: Option<String>,
+    hd: Option<u32>,
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=images/dubPlanetar.ico");
     println!("cargo:rerun-if-changed=data/hyg_mag8.csv");
     println!("cargo:rerun-if-changed=data/faint_mag12.bin");
+    println!("cargo:rerun-if-changed=data/star_names.fab");
     println!("cargo:rerun-if-changed=build.rs");
 
     build_star_catalog();
     embed_faint_catalog();
+    embed_star_names();
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
@@ -46,6 +51,15 @@ fn build_star_catalog() {
     std::fs::write(&out, bytes).expect("écriture de stars_mag8.bin");
 }
 
+fn optional_string(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
 fn load_hyg_csv(path: &Path) -> Vec<Star> {
     let mut reader = csv::Reader::from_path(path).unwrap_or_else(|e| {
         panic!("impossible de lire {}: {e}", path.display());
@@ -53,7 +67,7 @@ fn load_hyg_csv(path: &Path) -> Vec<Star> {
     let mut stars = Vec::with_capacity(45_000);
     for (i, row) in reader.records().enumerate() {
         let record = row.unwrap_or_else(|e| panic!("CSV ligne {}: {e}", i + 2));
-        // hip, ra, dec, mag, bv
+        // hip, ra, dec, mag, bv, proper, bf, hd
         let hip = record.get(0).and_then(|s| {
             let s = s.trim();
             if s.is_empty() {
@@ -85,12 +99,25 @@ fn load_hyg_csv(path: &Path) -> Vec<Star> {
                 s.parse::<f32>().ok()
             }
         });
+        let proper = record.get(5).and_then(optional_string);
+        let bf = record.get(6).and_then(optional_string);
+        let hd = record.get(7).and_then(|s| {
+            let s = s.trim();
+            if s.is_empty() {
+                None
+            } else {
+                s.parse::<u32>().ok()
+            }
+        });
         stars.push(Star {
             hip,
             ra,
             dec,
             mag,
             bv,
+            proper,
+            bf,
+            hd,
         });
     }
     if stars.is_empty() {
@@ -106,6 +133,20 @@ fn embed_faint_catalog() {
     std::fs::copy(&src, &out).unwrap_or_else(|e| {
         panic!("impossible de copier {}: {e}", src.display());
     });
+}
+
+fn embed_star_names() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let src = manifest.join("data").join("star_names.fab");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("star_names.fab");
+    if src.exists() {
+        std::fs::copy(&src, &out).unwrap_or_else(|e| {
+            panic!("impossible de copier {}: {e}", src.display());
+        });
+    } else {
+        // Fichier optionnel tant que le rebuild faint n'a pas copié name.fab.
+        std::fs::write(&out, b"# empty\n").expect("écriture star_names.fab vide");
+    }
 }
 
 fn embed_windows_icon() {

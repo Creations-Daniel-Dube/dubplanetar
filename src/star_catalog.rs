@@ -1,9 +1,10 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Catalogues d'étoiles embarqués : HYG (mag ≤ 8) et couche faible (8 < mag ≤ 12).
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -16,12 +17,15 @@ const MAG_LIMIT_FAINT: f32 = 12.0;
 /// Gain relatif de luminosité des étoiles de champ (1 = formule de base).
 const STAR_BRIGHTNESS: f32 = 1.5;
 const FAINT_MAGIC: &[u8; 4] = b"FG12";
-const FAINT_VERSION: u32 = 1;
-const FAINT_STAR_LEN: usize = 18;
+const FAINT_VERSION: u32 = 2;
+const FAINT_STAR_LEN: usize = 26;
+const BV_UNKNOWN_MILLI: i16 = -32768;
+
 static CATALOG: LazyLock<Vec<Star>> = LazyLock::new(load_embedded);
 static FAINT: LazyLock<FaintCatalog> = LazyLock::new(load_faint);
+static DESIGNATIONS: LazyLock<HashMap<u64, String>> = LazyLock::new(load_designations);
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Star {
     pub hip: Option<u32>,
     /// Ascension droite J2000 (radians).
@@ -31,15 +35,43 @@ pub struct Star {
     pub mag: f32,
     /// Indice de couleur B−V, s'il est connu.
     pub bv: Option<f32>,
+    /// Nom propre IAU (ex. Vega), s'il existe.
+    pub proper: Option<String>,
+    /// Désignation Bayer / Flamsteed HYG (ex. `3Alp Lyr`).
+    pub bf: Option<String>,
+    pub hd: Option<u32>,
+}
+
+impl Star {
+    /// Libellé d'affichage : nom propre → Bayer/Flamsteed → HIP → HD.
+    pub fn display_name(&self) -> String {
+        if let Some(proper) = self.proper.as_deref().filter(|s| !s.is_empty()) {
+            return proper.to_string();
+        }
+        if let Some(bf) = self.bf.as_deref().filter(|s| !s.is_empty()) {
+            return format_bf(bf);
+        }
+        if let Some(hip) = self.hip {
+            if let Some(des) = DESIGNATIONS.get(&(hip as u64)) {
+                return des.clone();
+            }
+            return format!("HIP {hip}");
+        }
+        if let Some(hd) = self.hd {
+            return format!("HD {hd}");
+        }
+        "Étoile".to_string()
+    }
 }
 
 /// Étoile projetée dans le plan tangent (secondes d'arc).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ProjectedStar {
     pub east_arcsec: f64,
     pub north_arcsec: f64,
     pub mag: f32,
     pub bv: Option<f32>,
+    pub name: String,
 }
 
 fn load_embedded() -> Vec<Star> {
@@ -49,16 +81,71 @@ fn load_embedded() -> Vec<Star> {
     })
 }
 
+fn load_designations() -> HashMap<u64, String> {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/star_names.fab"));
+    let text = String::from_utf8_lossy(bytes);
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((id_s, name_s)) = line.split_once('|') else {
+            continue;
+        };
+        let Ok(id) = id_s.trim().parse::<u64>() else {
+            continue;
+        };
+        let name = format_stellarium_designation(name_s.trim());
+        if name.is_empty() {
+            continue;
+        }
+        // Première désignation gagnante (Bayer avant Flamsteed dans name.fab).
+        map.entry(id).or_insert(name);
+    }
+    map
+}
+
+fn format_stellarium_designation(raw: &str) -> String {
+    raw.replace('_', " ")
+}
+
+fn format_bf(bf: &str) -> String {
+    bf.trim().to_string()
+}
+
 /// Force le chargement (évite un hic au premier paint SIM).
 pub fn preload() {
     let _ = stars().len();
     let _ = FAINT.stars.len();
+    let _ = DESIGNATIONS.len();
 }
 
 struct FaintStar {
+    gaia: u64,
+    hip: Option<u32>,
     ra: f64,
     dec: f64,
     mag: f32,
+    bv: Option<f32>,
+}
+
+impl FaintStar {
+    fn display_name(&self) -> String {
+        if let Some(hip) = self.hip {
+            if let Some(des) = DESIGNATIONS.get(&(hip as u64)) {
+                return des.clone();
+            }
+            if let Some(des) = DESIGNATIONS.get(&self.gaia) {
+                return des.clone();
+            }
+            return format!("HIP {hip}");
+        }
+        if let Some(des) = DESIGNATIONS.get(&self.gaia) {
+            return des.clone();
+        }
+        format!("Gaia {}", self.gaia)
+    }
 }
 
 struct FaintCatalog {
@@ -83,7 +170,7 @@ fn parse_faint(bytes: &[u8]) -> Result<FaintCatalog, String> {
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     if version != FAINT_VERSION {
-        return Err(format!("version {version} inattendue"));
+        return Err(format!("version {version} inattendue (attendu {FAINT_VERSION})"));
     }
     let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     let n_dec = u16::from_le_bytes(bytes[12..14].try_into().unwrap()) as usize;
@@ -112,10 +199,26 @@ fn parse_faint(bytes: &[u8]) -> Result<FaintCatalog, String> {
     let mut stars = Vec::with_capacity(count);
     for i in 0..count {
         let off = stars_off + i * FAINT_STAR_LEN;
-        let ra = f32::from_le_bytes(bytes[off + 6..off + 10].try_into().unwrap()) as f64;
-        let dec = f32::from_le_bytes(bytes[off + 10..off + 14].try_into().unwrap()) as f64;
-        let mag = f32::from_le_bytes(bytes[off + 14..off + 18].try_into().unwrap());
-        stars.push(FaintStar { ra, dec, mag });
+        let gaia = u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+        let hip_raw = u32::from_le_bytes(bytes[off + 8..off + 12].try_into().unwrap());
+        let ra = f32::from_le_bytes(bytes[off + 12..off + 16].try_into().unwrap()) as f64;
+        let dec = f32::from_le_bytes(bytes[off + 16..off + 20].try_into().unwrap()) as f64;
+        let mag = f32::from_le_bytes(bytes[off + 20..off + 24].try_into().unwrap());
+        let bv_milli = i16::from_le_bytes(bytes[off + 24..off + 26].try_into().unwrap());
+        let hip = if hip_raw == 0 { None } else { Some(hip_raw) };
+        let bv = if bv_milli == BV_UNKNOWN_MILLI {
+            None
+        } else {
+            Some(bv_milli as f32 / 1000.0)
+        };
+        stars.push(FaintStar {
+            gaia,
+            hip,
+            ra,
+            dec,
+            mag,
+            bv,
+        });
     }
     Ok(FaintCatalog {
         stars,
@@ -177,6 +280,7 @@ pub fn stars_in_fov(los: Vec3, half_field_arcsec: f64, mag_limit: f32) -> Vec<Pr
             north_arcsec: north_as,
             mag: star.mag,
             bv: star.bv,
+            name: star.display_name(),
         });
     }
     out
@@ -279,7 +383,8 @@ fn push_faint_cells(
                 east_arcsec: east_as,
                 north_arcsec: north_as,
                 mag: star.mag,
-                bv: None,
+                bv: star.bv,
+                name: star.display_name(),
             });
         }
     }
@@ -439,12 +544,56 @@ mod tests {
     }
 
     #[test]
+    fn every_hyg_star_has_display_name() {
+        for star in stars() {
+            let name = star.display_name();
+            assert!(!name.is_empty(), "libellé vide pour hip={:?}", star.hip);
+        }
+    }
+
+    #[test]
+    fn named_stars_use_proper_names() {
+        let vega = stars()
+            .iter()
+            .find(|s| s.hip == Some(91_262))
+            .expect("Véga absente");
+        assert_eq!(vega.display_name(), "Vega");
+        let aldebaran = stars()
+            .iter()
+            .find(|s| s.hip == Some(21_421))
+            .expect("Aldébaran absente");
+        assert_eq!(aldebaran.display_name(), "Aldebaran");
+        let merope = stars()
+            .iter()
+            .find(|s| s.hip == Some(17_608))
+            .expect("Merope absente");
+        assert_eq!(merope.display_name(), "Merope");
+    }
+
+    #[test]
     fn faint_catalog_loads_stars() {
         let n = FAINT.stars.len();
         assert!(n > 100_000, "trop peu d'étoiles faibles: {n}");
         assert!(
             FAINT.stars.iter().all(|s| s.mag > 8.0 && s.mag <= 12.0),
             "magnitude faible hors 8 < V ≤ 12"
+        );
+    }
+
+    #[test]
+    fn every_faint_star_has_display_name_and_often_bv() {
+        let mut with_bv = 0usize;
+        for star in &FAINT.stars {
+            let name = star.display_name();
+            assert!(!name.is_empty());
+            if star.bv.is_some() {
+                with_bv += 1;
+            }
+        }
+        assert!(
+            with_bv * 2 > FAINT.stars.len(),
+            "trop peu d'étoiles faibles avec B−V: {with_bv}/{}",
+            FAINT.stars.len()
         );
     }
 
@@ -478,6 +627,7 @@ mod tests {
             "la couche faible n'ajoute aucune étoile autour de Véga"
         );
         assert!(with_faint.iter().any(|s| s.mag > 8.0 && s.mag <= 12.0));
+        assert!(hyg_only.iter().any(|s| s.name == "Vega"));
     }
 
     fn hyg_match_index() -> Vec<Vec<(f64, f64)>> {
@@ -525,7 +675,6 @@ mod tests {
 
     #[test]
     fn vega_centered_near_origin() {
-        // HIP 91262 Véga
         let vega = stars()
             .iter()
             .find(|s| s.hip == Some(91_262))
@@ -538,6 +687,7 @@ mod tests {
             .expect("Véga hors FOV");
         assert!(me.east_arcsec.abs() < 0.5, "est {}", me.east_arcsec);
         assert!(me.north_arcsec.abs() < 0.5, "nord {}", me.north_arcsec);
+        assert_eq!(me.name, "Vega");
     }
 
     #[test]
@@ -548,7 +698,6 @@ mod tests {
             .expect("Véga absente");
         let los = ra_dec_unit(vega.ra, vega.dec);
         let opposite = Vec3::new(-los.x, -los.y, -los.z);
-        // Petit FOV autour de l'antipode : Véga ne doit pas y apparaître.
         let hit = stars_in_fov(opposite, 120.0, 8.0);
         assert!(
             hit.iter()
@@ -567,7 +716,6 @@ mod tests {
 
     #[test]
     fn sky_sphere_look_dir_at_center_antipode_excluded() {
-        // Axes identité : look = +Z. Projection perspective (x/z, y/z).
         let right = Vec3::new(1.0, 0.0, 0.0);
         let up = Vec3::new(0.0, 1.0, 0.0);
         let look = Vec3::new(0.0, 0.0, 1.0);

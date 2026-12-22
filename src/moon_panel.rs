@@ -298,7 +298,7 @@ impl Panel for MoonPanel {
             .and_then(|s| ephemerides_gen::topocentric_moon_dir(jd, s))
             .unwrap_or_else(|| -app.orientation.to_observer);
         self.sprites.ensure(ui.ctx());
-        paint_moon_stars(
+        let field_stars = paint_moon_stars(
             ui.painter(),
             &self.sprites,
             room,
@@ -308,6 +308,16 @@ impl Panel for MoonPanel {
             observation.north_down,
             self.pan,
             observation.show_faint_stars,
+        );
+        let star_sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
+        crate::star_info::handle_field_click(
+            observation,
+            &hover,
+            &field_stars,
+            moon_center,
+            star_sign,
+            star_sign,
+            px_per_as,
         );
         let sky = planets_near_moon(jd, stars_los, site.as_ref(), px_per_as, room, self.pan);
         let planets_busy = self.sky_planets.sync(
@@ -397,6 +407,7 @@ impl Panel for MoonPanel {
         if busy && self.raster.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
+        crate::star_info::show_bubble(ui, observation);
         animation::bar(ui, observation, full);
     }
 }
@@ -822,9 +833,9 @@ fn paint_moon_stars(
     north_down: bool,
     pan: egui::Vec2,
     faint: bool,
-) {
+) -> Vec<star_catalog::ProjectedStar> {
     if room.width() < 8.0 || room.height() < 8.0 || px_per_arcsec <= 0.0 {
-        return;
+        return Vec::new();
     }
     let clip = painter.with_clip_rect(room);
     clip.rect_filled(room, 0.0, egui::Color32::BLACK);
@@ -843,6 +854,7 @@ fn paint_moon_stars(
         &field_stars,
         star_sprite::catalog_limit(faint),
     );
+    field_stars
 }
 
 fn planets_near_moon(

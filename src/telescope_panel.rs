@@ -239,11 +239,13 @@ impl Panel for TelescopePanel {
             magnitude,
             observation,
             system.as_ref(),
+            &hover,
         );
         paint_labels(&painter, content, self.target, &app, &result, magnitude);
         if busy && self.cache.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
+        crate::star_info::show_bubble(ui, observation);
         animation::bar(ui, observation, full);
     }
 }
@@ -486,8 +488,9 @@ impl TelescopePanel {
         ppp: f64,
         minute: i64,
         magnitude: f64,
-        observation: &Observation,
+        observation: &mut Observation,
         system: Option<&MoonSystem>,
+        field_response: &egui::Response,
     ) {
         ui.painter()
             .with_clip_rect(room)
@@ -518,6 +521,15 @@ impl TelescopePanel {
             &stars,
             optics,
             STAR_LIGHT_DEFAULT,
+        );
+        crate::star_info::handle_field_click(
+            observation,
+            field_response,
+            &stars,
+            object_center,
+            sign,
+            sign,
+            scale,
         );
 
         let disk_diam_pts = (app.eq_diameter_arcsec * scale) as f32;

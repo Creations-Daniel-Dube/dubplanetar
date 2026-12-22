@@ -141,7 +141,7 @@ impl PlanetViewWindow {
         if sky.width() < 40.0 || sky.height() < 40.0 {
             return;
         }
-        ui.allocate_rect(sky, egui::Sense::hover());
+        let response = ui.allocate_rect(sky, egui::Sense::click());
 
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let side = f64::from(sky.width().min(sky.height())) * 0.88;
@@ -165,7 +165,6 @@ impl PlanetViewWindow {
                 raster_pump::paint_busy(ui.painter(), sky);
             }
         }
-
         let painter = ui.painter().with_clip_rect(sky);
         painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
         let center = sky.center();
@@ -176,6 +175,16 @@ impl PlanetViewWindow {
         let field_stars =
             star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars, 1.0);
+        crate::star_info::handle_field_click(
+            observation,
+            &response,
+            &field_stars,
+            center,
+            sign,
+            sign,
+            px_per_as,
+        );
+        crate::star_info::show_bubble(ui, observation);
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
             let ppp_f = ui.ctx().pixels_per_point();

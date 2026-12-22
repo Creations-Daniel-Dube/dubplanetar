@@ -39,6 +39,7 @@ mod solar_system_gpu;
 mod solar_system_panel;
 mod soleil_panel;
 mod star_catalog;
+mod star_info;
 mod star_sprite;
 mod state;
 mod sun_image;
