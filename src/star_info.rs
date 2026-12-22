@@ -166,7 +166,10 @@ pub fn show_bubble(ui: &mut egui::Ui, observation: &mut Observation) {
                     );
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Couleur").size(13.0).color(LABEL));
-                        let color = star_catalog::color_for_bv(info.bv);
+                        let tint = crate::star_sprite::saturate_halo_rgb(
+                            star_catalog::color_for_bv(info.bv),
+                        );
+                        let color = egui::Color32::from_rgb(tint[0], tint[1], tint[2]);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                         ui.painter().rect_filled(rect, 3.0, color);

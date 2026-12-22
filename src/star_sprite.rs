@@ -227,13 +227,13 @@ pub fn catalog_limit(faint: bool) -> f64 {
     if faint { 12.0 } else { 8.0 }
 }
 
-/// Éloigne un peu la teinte B−V du gris, pour le halo seulement (pas le cœur).
-fn saturate_halo_rgb(color: egui::Color32) -> [u8; 3] {
+/// Éloigne la teinte B−V du gris : halo et pastille d'info, pas le cœur blanc.
+pub(crate) fn saturate_halo_rgb(color: egui::Color32) -> [u8; 3] {
     let r = f32::from(color.r());
     let g = f32::from(color.g());
     let b = f32::from(color.b());
     let gray = (r + g + b) / 3.0;
-    let push = |c: f32| (gray + (c - gray) * 1.45).round().clamp(0.0, 255.0) as u8;
+    let push = |c: f32| (gray + (c - gray) * 1.80).round().clamp(0.0, 255.0) as u8;
     [push(r), push(g), push(b)]
 }
 
@@ -271,6 +271,14 @@ mod tests {
         let orange = saturate_halo_rgb(egui::Color32::from_rgb(255, 180, 80));
         assert!(orange[0] > orange[2], "l'orange doit rester plus rouge");
         assert!(orange[2] < 80, "le bleu de l'orange doit baisser");
+
+        let cool = crate::star_catalog::color_for_bv(Some(1.24));
+        let cool_tint = saturate_halo_rgb(cool);
+        assert!(
+            cool_tint[0] > cool_tint[2],
+            "B−V 1.24 saturé doit rester R > B, obtenu {:?}",
+            cool_tint
+        );
 
         let gray = saturate_halo_rgb(egui::Color32::from_rgb(200, 200, 200));
         assert_eq!(gray, [200, 200, 200]);

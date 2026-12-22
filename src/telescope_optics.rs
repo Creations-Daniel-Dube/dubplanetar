@@ -157,28 +157,33 @@ pub fn limiting_magnitude(aperture_mm: f64) -> f64 {
     NAKED_EYE_LIMIT + 5.0 * (aperture / EYE_PUPIL_MM).log10()
 }
 
-/// Côté du sprite, en points, de la magnitude −1 à 12.
-/// Les rapports suivent la charte ; les gros plans sont réduits pour l'oculaire.
-const SPRITE_SIDES: [f32; 14] = [
-    54.0, 44.0, 34.0, 27.0, 21.0, 16.5, 12.0, 8.5, 5.6, 4.0, 3.0, 2.4, 2.0, 1.7,
-];
+/// Ancre de taille à la magnitude 5 : petite exponentielle vers 12, accélérée vers −5.
+const SIZE_ANCHOR_MAG: f32 = 5.0;
+const SPRITE_ANCHOR_PTS: f32 = 11.0;
+const SPRITE_FAINT_RATIO: f32 = 1.16;
+const SPRITE_BRIGHT_RATIO: f32 = 1.18;
+const CORE_ANCHOR_PTS: f32 = 2.40;
+const CORE_FAINT_RATIO: f32 = 1.12;
+const CORE_BRIGHT_RATIO: f32 = 1.22;
+
+/// Taille géométrique : ×`faint` par mag plus faible (12→5), ×`bright` par mag plus brillante (5→−5).
+fn geometric_star_size(mag: f32, anchor: f32, faint_ratio: f32, bright_ratio: f32) -> f32 {
+    if mag >= SIZE_ANCHOR_MAG {
+        anchor * faint_ratio.powf(SIZE_ANCHOR_MAG - mag)
+    } else {
+        anchor * bright_ratio.powf(SIZE_ANCHOR_MAG - mag)
+    }
+}
 
 /// Côté affiché du sprite d'une magnitude, en points.
 ///
-/// Plus brillant que −1, le portrait de la magnitude −1 grandit encore :
-/// Vénus, vers −4,5, doit dominer le champ.
+/// Mag 12 ≈ 4 pts. Vénus, vers −4,5, doit encore dominer le champ, sans pastille géante.
 pub fn sprite_side_pts(mag: f32) -> f32 {
-    if mag <= -1.0 {
-        let extra = (-1.0 - mag).max(0.0);
-        return SPRITE_SIDES[0] * (1.0 + 0.22 * extra);
-    }
+    let mag = mag.max(-5.0);
     if mag >= 12.0 {
-        return SPRITE_SIDES[13];
+        return geometric_star_size(12.0, SPRITE_ANCHOR_PTS, SPRITE_FAINT_RATIO, SPRITE_BRIGHT_RATIO);
     }
-    let x = mag + 1.0;
-    let i = x.floor() as usize;
-    let t = x - i as f32;
-    SPRITE_SIDES[i] * (1.0 - t) + SPRITE_SIDES[i + 1] * t
+    geometric_star_size(mag, SPRITE_ANCHOR_PTS, SPRITE_FAINT_RATIO, SPRITE_BRIGHT_RATIO)
 }
 
 /// Gain de lumière du cœur, `(D / 7 mm)²`.
@@ -206,35 +211,17 @@ fn brightness_scale(brightness: f32) -> f64 {
         .clamp(0.35, 1.35)
 }
 
-/// Diamètre du cœur blanc, en points, de la magnitude −1 à 11.
-/// Assez large pour couvrir le centre du portrait, afin que la couleur reste dans le halo.
-const CORE_DIAMETERS: [f32; 13] = [
-    9.6, 6.4, 4.6, 4.05, 3.55, 2.95, 2.45, 2.05, 1.75, 1.50, 1.32, 1.18, 1.08,
-];
-
 /// Diamètre du cœur blanc, en points. Il suit la magnitude.
 ///
 /// Une magnitude 12, et plus faible, tient dans un pixel (`pixel_pts`).
+/// Assez large pour couvrir le centre du portrait, afin que la couleur reste dans le halo.
 pub fn core_diameter_pts(mag: f32, pixel_pts: f32) -> f32 {
     let pixel = pixel_pts.max(0.2);
     if mag >= 12.0 {
         return pixel;
     }
-    let diam = if mag <= -1.0 {
-        let extra = (-1.0 - mag).max(0.0);
-        CORE_DIAMETERS[0] * (1.0 + 0.22 * extra)
-    } else {
-        let x = mag + 1.0;
-        let i = x.floor() as usize;
-        let t = x - i as f32;
-        let lo = CORE_DIAMETERS[i.min(12)];
-        let hi = if i + 1 >= 12 {
-            pixel
-        } else {
-            CORE_DIAMETERS[i + 1]
-        };
-        lo * (1.0 - t) + hi * t
-    };
+    let mag = mag.max(-5.0);
+    let diam = geometric_star_size(mag, CORE_ANCHOR_PTS, CORE_FAINT_RATIO, CORE_BRIGHT_RATIO);
     diam.max(pixel * 1.04)
 }
 
@@ -505,9 +492,9 @@ mod tests {
     }
 
     #[test]
-    fn chart_sprites_shrink_from_magnitude_minus_one_to_twelve() {
-        let mut previous = sprite_side_pts(-1.0);
-        for mag in 0..=12 {
+    fn chart_sprites_shrink_from_magnitude_minus_five_to_twelve() {
+        let mut previous = sprite_side_pts(-5.0);
+        for mag in -4..=12 {
             let side = sprite_side_pts(mag as f32);
             assert!(
                 side < previous,
@@ -515,13 +502,13 @@ mod tests {
             );
             previous = side;
         }
-        assert!(sprite_side_pts(1.0) > sprite_side_pts(6.0) * 2.5);
+        assert!(sprite_side_pts(1.0) > sprite_side_pts(6.0) * 2.0);
         assert!(sprite_side_pts(8.0) > sprite_side_pts(12.0));
         let venus = sprite_side_pts(-4.5);
         assert!(venus > sprite_side_pts(-1.0));
         assert!(venus > sprite_side_pts(1.0) * 1.8);
-        let mut previous_core = core_diameter_pts(-1.0, 1.0);
-        for mag in 0..=12 {
+        let mut previous_core = core_diameter_pts(-5.0, 1.0);
+        for mag in -4..=12 {
             let core = core_diameter_pts(mag as f32, 1.0);
             assert!(
                 core < previous_core,
@@ -529,6 +516,28 @@ mod tests {
             );
             previous_core = core;
         }
+    }
+
+    #[test]
+    fn bright_star_steps_accelerate_toward_magnitude_minus_five() {
+        let mut previous_step = 0.0_f32;
+        for mag in (-4..=5).rev() {
+            let step = core_diameter_pts((mag - 1) as f32, 1.0) - core_diameter_pts(mag as f32, 1.0);
+            if mag < 5 {
+                assert!(
+                    step > previous_step,
+                    "pas mag {}→{} ({step}) doit dépasser {}→{} ({previous_step})",
+                    mag - 1,
+                    mag,
+                    mag,
+                    mag + 1
+                );
+            }
+            previous_step = step;
+        }
+        assert!(core_diameter_pts(4.0, 1.0) > core_diameter_pts(5.0, 1.0));
+        assert!(core_diameter_pts(-5.0, 1.0) < 28.0);
+        assert!(sprite_side_pts(-5.0) < 80.0);
     }
 
     #[test]
