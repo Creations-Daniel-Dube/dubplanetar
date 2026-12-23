@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.5.6**
+**Version 3.5.7**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 

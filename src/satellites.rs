@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-22        *
 // ***************************************************
 //! Satellites vus de la Terre.
 //!
@@ -69,13 +69,6 @@ pub struct MoonSystem {
     /// Demi-largeur du champ qui contient l'orbite la plus large, en secondes d'arc.
     pub outer_arcsec: f64,
     pub moons: Vec<Satellite>,
-}
-
-pub fn has_moons(body: Body) -> bool {
-    matches!(
-        body,
-        Body::Mars | Body::Jupiter | Body::Saturn | Body::Uranus | Body::Neptune
-    )
 }
 
 /// Satellites de `body` vus depuis `viewpoint`.
@@ -1285,7 +1278,6 @@ mod tests {
 
     #[test]
     fn each_planet_has_the_expected_moons() {
-        assert!(!has_moons(Body::Mercury) && !has_moons(Body::Venus));
         let count = |body| system(body, J2000_JD).unwrap().moons.len();
         assert_eq!(count(Body::Mercury), 0);
         assert_eq!(count(Body::Venus), 0);

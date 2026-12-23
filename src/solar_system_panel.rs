@@ -1856,7 +1856,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 12.0),
         egui::Align2::LEFT_TOP,
-        "Système Solaire",
+        "Système Solaire (pas à l'échelle)",
         egui::FontId::proportional(22.0),
         SKY_GREEN,
     );
