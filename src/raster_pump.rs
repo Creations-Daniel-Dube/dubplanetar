@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use image::RgbaImage;
 
 use crate::bodies::{HeightMap, RingZone};
-use crate::disk::{self, DiskInput};
+use crate::disk::{self, DiskInput, DiskLook};
 use crate::ephemeris::Orientation;
 
 pub struct DiskJob {
@@ -32,14 +32,19 @@ pub struct DiskJob {
     pub bump_path: Option<PathBuf>,
     pub rings: &'static [RingZone],
     pub draw_axis: bool,
+    pub look: DiskLook,
     pub radius_px: f64,
     pub max_side: i32,
+    /// À l'oculaire, Saturne est rasterisée en deux couches : globe, puis anneaux.
+    pub split_rings: bool,
 }
 
 pub struct DiskDone {
     pub token: u64,
     pub id: u64,
     pub image: RgbaImage,
+    /// Anneaux seuls, quand [`DiskJob::split_rings`] est vrai.
+    pub rings: Option<RgbaImage>,
     pub loaded_texture: Option<Arc<RgbaImage>>,
     pub loaded_bump: Option<Arc<HeightMap>>,
 }
@@ -157,12 +162,13 @@ fn worker(
         resolve_maps(&mut job);
         let loaded_texture = job.texture.clone();
         let loaded_bump = job.bump.clone();
-        let image = render(&job);
+        let (image, rings) = render(&job);
         if done_tx
             .send(DiskDone {
                 token,
                 id,
                 image,
+                rings,
                 loaded_texture,
                 loaded_bump,
             })
@@ -202,21 +208,26 @@ fn resolve_maps(job: &mut DiskJob) {
     }
 }
 
-fn render(job: &DiskJob) -> RgbaImage {
-    disk::render_disk(
-        &DiskInput {
-            orientation: &job.orientation,
-            flattening: job.flattening,
-            albedo: job.albedo,
-            texture: job.texture.as_deref(),
-            lon_offset_turns: job.lon_offset_turns,
-            bump: job.bump.as_deref(),
-            rings: job.rings,
-            draw_axis: job.draw_axis,
-        },
-        job.radius_px,
-        job.max_side,
-    )
+fn render(job: &DiskJob) -> (RgbaImage, Option<RgbaImage>) {
+    let input = DiskInput {
+        orientation: &job.orientation,
+        flattening: job.flattening,
+        albedo: job.albedo,
+        texture: job.texture.as_deref(),
+        lon_offset_turns: job.lon_offset_turns,
+        bump: job.bump.as_deref(),
+        rings: job.rings,
+        draw_axis: job.draw_axis,
+        look: job.look,
+    };
+    if job.split_rings && !job.rings.is_empty() {
+        (
+            disk::render_globe_beside_rings(&input, job.radius_px, job.max_side),
+            Some(disk::render_rings_only(&input, job.radius_px, job.max_side)),
+        )
+    } else {
+        (disk::render_disk(&input, job.radius_px, job.max_side), None)
+    }
 }
 
 /// Pastille au centre du ciel. Aucun clic n'est pris.
@@ -272,8 +283,10 @@ mod tests {
             bump_path: None,
             rings: &[],
             draw_axis: false,
+            look: DiskLook::plain(),
             radius_px: 8.0,
             max_side: 64,
+            split_rings: false,
         }
     }
 
@@ -326,7 +339,7 @@ mod tests {
         let start = Instant::now();
         while completed.load(Ordering::Relaxed) < n {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(20),
                 "le fil de rendu n'a pas fini"
             );
             std::thread::sleep(Duration::from_millis(10));

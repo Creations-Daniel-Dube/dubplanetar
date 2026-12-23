@@ -45,10 +45,8 @@ pub struct SatFix {
 pub fn gmst_rad(jd_ut: f64) -> f64 {
     let d = jd_ut - 2_451_545.0;
     let t = d / 36_525.0;
-    let deg = 280.460_618_37
-        + 360.985_647_366_29 * d
-        + 0.000_387_933 * t * t
-        - t * t * t / 38_710_000.0;
+    let deg =
+        280.460_618_37 + 360.985_647_366_29 * d + 0.000_387_933 * t * t - t * t * t / 38_710_000.0;
     deg.rem_euclid(360.0).to_radians()
 }
 
@@ -206,10 +204,7 @@ mod tests {
     #[test]
     fn gmst_j2000_and_meeus_1987() {
         let j2000 = gmst_rad(2_451_545.0).to_degrees();
-        assert!(
-            (j2000 - 280.460_618_37).abs() < 1e-6,
-            "J2000 {j2000}"
-        );
+        assert!((j2000 - 280.460_618_37).abs() < 1e-6, "J2000 {j2000}");
         // Meeus, exemple 12.a : 1987 avril 10, 0 h UT → 13 h 10 m 46,3668 s.
         let jd = ephemeris::julian_day_utc(Utc.with_ymd_and_hms(1987, 4, 10, 0, 0, 0).unwrap());
         let hours = gmst_rad(jd).to_degrees() / 15.0;

@@ -108,7 +108,12 @@ pub fn prepare_map(image: Option<RgbaImage>, max_dim: u32) -> Option<RgbaImage> 
     let scale = (max_dim as f32 / w as f32).min(max_dim as f32 / h as f32);
     let nw = ((w as f32) * scale).round().max(1.0) as u32;
     let nh = ((h as f32) * scale).round().max(1.0) as u32;
-    Some(image::imageops::resize(&image, nw, nh, FilterType::Triangle))
+    Some(image::imageops::resize(
+        &image,
+        nw,
+        nh,
+        FilterType::Triangle,
+    ))
 }
 
 pub fn solid_pixel() -> RgbaImage {

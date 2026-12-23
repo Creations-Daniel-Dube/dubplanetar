@@ -162,8 +162,7 @@ pub fn start_generation(
         let planet_conjunctions = planet_planet_conjunctions(jd0, jd1, &site);
 
         set_status(&store, GenStatus::Loading("occultations…"));
-        let occultations =
-            occultations_from_conjunctions(&moon_conjunctions, &planet_conjunctions);
+        let occultations = occultations_from_conjunctions(&moon_conjunctions, &planet_conjunctions);
 
         set_status(&store, GenStatus::Loading("occultations Lune–étoiles…"));
         let lunar_star_occultations = lunar_star_occultations(jd0, jd1, &site);
@@ -233,10 +232,9 @@ fn lunar_eclipses(jd0: f64, jd1: f64, site: &ObserverSite) -> Vec<LunarEclipseEv
         }
         if full >= jd0 {
             if let Some(ev) = classify_lunar(full, site) {
-                if events
-                    .last()
-                    .is_none_or(|prev: &LunarEclipseEvent| (full - local_to_jd(prev.max_local)).abs() > 10.0)
-                {
+                if events.last().is_none_or(|prev: &LunarEclipseEvent| {
+                    (full - local_to_jd(prev.max_local)).abs() > 10.0
+                }) {
                     events.push(ev);
                 }
             }
@@ -793,11 +791,7 @@ fn comet_sky_side(c: &CometElements, jd: f64, _site: &ObserverSite) -> &'static 
     let geo = comet - earth;
     // Produit mixte / elongation est-ouest via produit vectoriel Z.
     let cross_z = sun.x * geo.y - sun.y * geo.x;
-    if cross_z >= 0.0 {
-        "Soir"
-    } else {
-        "Matin"
-    }
+    if cross_z >= 0.0 { "Soir" } else { "Matin" }
 }
 
 // ── Conjonctions / occultations ────────────────────────────────────────────
@@ -931,12 +925,7 @@ fn lunar_star_occultations(
     events
 }
 
-fn sample_moon_track(
-    jd0: f64,
-    jd1: f64,
-    step: f64,
-    site: &ObserverSite,
-) -> Vec<MoonSample> {
+fn sample_moon_track(jd0: f64, jd1: f64, step: f64, site: &ObserverSite) -> Vec<MoonSample> {
     let n = ((jd1 - jd0) / step).ceil() as usize;
     let mut track: Vec<MoonSample> = (0..=n)
         .into_par_iter()
@@ -968,15 +957,12 @@ fn occultations_for_star(
 
     let mut events = Vec::new();
     for jd_coarse in local_minima_jd(&samples) {
-        let Some(moon_at) = moon_track
-            .iter()
-            .min_by(|a, b| {
-                (a.jd - jd_coarse)
-                    .abs()
-                    .partial_cmp(&(b.jd - jd_coarse).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-        else {
+        let Some(moon_at) = moon_track.iter().min_by(|a, b| {
+            (a.jd - jd_coarse)
+                .abs()
+                .partial_cmp(&(b.jd - jd_coarse).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
             continue;
         };
         // Hors limbe même avec marge : pas d'occultation.
@@ -985,8 +971,7 @@ fn occultations_for_star(
             continue;
         }
 
-        let (jd_min, sep_deg) =
-            refine_moon_star_minimum(jd_coarse, coarse_step, site, star);
+        let (jd_min, sep_deg) = refine_moon_star_minimum(jd_coarse, coarse_step, site, star);
         if jd_min < jd0 || jd_min > jd1 {
             continue;
         }
@@ -1015,10 +1000,13 @@ fn occultations_for_star(
         let Some(immersion_local) = jd_to_local(jd_imm) else {
             continue;
         };
-        if events.last().is_some_and(|prev: &LunarStarOccultationEvent| {
-            (jd_imm - local_to_jd(prev.immersion_local)).abs() < 0.4
-                && prev.star_hip == star.hip
-        }) {
+        if events
+            .last()
+            .is_some_and(|prev: &LunarStarOccultationEvent| {
+                (jd_imm - local_to_jd(prev.immersion_local)).abs() < 0.4
+                    && prev.star_hip == star.hip
+            })
+        {
             continue;
         }
 
@@ -1242,12 +1230,7 @@ fn topo_sep_deg(jd: f64, site: &ObserverSite, body_a: Body, body_b: Body) -> Opt
     Some(angular_sep_deg(ra_a, dec_a, ra_b, dec_b))
 }
 
-fn topo_alts(
-    jd: f64,
-    site: &ObserverSite,
-    body_a: Body,
-    body_b: Body,
-) -> Option<(f64, f64)> {
+fn topo_alts(jd: f64, site: &ObserverSite, body_a: Body, body_b: Body) -> Option<(f64, f64)> {
     let (ra_a, dec_a, _) = topocentric_body(jd, site, body_a)?;
     let (ra_b, dec_b, _) = topocentric_body(jd, site, body_b)?;
     Some((
@@ -1347,19 +1330,14 @@ fn altitude_deg(ra: f64, dec: f64, jd: f64, site: &ObserverSite) -> f64 {
 
 fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
     let t = (jd - 2_451_545.0) / 36_525.0;
-    let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0)
-        + 0.000_387_933 * t * t
+    let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0) + 0.000_387_933 * t * t
         - t * t * t / 38_710_000.0;
-    (gmst + lon_deg).to_radians().rem_euclid(std::f64::consts::TAU)
+    (gmst + lon_deg)
+        .to_radians()
+        .rem_euclid(std::f64::consts::TAU)
 }
 
-fn apply_parallax(
-    ra: f64,
-    dec: f64,
-    dist_km: f64,
-    jd: f64,
-    site: &ObserverSite,
-) -> (f64, f64) {
+fn apply_parallax(ra: f64, dec: f64, dist_km: f64, jd: f64, site: &ObserverSite) -> (f64, f64) {
     if dist_km < EARTH_RADIUS_KM * 2.0 {
         return (ra, dec);
     }
@@ -1373,13 +1351,7 @@ fn apply_parallax(
     (ra + d_ra, dec + d_dec)
 }
 
-fn topocentric_moon(
-    ra: f64,
-    dec: f64,
-    dist_km: f64,
-    jd: f64,
-    site: &ObserverSite,
-) -> (f64, f64) {
+fn topocentric_moon(ra: f64, dec: f64, dist_km: f64, jd: f64, site: &ObserverSite) -> (f64, f64) {
     apply_parallax(ra, dec, dist_km, jd, site)
 }
 
@@ -1451,8 +1423,16 @@ mod tests {
             !events.is_empty(),
             "attendu des conjonctions Lune–planète visibles"
         );
-        assert!(events.iter().all(|e| e.sep_deg <= CONJ_SEP_STORE_MAX_DEG + 1e-6));
-        assert!(events.iter().all(|e| e.alt_a_deg >= HORIZON_DEG && e.alt_b_deg >= HORIZON_DEG));
+        assert!(
+            events
+                .iter()
+                .all(|e| e.sep_deg <= CONJ_SEP_STORE_MAX_DEG + 1e-6)
+        );
+        assert!(
+            events
+                .iter()
+                .all(|e| e.alt_a_deg >= HORIZON_DEG && e.alt_b_deg >= HORIZON_DEG)
+        );
     }
 
     #[test]
@@ -1464,8 +1444,7 @@ mod tests {
             country: "CA".into(),
             source: "test".into(),
         };
-        let sep = topo_sep_deg(2_460_500.5, &site, Body::Moon, Body::Jupiter)
-            .expect("séparation");
+        let sep = topo_sep_deg(2_460_500.5, &site, Body::Moon, Body::Jupiter).expect("séparation");
         assert!(sep.is_finite() && sep >= 0.0 && sep <= 180.0, "sep={sep}");
     }
 
@@ -1526,7 +1505,9 @@ mod tests {
             source: "test".into(),
         };
         let jd0 = ephemeris::julian_day_utc(
-            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).single().unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0)
+                .single()
+                .unwrap(),
         );
         let events = lunar_eclipses(jd0, jd0 + 365.0, &site);
         assert!(
@@ -1553,9 +1534,8 @@ mod tests {
             country: "CA".into(),
             source: "test".into(),
         };
-        let jd0 = ephemeris::julian_day_utc(
-            Utc.with_ymd_and_hms(2026, 8, 1, 0, 0, 0).single().unwrap(),
-        );
+        let jd0 =
+            ephemeris::julian_day_utc(Utc.with_ymd_and_hms(2026, 8, 1, 0, 0, 0).single().unwrap());
         let events = solar_eclipses(jd0, jd0 + 40.0, &site);
         let aug = events.iter().find(|e| {
             e.max_local.year() == 2026 && e.max_local.month() == 8 && e.max_local.day() == 12
@@ -1588,9 +1568,8 @@ mod tests {
             country: "CA".into(),
             source: "test".into(),
         };
-        let jd0 = ephemeris::julian_day_utc(
-            Utc.with_ymd_and_hms(2024, 4, 1, 0, 0, 0).single().unwrap(),
-        );
+        let jd0 =
+            ephemeris::julian_day_utc(Utc.with_ymd_and_hms(2024, 4, 1, 0, 0, 0).single().unwrap());
         let events = solar_eclipses(jd0, jd0 + 20.0, &site);
         let apr = events.iter().find(|e| {
             e.max_local.year() == 2024 && e.max_local.month() == 4 && e.max_local.day() == 8
@@ -1648,9 +1627,7 @@ mod tests {
         }
         let (first, last) = (first.expect("début totalité"), last.expect("fin totalité"));
         let dur_s = last - first;
-        eprintln!(
-            "totalité modèle: {dur_s}s (limite {umbral:.1}\", sép min {sep:.1}\")"
-        );
+        eprintln!("totalité modèle: {dur_s}s (limite {umbral:.1}\", sép min {sep:.1}\")");
         assert!(
             dur_s >= 90,
             "durée totalité trop courte: {dur_s}s (attendu ~2–3 min)"
@@ -1702,7 +1679,9 @@ mod tests {
         };
         // Après le 28 août 2026 (déjà passé si on part de déc. 2026).
         let jd0 = ephemeris::julian_day_utc(
-            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).single().unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 0)
+                .single()
+                .unwrap(),
         );
         let events = lunar_eclipses(jd0, jd0 + 365.0, &site);
         let has = |y: i32, m: u32, d: u32| {
@@ -1718,4 +1697,3 @@ mod tests {
         );
     }
 }
-

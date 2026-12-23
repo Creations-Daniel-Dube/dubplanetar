@@ -1,5 +1,5 @@
 ---
-description: Met à jour README.md et documentation/index.html après chaque version et chaque fonction terminée
+description: Met à jour README.md après chaque modification du logiciel. Le manuel illustré seulement sur demande.
 alwaysApply: true
 ---
 
@@ -8,24 +8,28 @@ alwaysApply: true
 À chaque modification du logiciel, **avant de terminer**, mettre à jour :
 
 - `README.md`
-- `documentation/index.html`
+
+`documentation/index.html`, le manuel illustré et ses captures, se mettent à jour **seulement** lorsque l'utilisateur le demande explicitement. Une modification du logiciel, un changement de version, ou une mise à jour du README ne déclenchent pas cette mise à jour.
 
 ## Numéros de version
 
-Après `python scripts/bump_version.py`, recopier la version de `Cargo.toml` partout où elle apparaît :
+Après `python scripts/bump_version.py`, recopier la version de `Cargo.toml` dans :
 
 - `README.md` : ligne `**Version X.Y.Z**`
-- `documentation/index.html` : sommaire `Manuel · version X.Y.Z` et pied de page `dubPlanetar X.Y.Z`
 
-Les trois fichiers doivent afficher la même version.
+Quand l'utilisateur demande une mise à jour du manuel, recopier aussi la version de `Cargo.toml` dans :
+
+- `documentation/index.html` : sommaire `Manuel · version X.Y.Z` et pied de page `dubPlanetar X.Y.Z`
 
 ## Nouvelles fonctions
 
-Documenter uniquement ce qui est **terminé et fonctionnel** : comportement visible, gestes, menus, limites. Adapter le sommaire, le parcours de démarrage, les tableaux et les captures du manuel si l'écran change.
+Dans le README, documenter uniquement ce qui est **terminé et fonctionnel** : comportement visible, gestes, menus, limites.
+
+Quand l'utilisateur demande une mise à jour du manuel, adapter le sommaire, le parcours de démarrage, les tableaux et les captures si l'écran a changé.
 
 Ne pas documenter un travail inachevé, un essai, ni une fonction qui ne marche pas encore.
 
-Le README reste la référence complète. Le manuel illustré en reprend le mode d'emploi.
+Le README reste la référence complète. Le manuel illustré en reprend le mode d'emploi, lorsqu'il est mis à jour.
 
 ## Exceptions
 

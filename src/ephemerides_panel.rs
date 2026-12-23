@@ -13,8 +13,8 @@ use crate::bodies::Body;
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
 use crate::ephemerides_gen::{
-    self, ConjunctionEvent, GenStatus, GenStore, LunarStarOccultationEvent, OccultationEvent,
-    CONJ_SEP_STORE_MAX_DEG,
+    self, CONJ_SEP_STORE_MAX_DEG, ConjunctionEvent, GenStatus, GenStore, LunarStarOccultationEvent,
+    OccultationEvent,
 };
 use crate::geolocation::{GeoStatus, GeoStore, ObserverSite};
 use crate::panel::Panel;
@@ -512,8 +512,7 @@ impl Panel for EphemeridesPanel {
             self.event_window.open(observation, event);
         }
         let site = self.last_geo.clone();
-        self.event_window
-            .ui(ui.ctx(), observation, site.as_ref());
+        self.event_window.ui(ui.ctx(), observation, site.as_ref());
         // Après fermeture d'un événement : figer le jour d'horloge sans recalculer les tables.
         if event_was_open && !self.event_window.is_open() {
             self.clock_day = Some(civil_day(observation.when));
@@ -697,15 +696,9 @@ fn show_conjunction_table(
                     ))
                     .color(LABEL),
                 );
-                ui.label(
-                    egui::RichText::new(format_sep_deg(ev.sep_deg)).color(LABEL),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{:.0}°", ev.alt_a_deg)).color(LABEL),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{:.0}°", ev.alt_b_deg)).color(LABEL),
-                );
+                ui.label(egui::RichText::new(format_sep_deg(ev.sep_deg)).color(LABEL));
+                ui.label(egui::RichText::new(format!("{:.0}°", ev.alt_a_deg)).color(LABEL));
+                ui.label(egui::RichText::new(format!("{:.0}°", ev.alt_b_deg)).color(LABEL));
                 ui.end_row();
             }
         });
@@ -747,15 +740,10 @@ fn show_occultation_table(
                     ))
                     .color(LABEL),
                 );
+                ui.label(egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL));
                 ui.label(
-                    egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{:.0}° / {:.0}°",
-                        ev.alt_a_deg, ev.alt_b_deg
-                    ))
-                    .color(LABEL),
+                    egui::RichText::new(format!("{:.0}° / {:.0}°", ev.alt_a_deg, ev.alt_b_deg))
+                        .color(LABEL),
                 );
                 ui.end_row();
             }
@@ -786,10 +774,18 @@ fn show_lunar_star_occultation_table(
             header_cell(ui, "Alt. Lune / étoile");
             ui.end_row();
             for ev in events {
-                let star_label = match ev.star_hip {
-                    Some(hip) => format!("HIP {hip}"),
-                    None => "—".to_string(),
-                };
+                let star_label = ev
+                    .star_hip
+                    .and_then(|hip| {
+                        crate::star_catalog::stars()
+                            .iter()
+                            .find(|s| s.hip == Some(hip))
+                            .map(|s| s.display_name())
+                    })
+                    .unwrap_or_else(|| match ev.star_hip {
+                        Some(hip) => format!("HIP {hip}"),
+                        None => "—".to_string(),
+                    });
                 if date_cell(ui, &state::format_local(ev.immersion_local)) {
                     observation.playback = state::Playback::Stopped;
                     observation.next_step = None;
@@ -808,12 +804,8 @@ fn show_lunar_star_occultation_table(
                     });
                 }
                 ui.label(egui::RichText::new(star_label).color(LABEL));
-                ui.label(
-                    egui::RichText::new(format!("{:.1}", ev.star_mag)).color(LABEL),
-                );
-                ui.label(
-                    egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL),
-                );
+                ui.label(egui::RichText::new(format!("{:.1}", ev.star_mag)).color(LABEL));
+                ui.label(egui::RichText::new(format!("{:.1}\"", ev.sep_arcsec)).color(LABEL));
                 ui.label(
                     egui::RichText::new(format!(
                         "{:.0}° / {:.0}°",

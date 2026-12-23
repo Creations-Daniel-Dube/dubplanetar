@@ -16,14 +16,16 @@ mod comet_taxonomy;
 mod comet_view_window;
 mod disk;
 mod earth_moon_gpu;
-mod gpu;
 mod earth_moon_panel;
 mod ephemerides_event_window;
 mod ephemerides_gen;
 mod ephemerides_panel;
 mod ephemeris;
 mod geolocation;
+mod gpu;
+mod halo;
 mod jgrs;
+mod moon_paint;
 mod moon_panel;
 mod panel;
 mod planet_view_window;
@@ -37,8 +39,13 @@ mod solar_system_gpu;
 mod solar_system_panel;
 mod soleil_panel;
 mod star_catalog;
+mod star_info;
+mod star_sprite;
 mod state;
 mod sun_image;
+mod telescope_optics;
+mod telescope_panel;
+mod view_keys;
 mod vision;
 
 use aurora_panel::AuroraPanel;
@@ -53,6 +60,7 @@ use solar_system_panel::SolarSystemPanel;
 use soleil_panel::SoleilPanel;
 use state::{Observation, Viewpoint};
 use std::sync::{Arc, Mutex};
+use telescope_panel::TelescopePanel;
 
 const TITLE: &str = concat!("dubPlanetar v", env!("CARGO_PKG_VERSION"));
 /// Manuel illustré publié par GitHub Pages depuis la branche `main`.
@@ -142,6 +150,7 @@ impl DubPlanetar {
                 Box::new(PlanetsPanel::default()),
                 Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
+                Box::new(TelescopePanel::new(Arc::clone(&geo))),
                 Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
                 Box::new(AuroraPanel::new(Arc::clone(&geo))),
             ],
@@ -193,11 +202,8 @@ impl DubPlanetar {
         };
 
         if let Some(image) = ready {
-            self.map_texture = Some(ctx.load_texture(
-                "observer-earth-map",
-                image,
-                egui::TextureOptions::LINEAR,
-            ));
+            self.map_texture =
+                Some(ctx.load_texture("observer-earth-map", image, egui::TextureOptions::LINEAR));
         }
     }
 
@@ -254,7 +260,7 @@ impl DubPlanetar {
 
                 ui.label(
                     egui::RichText::new(
-                        "Molette : zoom · glisser : déplacer · clic : position · ou lat / lon.",
+                        "Molette ou W/S : zoom · glisser ou A/D : déplacer · clic : position · ou lat / lon.",
                     )
                     .color(FOOTER_DIM)
                     .size(13.0),
@@ -324,6 +330,21 @@ impl DubPlanetar {
                 if response.dragged() {
                     let delta = response.drag_delta();
                     let view = map_view_uv(pan, zoom);
+                    pan -= egui::vec2(
+                        delta.x / rect.width() * view.width(),
+                        delta.y / rect.height() * view.height(),
+                    );
+                    pan = clamp_map_pan(pan, zoom);
+                }
+
+                let keys = view_keys::read_unblocked(ui);
+                if keys.any() {
+                    let factor = keys.zoom_factor() as f32;
+                    if (factor - 1.0).abs() > 0.000_001 {
+                        zoom = (zoom * factor).clamp(MAP_ZOOM_MIN, MAP_ZOOM_MAX);
+                    }
+                    let view = map_view_uv(pan, zoom);
+                    let delta = keys.pan_px_at(f64::from(zoom));
                     pan -= egui::vec2(
                         delta.x / rect.width() * view.width(),
                         delta.y / rect.height() * view.height(),
@@ -440,12 +461,7 @@ impl DubPlanetar {
             open = false;
         }
         self.location_window_open = open;
-        if open
-            && matches!(
-                self.geo.lock().ok().as_deref(),
-                Some(GeoStatus::Loading)
-            )
-        {
+        if open && matches!(self.geo.lock().ok().as_deref(), Some(GeoStatus::Loading)) {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -486,10 +502,9 @@ impl eframe::App for DubPlanetar {
             self.location_window_open = true;
         }
 
+        view_keys::set_blocked(ui.ctx(), self.location_window_open);
         self.observation.waiting_for_image = false;
-        let lock_view = self.panels[self.current].locks_shared_view();
-        if lock_view {
-            self.observation.real_vision = false;
+        if self.panels[self.current].locks_shared_view() {
             self.observation.viewpoint = Viewpoint::Earth;
         }
         let id = self.panels[self.current].id();
@@ -502,13 +517,6 @@ impl eframe::App for DubPlanetar {
             .frame(egui::Frame::central_panel(ui.style()).fill(sky))
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                ui.add_enabled_ui(!lock_view, |ui| {
-                    ui.checkbox(
-                        &mut self.observation.real_vision,
-                        "Vision réelle des objets",
-                    );
-                });
-                ui.add_space(2.0);
                 self.panels[self.current].ui(ui, &mut self.observation);
             });
 
@@ -534,10 +542,7 @@ impl eframe::App for DubPlanetar {
         self.show_location_window(ui.ctx());
         animation::tick(ui.ctx(), &mut self.observation);
 
-        if matches!(
-            self.geo.lock().ok().as_deref(),
-            Some(GeoStatus::Loading)
-        ) {
+        if matches!(self.geo.lock().ok().as_deref(), Some(GeoStatus::Loading)) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -569,6 +574,9 @@ fn menu(
     nav.heading(egui::RichText::new("Menu").color(FOOTER_TITLE).strong());
     nav.add_space(10.0);
     for (index, (id, label)) in entries.iter().enumerate() {
+        if *id == "telescope-views" {
+            continue;
+        }
         nav.push_id(id, |ui| {
             let width = ui.available_width();
             if ui
@@ -582,6 +590,29 @@ fn menu(
             }
         });
         nav.add_space(4.0);
+        if *id == "soleil" {
+            if let Some(tele) = entries
+                .iter()
+                .position(|(entry, _)| *entry == "telescope-views")
+            {
+                nav.push_id("telescope-views", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        let width = ui.available_width();
+                        if ui
+                            .add_sized(
+                                egui::vec2(width, 28.0),
+                                egui::Button::selectable(*current == tele, entries[tele].1),
+                            )
+                            .clicked()
+                        {
+                            *current = tele;
+                        }
+                    });
+                });
+                nav.add_space(4.0);
+            }
+        }
     }
 
     show_manual_button(&mut nav, manual_open_failed);
@@ -699,18 +730,11 @@ fn show_geo_footer(ui: &mut egui::Ui, geo: &GeoStore) {
             } else {
                 "Position manuelle".into()
             };
+            ui.label(egui::RichText::new(place).color(FOOTER_PLACE).size(14.0));
             ui.label(
-                egui::RichText::new(place)
-                    .color(FOOTER_PLACE)
+                egui::RichText::new(format!("{:+.4}°  {:+.4}°", site.lat_deg, site.lon_deg))
+                    .color(FOOTER_COORDS)
                     .size(14.0),
-            );
-            ui.label(
-                egui::RichText::new(format!(
-                    "{:+.4}°  {:+.4}°",
-                    site.lat_deg, site.lon_deg
-                ))
-                .color(FOOTER_COORDS)
-                .size(14.0),
             );
         }
         Some(GeoStatus::Failed(_)) => {
@@ -784,10 +808,7 @@ fn clamp_map_pan(pan: egui::Vec2, zoom: f32) -> egui::Vec2 {
 fn screen_to_map_uv(pos: egui::Pos2, rect: egui::Rect, uv: egui::Rect) -> egui::Pos2 {
     let sx = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
     let sy = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-    egui::pos2(
-        uv.left() + sx * uv.width(),
-        uv.top() + sy * uv.height(),
-    )
+    egui::pos2(uv.left() + sx * uv.width(), uv.top() + sy * uv.height())
 }
 
 fn map_uv_to_screen(map_uv: egui::Pos2, rect: egui::Rect, uv: egui::Rect) -> egui::Pos2 {
@@ -801,5 +822,8 @@ fn map_uv_to_screen(map_uv: egui::Pos2, rect: egui::Rect, uv: egui::Rect) -> egu
     } else {
         0.5
     };
-    egui::pos2(rect.left() + sx * rect.width(), rect.top() + sy * rect.height())
+    egui::pos2(
+        rect.left() + sx * rect.width(),
+        rect.top() + sy * rect.height(),
+    )
 }

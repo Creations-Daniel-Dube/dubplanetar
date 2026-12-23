@@ -16,9 +16,10 @@ use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
-use crate::satellites;
 use crate::star_catalog;
+use crate::star_sprite::{self, StarSprites};
 use crate::state::{Observation, Viewpoint};
+use crate::telescope_optics;
 use crate::vision;
 
 const HEADER_H: f32 = 118.0;
@@ -34,6 +35,7 @@ pub struct PlanetsPanel {
     requested: Option<Requested>,
     moons: Option<Body>,
     satellite_window: SatelliteWindow,
+    sprites: StarSprites,
 }
 
 impl Default for PlanetsPanel {
@@ -45,6 +47,7 @@ impl Default for PlanetsPanel {
             requested: None,
             moons: None,
             satellite_window: SatelliteWindow::new(),
+            sprites: StarSprites::new(),
         }
     }
 }
@@ -62,10 +65,6 @@ struct StoredMap {
 struct Cached {
     key: RasterKey,
     north_down: bool,
-    /// −1 : rendu détaillé. Sinon gain réel quantifié.
-    grade_q: i32,
-    /// Intensité HDR quantifiée (−1 hors réel).
-    glare_q: i32,
     north_up: RgbaImage,
     texture: egui::TextureHandle,
 }
@@ -132,6 +131,7 @@ impl Panel for PlanetsPanel {
             }
         }
 
+        self.sprites.ensure(ui.ctx());
         let painter = ui.painter().clone();
         paint_header(&painter, full, observation, scale);
         paint_rows(&painter, content);
@@ -150,9 +150,15 @@ impl Panel for PlanetsPanel {
             ),
             egui::Checkbox::new(&mut observation.show_pole_axis, "Axe du pôle"),
         );
-        viewpoint_picker(ui, observation, full.left() + 340.0, full.top() + 84.0);
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 340.0, full.top() + 86.0),
+                egui::vec2(150.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut observation.show_faint_stars, "Étoiles faibles"),
+        );
+        viewpoint_picker(ui, observation, full.left() + 500.0, full.top() + 84.0);
 
-        let real = observation.real_vision;
         let minute = (jd * 1440.0).round() as i64;
         let mut specs = Vec::new();
         for (slot, (body, app)) in slots.iter().zip(views.iter()) {
@@ -168,7 +174,6 @@ impl Panel for PlanetsPanel {
             jd,
             observation.north_down,
             observation.viewpoint,
-            real,
             observation.show_pole_axis,
         );
         if busy {
@@ -184,20 +189,67 @@ impl Panel for PlanetsPanel {
                 egui::pos2(slot.rect.left() + 2.0, slot.rect.top() + 2.0),
                 egui::pos2(slot.rect.right() - 2.0, slot.rect.top() + 4.0 + area_h),
             );
-            paint_slot_stars(&painter, sky, center, app, scale, sign);
-            if let Some(cached) = self.cache.get(body) {
-                let [w, h] = cached.texture.size();
-                let ppp_f = ui.ctx().pixels_per_point();
-                let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
-                let image_rect = egui::Rect::from_center_size(center, display);
-                let response = ui.put(
-                    image_rect,
-                    egui::Image::from_texture(&cached.texture)
-                        .fit_to_exact_size(display)
-                        .sense(egui::Sense::click()),
+            let field_stars = paint_slot_stars(
+                &painter,
+                &self.sprites,
+                sky,
+                center,
+                app,
+                scale,
+                sign,
+                observation.show_faint_stars,
+            );
+            let sky_click = ui.interact(
+                sky,
+                ui.scope_id().with(("planet-slot-stars", body.file_stem())),
+                egui::Sense::click(),
+            );
+            let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
+            let show_disk = disk_pts >= telescope_optics::DISK_VISIBLE_PTS;
+            let mut planet_clicked = false;
+            if show_disk {
+                if let Some(cached) = self.cache.get(body) {
+                    let [w, h] = cached.texture.size();
+                    let ppp_f = ui.ctx().pixels_per_point();
+                    let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
+                    let image_rect = egui::Rect::from_center_size(center, display);
+                    let response = ui.put(
+                        image_rect,
+                        egui::Image::from_texture(&cached.texture)
+                            .fit_to_exact_size(display)
+                            .sense(egui::Sense::click()),
+                    );
+                    planet_clicked = response.clicked() || response.double_clicked();
+                    let mut tip = tooltip(app);
+                    if can_open_satellites(observation.viewpoint, *body) {
+                        tip.push_str("\nDouble-clic : satellites");
+                        if response.double_clicked() {
+                            opened = Some(*body);
+                        }
+                    }
+                    response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(tip);
+                }
+            } else {
+                let [r, g, b] = body.albedo();
+                star_sprite::paint_point(
+                    &self.sprites,
+                    &painter.with_clip_rect(sky),
+                    center,
+                    vision::body_magnitude(*body, jd, app) as f32,
+                    egui::Color32::from_rgb(r, g, b),
+                    12.0,
                 );
+                let hit = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
+                let response = ui.interact(
+                    hit,
+                    ui.scope_id().with(("planet-point", body.file_stem())),
+                    egui::Sense::click(),
+                );
+                planet_clicked = response.clicked() || response.double_clicked();
                 let mut tip = tooltip(app);
-                if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
+                if can_open_satellites(observation.viewpoint, *body) {
                     tip.push_str("\nDouble-clic : satellites");
                     if response.double_clicked() {
                         opened = Some(*body);
@@ -206,6 +258,17 @@ impl Panel for PlanetsPanel {
                 response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(tip);
+            }
+            if !planet_clicked {
+                crate::star_info::handle_field_click(
+                    observation,
+                    &sky_click,
+                    &field_stars,
+                    center,
+                    sign,
+                    sign,
+                    scale,
+                );
             }
             paint_labels(&painter, slot, app);
         }
@@ -216,6 +279,7 @@ impl Panel for PlanetsPanel {
         if busy && self.cache.is_empty() {
             raster_pump::paint_busy(ui.painter(), content);
         }
+        crate::star_info::show_bubble(ui, observation);
         animation::bar(ui, observation, full);
         self.satellite_window
             .ui(ui.ctx(), observation, &mut self.moons);
@@ -231,7 +295,6 @@ impl PlanetsPanel {
         jd: f64,
         north_down: bool,
         viewpoint: Viewpoint,
-        real: bool,
         show_axis: bool,
     ) -> bool {
         let ready = self.pump.poll();
@@ -251,9 +314,7 @@ impl PlanetsPanel {
             if key.axis != show_axis {
                 continue;
             }
-            let grade = grade_of(real, body, specs, jd);
-            let mag = mag_of(real, body, specs, jd);
-            self.install(ctx, body, key, north_down, grade, mag, done.image);
+            self.install(ctx, body, key, north_down, done.image);
         }
 
         let mut missing = Vec::new();
@@ -271,27 +332,12 @@ impl PlanetsPanel {
                     0
                 },
             };
-            let grade = if real {
-                Some(vision::gain_for(*body, app, jd))
-            } else {
-                None
-            };
-            let mag = real.then(|| vision::magnitude_of(*body, app, jd));
-            let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-            let glare_q = mag
-                .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
-                .unwrap_or(-1);
             if let Some(cached) = self.cache.get_mut(body) {
                 if cached.key == key {
-                    if cached.north_down != north_down
-                        || cached.grade_q != grade_q
-                        || cached.glare_q != glare_q
-                    {
-                        let color = finish_planet(&cached.north_up, north_down, grade, *body, mag);
+                    if cached.north_down != north_down {
+                        let color = finish_planet(&cached.north_up, north_down);
                         cached.texture.set(color, egui::TextureOptions::LINEAR);
                         cached.north_down = north_down;
-                        cached.grade_q = grade_q;
-                        cached.glare_q = glare_q;
                     }
                     continue;
                 }
@@ -325,8 +371,10 @@ impl PlanetsPanel {
                     bump_path: None,
                     rings: body.ring_zones(),
                     draw_axis: show_axis,
+                    look: crate::disk::look_for(*body, jd, app.illuminated),
                     radius_px: f64::from(*radius_px),
                     max_side: 1000,
+                    split_rings: false,
                 });
             }
             self.requested = Some(Requested { token, keys });
@@ -357,21 +405,13 @@ impl PlanetsPanel {
         body: Body,
         key: RasterKey,
         north_down: bool,
-        grade: Option<f64>,
-        magnitude: Option<f64>,
         north_up: RgbaImage,
     ) {
-        let color = finish_planet(&north_up, north_down, grade, body, magnitude);
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = magnitude
-            .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
-            .unwrap_or(-1);
+        let color = finish_planet(&north_up, north_down);
         if let Some(cached) = self.cache.get_mut(&body) {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_down = north_down;
-            cached.grade_q = grade_q;
-            cached.glare_q = glare_q;
             cached.north_up = north_up;
         } else {
             let texture = ctx.load_texture(
@@ -384,8 +424,6 @@ impl PlanetsPanel {
                 Cached {
                     key,
                     north_down,
-                    grade_q,
-                    glare_q,
                     north_up,
                     texture,
                 },
@@ -394,56 +432,9 @@ impl PlanetsPanel {
     }
 }
 
-fn grade_of(
-    real: bool,
-    body: Body,
-    specs: &[(Body, Appearance, i32, &Slot)],
-    jd: f64,
-) -> Option<f64> {
-    if !real {
-        return None;
-    }
-    specs
-        .iter()
-        .find(|(candidate, _, _, _)| *candidate == body)
-        .map(|(_, app, _, _)| vision::gain_for(body, app, jd))
-}
-
-fn mag_of(
-    real: bool,
-    body: Body,
-    specs: &[(Body, Appearance, i32, &Slot)],
-    jd: f64,
-) -> Option<f64> {
-    if !real {
-        return None;
-    }
-    specs
-        .iter()
-        .find(|(candidate, _, _, _)| *candidate == body)
-        .map(|(_, app, _, _)| vision::magnitude_of(body, app, jd))
-}
-
-fn finish_planet(
-    north_up: &RgbaImage,
-    north_down: bool,
-    grade: Option<f64>,
-    body: Body,
-    magnitude: Option<f64>,
-) -> egui::ColorImage {
-    let mut color = vision::present_disk(
-        north_up,
-        north_down,
-        grade,
-        vision::cast_of(body),
-        vision::Glare::None,
-    );
-    if grade.is_some() {
-        vision::eyepiece(&mut color);
-        if let Some(mag) = magnitude {
-            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
-        }
-    }
+fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
     color
 }
 
@@ -479,6 +470,13 @@ fn body_from_id(id: u64) -> Option<Body> {
 struct Slot {
     body: Body,
     rect: egui::Rect,
+}
+
+fn can_open_satellites(viewpoint: Viewpoint, body: Body) -> bool {
+    match viewpoint {
+        Viewpoint::Earth => body != Body::Earth && body != Body::Moon,
+        _ => body == Body::Earth,
+    }
 }
 
 fn viewpoint_picker(ui: &mut egui::Ui, observation: &mut Observation, x: f32, y: f32) {
@@ -560,21 +558,33 @@ fn image_room(slot: egui::Rect) -> (f32, f32) {
 /// Fond d'étoiles du créneau, à la même échelle angulaire que les disques.
 fn paint_slot_stars(
     painter: &egui::Painter,
+    sprites: &StarSprites,
     sky: egui::Rect,
     center: egui::Pos2,
     app: &Appearance,
     scale: f64,
     sign: f32,
-) {
+    faint: bool,
+) -> Vec<star_catalog::ProjectedStar> {
     if sky.width() < 8.0 || sky.height() < 8.0 || scale <= 0.0 {
-        return;
+        return Vec::new();
     }
     let clip = painter.with_clip_rect(sky);
     clip.rect_filled(sky, 0.0, egui::Color32::BLACK);
     let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
     let los = -app.orientation.to_observer;
-    let field_stars = star_catalog::stars_in_fov_default(los, half_field);
-    star_catalog::paint_stars(&clip, center, sign, sign, scale, &field_stars, 1.0);
+    let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
+    star_sprite::paint_projected(
+        sprites,
+        &clip,
+        center,
+        sign,
+        sign,
+        scale,
+        &field_stars,
+        star_sprite::catalog_limit(faint),
+    );
+    field_stars
 }
 
 fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observation, scale: f64) {

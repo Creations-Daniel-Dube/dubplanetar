@@ -48,8 +48,6 @@ struct RasterKey {
 struct Cached {
     key: RasterKey,
     north_down: bool,
-    grade_q: i32,
-    glare_q: i32,
     north_up: RgbaImage,
     texture: egui::TextureHandle,
 }
@@ -84,11 +82,6 @@ impl PlanetViewWindow {
         let title = format!("{} vue depuis la Terre", planet.name_fr());
         let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&chrono::Utc));
         let app = ephemeris::appearance_from(planet, Viewpoint::Earth, jd);
-        let style = ctx.global_style();
-        let mut frame = egui::Frame::window(&style);
-        if observation.real_vision {
-            frame = frame.fill(egui::Color32::BLACK);
-        }
         egui::Window::new(title)
             .id(egui::Id::unique("planet-view-window"))
             .open(&mut open)
@@ -96,7 +89,6 @@ impl PlanetViewWindow {
             .min_size([360.0, 400.0])
             .resizable(true)
             .collapsible(false)
-            .frame(frame)
             .show(ctx, |ui| {
                 self.contents(ui, observation, planet, jd, &app);
             });
@@ -120,9 +112,9 @@ impl PlanetViewWindow {
             self.close_request = true;
         }
         ui.horizontal(|ui| {
-            ui.checkbox(&mut observation.real_vision, "Vision réelle des objets");
             ui.checkbox(&mut observation.north_down, "Nord vers le bas");
             ui.checkbox(&mut observation.show_pole_axis, "Axe du pôle");
+            ui.checkbox(&mut observation.show_faint_stars, "Étoiles faibles");
         });
         ui.add_space(4.0);
         ui.label(
@@ -149,7 +141,7 @@ impl PlanetViewWindow {
         if sky.width() < 40.0 || sky.height() < 40.0 {
             return;
         }
-        ui.allocate_rect(sky, egui::Sense::hover());
+        let response = ui.allocate_rect(sky, egui::Sense::click());
 
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let side = f64::from(sky.width().min(sky.height())) * 0.88;
@@ -164,7 +156,6 @@ impl PlanetViewWindow {
             radius_px,
             observation.north_down,
             observation.show_pole_axis,
-            observation.real_vision,
         );
         if busy {
             observation.waiting_for_image = true;
@@ -174,7 +165,6 @@ impl PlanetViewWindow {
                 raster_pump::paint_busy(ui.painter(), sky);
             }
         }
-
         let painter = ui.painter().with_clip_rect(sky);
         painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
         let center = sky.center();
@@ -182,8 +172,19 @@ impl PlanetViewWindow {
         let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         let half_field = star_catalog::half_field_from_rect(sky, px_per_as, 0.0, 0.0);
         let los = -app.orientation.to_observer;
-        let field_stars = star_catalog::stars_in_fov_default(los, half_field);
+        let field_stars =
+            star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars, 1.0);
+        crate::star_info::handle_field_click(
+            observation,
+            &response,
+            &field_stars,
+            center,
+            sign,
+            sign,
+            px_per_as,
+        );
+        crate::star_info::show_bubble(ui, observation);
         if let Some(cached) = &self.cache {
             let [w, h] = cached.texture.size();
             let ppp_f = ui.ctx().pixels_per_point();
@@ -208,7 +209,6 @@ impl PlanetViewWindow {
         radius_px: i32,
         north_down: bool,
         show_axis: bool,
-        real: bool,
     ) -> bool {
         for done in self.pump.poll() {
             if done.token != self.token {
@@ -220,9 +220,7 @@ impl PlanetViewWindow {
             if body_id(body) != done.id {
                 continue;
             }
-            let grade = real.then(|| vision::gain_for(body, app, jd));
-            let mag = real.then(|| vision::magnitude_of(body, app, jd));
-            self.install(ctx, pending, north_down, grade, mag, done.image);
+            self.install(ctx, pending, north_down, done.image);
             self.pending = None;
         }
 
@@ -239,28 +237,12 @@ impl PlanetViewWindow {
                 0
             },
         };
-        let grade = if real {
-            Some(vision::gain_for(body, app, jd))
-        } else {
-            None
-        };
-        let mag = real.then(|| vision::magnitude_of(body, app, jd));
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = mag
-            .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
-            .unwrap_or(-1);
-
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
-                if cached.north_down != north_down
-                    || cached.grade_q != grade_q
-                    || cached.glare_q != glare_q
-                {
-                    let color = finish_planet(&cached.north_up, north_down, grade, body, mag);
+                if cached.north_down != north_down {
+                    let color = finish_planet(&cached.north_up, north_down);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
-                    cached.grade_q = grade_q;
-                    cached.glare_q = glare_q;
                 }
                 return false;
             }
@@ -285,8 +267,10 @@ impl PlanetViewWindow {
             bump_path: None,
             rings: body.ring_zones(),
             draw_axis: show_axis,
+            look: crate::disk::look_for(body, jd, app.illuminated),
             radius_px: f64::from(radius_px),
             max_side: 1000,
+            split_rings: false,
         });
         self.pending = Some(key);
         true
@@ -312,22 +296,14 @@ impl PlanetViewWindow {
         ctx: &egui::Context,
         key: RasterKey,
         north_down: bool,
-        grade: Option<f64>,
-        magnitude: Option<f64>,
         north_up: RgbaImage,
     ) {
         let body = key.body;
-        let color = finish_planet(&north_up, north_down, grade, body, magnitude);
-        let grade_q = grade.map(vision::quantize_gain).unwrap_or(-1);
-        let glare_q = magnitude
-            .map(|m| (vision::body_glare_scale(m) * 100.0).round() as i32)
-            .unwrap_or(-1);
+        let color = finish_planet(&north_up, north_down);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_down = north_down;
-            cached.grade_q = grade_q;
-            cached.glare_q = glare_q;
             cached.north_up = north_up;
         } else {
             let texture = ctx.load_texture(
@@ -338,8 +314,6 @@ impl PlanetViewWindow {
             self.cache = Some(Cached {
                 key,
                 north_down,
-                grade_q,
-                glare_q,
                 north_up,
                 texture,
             });
@@ -347,26 +321,9 @@ impl PlanetViewWindow {
     }
 }
 
-fn finish_planet(
-    north_up: &RgbaImage,
-    north_down: bool,
-    grade: Option<f64>,
-    body: Body,
-    magnitude: Option<f64>,
-) -> egui::ColorImage {
-    let mut color = vision::present_disk(
-        north_up,
-        north_down,
-        grade,
-        vision::cast_of(body),
-        vision::Glare::None,
-    );
-    if grade.is_some() {
-        vision::eyepiece(&mut color);
-        if let Some(mag) = magnitude {
-            vision::apply_disk_glare(&mut color, vision::body_glare_scale(mag), None, None);
-        }
-    }
+fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
     color
 }
 

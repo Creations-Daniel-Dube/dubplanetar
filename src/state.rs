@@ -7,6 +7,7 @@
 use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, TimeZone, Timelike, Utc};
 
 use crate::bodies::Body;
+use crate::star_info::StarInfoBubble;
 
 /// Planète depuis laquelle on regarde. `Earth` est le réglage de départ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,14 +163,16 @@ pub struct Observation {
     pub waiting_for_image: bool,
     /// Origine des vues Planètes et Soleil. La Lune reste géocentrique.
     pub viewpoint: Viewpoint,
-    /// Luminosité d'oculaire et ciel derrière l'objet. Décoché : rendu détaillé actuel.
-    pub real_vision: bool,
     /// Trait bleu de l'axe du pôle. Décoché : aucun trait.
     pub show_pole_axis: bool,
+    /// Étoiles faibles (8 < mag ≤ 12) sur les vues à champ étroit. Coché par défaut.
+    pub show_faint_stars: bool,
     /// Demande de bascule vers un panneau (`Panel::id`) au prochain frame.
     pub pending_panel: Option<&'static str>,
     /// Étoile occultée à étiqueter sur la page Lune.
     pub labeled_star: Option<LabeledStar>,
+    /// Bulle d'info au clic sur une étoile de champ (vues 2D).
+    pub star_info: Option<StarInfoBubble>,
 }
 
 impl Observation {
@@ -183,10 +186,11 @@ impl Observation {
             next_step: None,
             waiting_for_image: false,
             viewpoint: Viewpoint::Earth,
-            real_vision: false,
             show_pole_axis: false,
+            show_faint_stars: true,
             pending_panel: None,
             labeled_star: None,
+            star_info: None,
         }
     }
 }

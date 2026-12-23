@@ -1,15 +1,15 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-22        *
 // ***************************************************
 //! Système solaire en vue 3D GPU, à la date partagée.
 //! Le Soleil est une source de lumière ; les étiquettes restent en egui.
 //! Comètes MPC (noyau + queues) filtrées autour de la date d'observation.
 
-use std::collections::HashMap;
-use std::f64::consts::FRAC_PI_2;
 #[cfg(test)]
 use image::RgbaImage;
+use std::collections::HashMap;
+use std::f64::consts::FRAC_PI_2;
 
 use crate::animation;
 use crate::bodies::{self, Body};
@@ -19,16 +19,17 @@ use crate::comet_catalog::{self, CatalogStatus, CometElements, CometStore};
 use crate::comet_ephemeris;
 use crate::comet_render;
 use crate::comet_view_window::CometViewWindow;
-use crate::ephemeris::{self, Vec3};
 #[cfg(test)]
 use crate::ephemeris::Orientation;
-use crate::solar_system_gpu::{
-    ecliptic_orientation, ortho_view_proj, CometInstance, GlobeDraw, LineStrip, SceneFrame,
-    SolarSystemGpu,
-};
+use crate::ephemeris::{self, Vec3};
 use crate::panel::Panel;
 use crate::planet_view_window::PlanetViewWindow;
+use crate::solar_system_gpu::{
+    CometInstance, GlobeDraw, LineStrip, SceneFrame, SolarSystemGpu, ecliptic_orientation,
+    ortho_view_proj,
+};
 use crate::state::{self, Observation, Playback, YEAR_MAX, YEAR_MIN};
+use crate::view_keys;
 
 const HEADER_H: f32 = 148.0;
 /// Seuil par défaut : n'afficher que les comètes avec m estimée ≤ cette valeur.
@@ -42,9 +43,10 @@ const COMET_SEARCH_LIST_CAP: usize = 200;
 const LABEL: egui::Color32 = egui::Color32::from_rgb(235, 235, 240);
 const DIM: egui::Color32 = egui::Color32::from_rgb(180, 190, 205);
 const SKY_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 220, 80);
-const ORBIT: egui::Color32 = egui::Color32::from_rgb(70, 85, 110);
-/// Plus discrète que `ORBIT`, mais encore lisible sur le fond d'étoiles.
-const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(78, 98, 120, 180);
+/// Gris de même luminosité que le cyan rgb(56, 196, 214), distinct du bleu acier des comètes.
+const ORBIT: egui::Color32 = egui::Color32::from_rgb(168, 168, 168);
+/// Bleu acier foncé : visible sur le fond d'étoiles, distinct du gris des planètes.
+const COMET_ORBIT: egui::Color32 = egui::Color32::from_rgb(46, 58, 76);
 const COMET_LABEL: egui::Color32 = egui::Color32::from_rgb(110, 155, 175);
 const COMET_BANNER: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 const COMET_BANNER_TEXT: egui::Color32 = egui::Color32::from_rgb(20, 20, 10);
@@ -56,6 +58,11 @@ const ZOOM_MIN: f64 = 0.5;
 /// Quasi illimité : à 2e5 le champ ≈ 0,00035 UA (échelle satellite / proche orbite).
 const ZOOM_MAX: f64 = 200_000.0;
 const ORBIT_SAMPLES: usize = 288;
+/// Échantillons de l'orbite lunaire sur une lunaison (même fenêtre que le suivi satellites).
+const MOON_ORBIT_SAMPLES: usize = 180;
+const MOON_ORBIT_HALF_DAYS: f64 = 13.65;
+/// Centre de la Lune, en rayons terrestres affichés sur la carte.
+const MOON_DISPLAY_DISTANCE_R: f64 = 2.0;
 /// Plus dense + anomalie vraie (voir `comet_ephemeris::sample_orbit`) → arcs moins « cassés ».
 const COMET_ORBIT_SAMPLES: usize = 720;
 const DAYS_PER_YEAR: f64 = 365.25;
@@ -132,7 +139,12 @@ pub struct SolarSystemPanel {
     /// Objet autour duquel yaw/pitch orbitent (reste fixe à l'écran si pan = 0).
     orbit_focus: OrbitFocus,
     show_orbits: bool,
+    show_comet_orbits: bool,
     show_comets: bool,
+    /// Noms du Soleil et des planètes, à côté des objets.
+    show_labels: bool,
+    /// Noms des comètes, à côté des objets assez brillants.
+    show_comet_labels: bool,
     /// Afficher aussi les périodiques (P/, nP/) — décoché = moins de trafic.
     show_periodic_comets: bool,
     /// N'afficher que les comètes avec magnitude estimée ≤ cette limite (plus petit = plus brillant).
@@ -141,6 +153,9 @@ pub struct SolarSystemPanel {
     sun_brightness: f32,
     orbits: HashMap<Body, Vec<[f64; 3]>>,
     orbits_day: Option<i64>,
+    /// Directions géocentriques unitaires, écliptique J2000. Le rayon suit le zoom.
+    moon_orbit_dirs: Vec<Vec3>,
+    moon_orbit_day: Option<i64>,
     selected: Option<Body>,
     planet_view: PlanetViewWindow,
     catalog: CometStore,
@@ -171,11 +186,15 @@ struct LineCacheKey {
     /// Minute julienne : le foyer bouge pendant l'animation, pas pendant la rotation.
     minute: i64,
     show_orbits: bool,
+    show_comet_orbits: bool,
     show_comets: bool,
     show_periodic: bool,
     mag_q: i32,
     focus: OrbitFocus,
     selected: Option<String>,
+    /// L'orbite lunaire a un rayon d'écran : elle change avec le zoom et la vue.
+    zoom_q: i64,
+    px_per_au_q: i64,
 }
 
 impl SolarSystemPanel {
@@ -188,12 +207,17 @@ impl SolarSystemPanel {
             pitch: -FRAC_PI_2,
             orbit_focus: OrbitFocus::Sun,
             show_orbits: true,
+            show_comet_orbits: true,
             show_comets: true,
+            show_labels: true,
+            show_comet_labels: true,
             show_periodic_comets: false,
             comet_mag_limit: COMET_MAG_LIMIT_DEFAULT,
             sun_brightness: SUN_BRIGHTNESS_DEFAULT,
             orbits: HashMap::new(),
             orbits_day: None,
+            moon_orbit_dirs: Vec::new(),
+            moon_orbit_day: None,
             selected: None,
             planet_view: PlanetViewWindow::new(),
             catalog,
@@ -388,25 +412,72 @@ impl Panel for SolarSystemPanel {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
 
+        let keys = view_keys::read(ui);
+        if keys.any() {
+            view_keys::apply_zoom(keys, &mut self.zoom, ZOOM_MIN, ZOOM_MAX);
+            let px_per_au = (side / FIELD_AU) * self.zoom;
+            if px_per_au > 0.0 {
+                let delta = keys.pan_px_at(self.zoom);
+                self.pan_x_au -= f64::from(delta.x) / px_per_au;
+                self.pan_y_au += f64::from(delta.y) / px_per_au;
+            }
+            self.yaw += keys.yaw_delta_at(self.zoom);
+            self.pitch = (self.pitch + keys.pitch_delta_at(self.zoom)).clamp(-FRAC_PI_2, FRAC_PI_2);
+        }
+        let px_per_au = (side / FIELD_AU) * self.zoom;
+
         ui.put(
             egui::Rect::from_min_size(
                 egui::pos2(full.left() + 16.0, full.top() + 86.0),
-                egui::vec2(168.0, 22.0),
+                egui::vec2(158.0, 22.0),
             ),
-            egui::Checkbox::new(&mut self.show_orbits, "Afficher les orbites"),
+            egui::Checkbox::new(&mut self.show_comets, "Afficher les comètes"),
         );
         ui.put(
             egui::Rect::from_min_size(
-                egui::pos2(full.left() + 196.0, full.top() + 86.0),
-                egui::vec2(168.0, 22.0),
+                egui::pos2(full.left() + 180.0, full.top() + 86.0),
+                egui::vec2(158.0, 22.0),
             ),
-            egui::Checkbox::new(&mut self.show_comets, "Afficher les comètes"),
+            egui::Checkbox::new(&mut self.show_orbits, "Orbites des planètes"),
+        );
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(full.left() + 344.0, full.top() + 86.0),
+                egui::vec2(152.0, 22.0),
+            ),
+            egui::Checkbox::new(&mut self.show_labels, "Étiquettes planètes"),
         );
         ui.add_enabled_ui(self.show_comets, |ui| {
             ui.put(
                 egui::Rect::from_min_size(
-                    egui::pos2(full.left() + 376.0, full.top() + 86.0),
-                    egui::vec2(168.0, 22.0),
+                    egui::pos2(full.left() + 502.0, full.top() + 86.0),
+                    egui::vec2(160.0, 22.0),
+                ),
+                egui::Checkbox::new(&mut self.show_comet_orbits, "Orbites des comètes"),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 668.0, full.top() + 86.0),
+                    egui::vec2(156.0, 22.0),
+                ),
+                egui::Checkbox::new(&mut self.show_comet_labels, "Étiquettes comètes"),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 830.0, full.top() + 84.0),
+                    egui::vec2(230.0, 26.0),
+                ),
+                egui::Slider::new(
+                    &mut self.comet_mag_limit,
+                    COMET_MAG_LIMIT_MIN..=COMET_MAG_LIMIT_MAX,
+                )
+                .text("Magnitude ≤")
+                .fixed_decimals(0),
+            );
+            ui.put(
+                egui::Rect::from_min_size(
+                    egui::pos2(full.left() + 16.0, full.top() + 114.0),
+                    egui::vec2(158.0, 22.0),
                 ),
                 egui::Checkbox::new(&mut self.show_periodic_comets, "Comète périodique"),
             );
@@ -427,9 +498,10 @@ impl Panel for SolarSystemPanel {
                 self.selected_comet = None;
             }
         }
+        let reset_rect = reset_zoom_rect(ui, full);
         ui.put(
             egui::Rect::from_min_size(
-                egui::pos2(full.left() + 556.0, full.top() + 84.0),
+                egui::pos2(reset_rect.left() - 12.0 - 280.0, full.top() + 84.0),
                 egui::vec2(280.0, 26.0),
             ),
             egui::Slider::new(
@@ -438,23 +510,9 @@ impl Panel for SolarSystemPanel {
             )
             .text("Luminosité Soleil"),
         );
-        ui.add_enabled_ui(self.show_comets, |ui| {
-            ui.put(
-                egui::Rect::from_min_size(
-                    egui::pos2(full.left() + 16.0, full.top() + 114.0),
-                    egui::vec2(360.0, 26.0),
-                ),
-                egui::Slider::new(
-                    &mut self.comet_mag_limit,
-                    COMET_MAG_LIMIT_MIN..=COMET_MAG_LIMIT_MAX,
-                )
-                .text("Magnitude ≤")
-                .fixed_decimals(0),
-            );
-        });
         place_reset_button(
             ui,
-            reset_zoom_rect(ui, full),
+            reset_rect,
             &mut self.zoom,
             &mut self.pan_x_au,
             &mut self.pan_y_au,
@@ -464,10 +522,12 @@ impl Panel for SolarSystemPanel {
         );
 
         self.ensure_orbits(jd, day);
+        self.ensure_moon_orbit(jd, day);
         let comet_status = self.sync_comets(jd, day, ui.ctx());
 
         let cam = Camera::from_angles(self.yaw, self.pitch);
-        let focus = self.focus_ecliptic(jd);
+        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
+        let focus = self.focus_ecliptic(jd, size_scale, px_per_au);
         let view = room.center();
         let pan_x = self.pan_x_au;
         let pan_y = self.pan_y_au;
@@ -485,12 +545,11 @@ impl Panel for SolarSystemPanel {
         let look_eq = ephemeris::ecliptic_to_equatorial(cam.look);
         let mag_limit = f64::from(self.comet_mag_limit);
         let ppp = ui.ctx().pixels_per_point();
-        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
         let (sun_core_px, sun_halo_px) = sun_screen_px(self.sun_brightness, px_per_au, ppp);
         let sun_halo_pt = sun_halo_px / ppp.max(0.5);
         let rel = |p: Vec3| p - focus;
 
-        let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 1);
+        let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 2);
         let (sx, sy, sz) = cam.project_about(Vec3::new(0.0, 0.0, 0.0), focus);
         markers.push(Marker {
             body: None,
@@ -509,19 +568,30 @@ impl Panel for SolarSystemPanel {
                 radius: r,
             });
         }
+        let earth_r_au = earth_display_radius_au(size_scale, px_per_au);
+        let moon_pos = moon_display_pos(jd, earth_r_au);
+        {
+            let (x, y, z) = cam.project_about(moon_pos, focus);
+            markers.push(Marker {
+                body: Some(Body::Moon),
+                screen: to_screen(x, y),
+                depth: z,
+                radius: moon_visual_radius_px(size_scale),
+            });
+        }
 
         let line_key = LineCacheKey {
             day,
             minute: (jd * 1440.0).round() as i64,
             show_orbits: self.show_orbits,
+            show_comet_orbits: self.show_comet_orbits,
             show_comets: self.show_comets,
             show_periodic: self.show_periodic_comets,
             mag_q: (self.comet_mag_limit * 10.0).round() as i32,
             focus: self.orbit_focus.clone(),
-            selected: self
-                .selected_comet
-                .as_ref()
-                .map(|c| c.designation.clone()),
+            selected: self.selected_comet.as_ref().map(|c| c.designation.clone()),
+            zoom_q: (self.zoom * 1_000.0).round() as i64,
+            px_per_au_q: (px_per_au * 1_000.0).round() as i64,
         };
         if self.line_key.as_ref() != Some(&line_key) {
             let mut lines = Vec::new();
@@ -538,21 +608,34 @@ impl Panel for SolarSystemPanel {
                         });
                     }
                 }
-                if self.show_comets {
-                    for comet in &self.visible_comets {
-                        if !self.comet_drawn(comet, jd, mag_limit) {
-                            continue;
-                        }
-                        if let Some(pts) = self.comet_orbits.get(&comet.designation) {
-                            lines.push(LineStrip {
-                                points: pts
-                                    .iter()
-                                    .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
-                                    .collect(),
-                                color: line_color(COMET_ORBIT),
-                                close: false,
-                            });
-                        }
+                if !self.moon_orbit_dirs.is_empty() {
+                    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+                    let orbit_r = MOON_DISPLAY_DISTANCE_R * earth_r_au;
+                    lines.push(LineStrip {
+                        points: self
+                            .moon_orbit_dirs
+                            .iter()
+                            .map(|dir| rel(earth + *dir * orbit_r))
+                            .collect(),
+                        color: line_color(ORBIT),
+                        close: true,
+                    });
+                }
+            }
+            if self.show_comet_orbits && self.show_comets {
+                for comet in &self.visible_comets {
+                    if !self.comet_drawn(comet, jd, mag_limit) {
+                        continue;
+                    }
+                    if let Some(pts) = self.comet_orbits.get(&comet.designation) {
+                        lines.push(LineStrip {
+                            points: pts
+                                .iter()
+                                .map(|p| rel(Vec3::new(p[0], p[1], p[2])))
+                                .collect(),
+                            color: line_color(COMET_ORBIT),
+                            close: false,
+                        });
                     }
                 }
             }
@@ -567,9 +650,8 @@ impl Panel for SolarSystemPanel {
             let display_r = planet_visual_radius_px(body, size_scale);
             let extent = bodies::outer_radius(body.ring_zones()).max(1.0) as f32;
             let globe_r_px = display_r / extent;
-            let orientation = ecliptic_orientation(ephemeris::map_disc_orientation(
-                body, jd, pos, cam.look,
-            ));
+            let orientation =
+                ecliptic_orientation(ephemeris::map_disc_orientation(body, jd, pos, cam.look));
             let albedo = body.albedo();
             globes.push(GlobeDraw {
                 body,
@@ -585,10 +667,35 @@ impl Panel for SolarSystemPanel {
                 ],
             });
         }
+        {
+            let display_r = moon_visual_radius_px(size_scale);
+            let orientation = ecliptic_orientation(ephemeris::map_disc_orientation(
+                Body::Moon,
+                jd,
+                moon_pos,
+                cam.look,
+            ));
+            let albedo = Body::Moon.albedo();
+            globes.push(GlobeDraw {
+                body: Body::Moon,
+                center: rel(moon_pos),
+                radius_au: (display_r / px_per_au as f32).max(1.0e-6),
+                orientation,
+                to_sun: (-moon_pos).normalized(),
+                lon_offset: Body::Moon.texture_lon_offset() as f32,
+                albedo: [
+                    f32::from(albedo[0]) / 255.0,
+                    f32::from(albedo[1]) / 255.0,
+                    f32::from(albedo[2]) / 255.0,
+                ],
+            });
+        }
 
         let mut comets = Vec::new();
         let mut faint = Vec::new();
         let mut comet_markers: Vec<CometMarker> = Vec::new();
+        // Dessinées après l'image GPU, sinon la carte les recouvre.
+        let mut comet_labels: Vec<(egui::Pos2, f32, String)> = Vec::new();
         if self.show_comets {
             for comet in &self.visible_comets {
                 if !self.comet_drawn(comet, jd, mag_limit) {
@@ -601,15 +708,11 @@ impl Panel for SolarSystemPanel {
                 let style = comet_render::style_from_magnitude(mag, size_scale);
                 let dir = comet_render::anti_sun_cam(pos, cam.right, cam.up);
                 let to_sun = (-pos).normalized();
-                let sun_dir = [
-                    to_sun.dot(cam.right) as f32,
-                    to_sun.dot(cam.up) as f32,
-                ];
+                let sun_dir = [to_sun.dot(cam.right) as f32, to_sun.dot(cam.up) as f32];
                 let mag_v = mag.unwrap_or(12.0);
                 let luminous = mag_v <= COMET_LUMINOUS_MAG;
                 if luminous
-                    && let (Some(tier), Some((tx, ty))) =
-                        (comet_render::sprite_tier_of(style), dir)
+                    && let (Some(tier), Some((tx, ty))) = (comet_render::sprite_tier_of(style), dir)
                 {
                     let (width, height) = comet_render::billboard_size_px(style);
                     let layer = (tier * comet_render::N_VARIANTS
@@ -638,14 +741,8 @@ impl Panel for SolarSystemPanel {
                     let p = rel(pos);
                     faint.push((p, r * ppp, [0.78, 0.92, 0.86, fade]));
                 }
-                if style.show_label {
-                    clip.text(
-                        screen + egui::vec2(style.size_px * 0.6 + 4.0, -4.0),
-                        egui::Align2::LEFT_CENTER,
-                        comet.label(),
-                        egui::FontId::proportional(11.0),
-                        COMET_LABEL,
-                    );
+                if self.show_comet_labels && style.show_label && mag.is_some() {
+                    comet_labels.push((screen, style.hit_radius, comet.label().to_owned()));
                 }
                 comet_markers.push(CometMarker {
                     designation: comet.designation.clone(),
@@ -722,22 +819,35 @@ impl Panel for SolarSystemPanel {
                 egui::Color32::from_rgb(255, 196, 64),
             );
         }
-        for m in &markers {
-            if let Some(body) = m.body {
+        if self.show_labels {
+            for m in &markers {
+                if let Some(body) = m.body {
+                    clip.text(
+                        m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                        egui::Align2::LEFT_CENTER,
+                        body.name_fr(),
+                        egui::FontId::proportional(12.0),
+                        LABEL,
+                    );
+                } else {
+                    clip.text(
+                        m.screen + egui::vec2(sun_halo_pt * 0.45 + 4.0, -6.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Soleil",
+                        egui::FontId::proportional(13.0),
+                        LABEL,
+                    );
+                }
+            }
+        }
+        if self.show_comet_labels {
+            for (screen, radius, name) in &comet_labels {
                 clip.text(
-                    m.screen + egui::vec2(m.radius + 4.0, -4.0),
+                    *screen + egui::vec2(*radius + 4.0, -4.0),
                     egui::Align2::LEFT_CENTER,
-                    body.name_fr(),
-                    egui::FontId::proportional(12.0),
-                    LABEL,
-                );
-            } else {
-                clip.text(
-                    m.screen + egui::vec2(sun_halo_pt * 0.45 + 4.0, -6.0),
-                    egui::Align2::LEFT_CENTER,
-                    "Soleil",
-                    egui::FontId::proportional(13.0),
-                    LABEL,
+                    name,
+                    egui::FontId::proportional(11.0),
+                    COMET_LABEL,
                 );
             }
         }
@@ -861,7 +971,11 @@ impl SolarSystemPanel {
 
         match self.comet_search_sort {
             CometSearchSort::Name => {
-                entries.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.designation.cmp(&b.designation)));
+                entries.sort_by(|a, b| {
+                    a.label
+                        .cmp(&b.label)
+                        .then_with(|| a.designation.cmp(&b.designation))
+                });
             }
             CometSearchSort::Perihelion => {
                 entries.sort_by(|a, b| {
@@ -996,9 +1110,12 @@ impl SolarSystemPanel {
         }
     }
 
-    fn focus_ecliptic(&self, jd: f64) -> Vec3 {
+    fn focus_ecliptic(&self, jd: f64, size_scale: f64, px_per_au: f64) -> Vec3 {
         match &self.orbit_focus {
             OrbitFocus::Sun => Vec3::new(0.0, 0.0, 0.0),
+            OrbitFocus::Body(Body::Moon) => {
+                moon_display_pos(jd, earth_display_radius_au(size_scale, px_per_au))
+            }
             OrbitFocus::Body(body) => ephemeris::heliocentric_ecliptic(*body, jd),
             OrbitFocus::Comet(desig) => {
                 if let Some(c) = self
@@ -1128,6 +1245,15 @@ impl SolarSystemPanel {
             self.orbits.insert(body, sample_orbit(body, jd));
         }
         self.orbits_day = Some(day);
+    }
+
+    fn ensure_moon_orbit(&mut self, jd: f64, day: i64) {
+        if self.moon_orbit_day == Some(day) && self.moon_orbit_dirs.len() == MOON_ORBIT_SAMPLES {
+            return;
+        }
+        self.moon_orbit_dirs = sample_moon_orbit_dirs(jd);
+        self.moon_orbit_day = Some(day);
+        self.line_key = None;
     }
 }
 
@@ -1444,6 +1570,11 @@ fn box_blur_mono(buf: &mut [f32], w: usize, h: usize, radius: i32) {
 fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
     // Telluriques : vrai ratio entre elles (réf. Terre), réduites vs Jupiter
     // pour le cadrage d'ouverture. Géantes : bases figées (carte non linéaire).
+    // La Lune suit le rayon terrestre déjà affiché, pour garder le ratio même
+    // quand la Terre touche un plancher ou un plafond de pixels.
+    if body == Body::Moon {
+        return moon_visual_radius_px(size_scale);
+    }
     const EARTH_BASE_PX: f32 = 5.0;
     let base = match body {
         Body::Mercury | Body::Venus | Body::Earth | Body::Mars => {
@@ -1455,7 +1586,7 @@ fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
         Body::Saturn => 16.0,
         Body::Uranus => 12.0,
         Body::Neptune => 11.5,
-        Body::Moon => 6.0,
+        Body::Moon => unreachable!("rayon lunaire traité plus haut"),
     };
     // Plancher bas : un clamp à 5 px écrasait Mercure/Mars au zoom initial.
     let globe = (base * size_scale as f32).clamp(1.5, 400.0);
@@ -1465,6 +1596,40 @@ fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
     (globe * extent).clamp(1.5, (DISC_RASTER_MAX as f32) * 0.5)
 }
 
+fn moon_radius_ratio() -> f64 {
+    Body::Moon.radii_km().0 / Body::Earth.radii_km().0
+}
+
+fn moon_visual_radius_px(size_scale: f64) -> f32 {
+    planet_visual_radius_px(Body::Earth, size_scale) * moon_radius_ratio() as f32
+}
+
+fn earth_display_radius_au(size_scale: f64, px_per_au: f64) -> f64 {
+    f64::from(planet_visual_radius_px(Body::Earth, size_scale)) / px_per_au.max(1.0e-12)
+}
+
+/// Direction géocentrique de la Lune, écliptique J2000.
+fn moon_geocentric_ecliptic(jd: f64) -> Vec3 {
+    ephemeris::equatorial_to_ecliptic(ephemeris::moon_geocentric_j2000(jd))
+}
+
+/// Position affichée : direction réelle, centre à `2 R` du centre de la Terre.
+fn moon_display_pos(jd: f64, earth_radius_au: f64) -> Vec3 {
+    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+    let dir = moon_geocentric_ecliptic(jd).normalized();
+    earth + dir * (MOON_DISPLAY_DISTANCE_R * earth_radius_au)
+}
+
+fn sample_moon_orbit_dirs(jd: f64) -> Vec<Vec3> {
+    (0..MOON_ORBIT_SAMPLES)
+        .map(|i| {
+            let t = jd - MOON_ORBIT_HALF_DAYS
+                + (2.0 * MOON_ORBIT_HALF_DAYS) * (i as f64) / (MOON_ORBIT_SAMPLES as f64);
+            moon_geocentric_ecliptic(t).normalized()
+        })
+        .collect()
+}
+
 fn hit_sun(pointer: egui::Pos2, markers: &[Marker]) -> bool {
     markers
         .iter()
@@ -1472,6 +1637,13 @@ fn hit_sun(pointer: egui::Pos2, markers: &[Marker]) -> bool {
 }
 
 fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
+    // Au zoom d'ouverture, la zone de clic de la Lune recouvre la Terre.
+    // Le disque terrestre garde la priorité.
+    if let Some(earth) = markers.iter().find(|m| m.body == Some(Body::Earth))
+        && pointer.distance(earth.screen) <= earth.radius
+    {
+        return Some(Body::Earth);
+    }
     let mut best: Option<(Body, f32, f64)> = None;
     for m in markers {
         let Some(body) = m.body else {
@@ -1684,7 +1856,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 12.0),
         egui::Align2::LEFT_TOP,
-        "Système Solaire",
+        "Système Solaire (pas à l'échelle)",
         egui::FontId::proportional(22.0),
         SKY_GREEN,
     );
@@ -1698,7 +1870,7 @@ fn paint_header(painter: &egui::Painter, full: egui::Rect, observation: &Observa
     painter.text(
         egui::pos2(full.left() + 16.0, full.top() + 64.0),
         egui::Align2::LEFT_TOP,
-        "Vue 3D. Molette = zoom · Droit = rotation (autour de la sélection) · Gauche = pan · Clic = centrer / détail · Reset = Soleil.",
+        "Vue 3D. Molette ou W/S = zoom · Droit ou Q/E/R/F = rotation (autour de la sélection) · Gauche ou A/D = pan · Clic = centrer / détail · Reset = Soleil.",
         egui::FontId::proportional(14.0),
         DIM,
     );
@@ -1851,8 +2023,14 @@ mod tests {
     fn far_sun_stays_inside_inner_orbits() {
         // Vue large : le Soleil reste une étoile brillante, pas un disque géant.
         let (far_core, far_halo) = sun_screen_px(1.3, 10.0, 1.0);
-        assert!(far_core >= 1.2 && far_core <= 2.2, "noyau d'étoile : {far_core}");
-        assert!(far_halo >= 14.0 && far_halo <= 22.0, "halo étoile : {far_halo}");
+        assert!(
+            far_core >= 1.2 && far_core <= 2.2,
+            "noyau d'étoile : {far_core}"
+        );
+        assert!(
+            far_halo >= 14.0 && far_halo <= 22.0,
+            "halo étoile : {far_halo}"
+        );
         // Orbites intérieures lisibles : le halo reste dans l'orbite terrestre.
         let (_mid_core, mid_halo) = sun_screen_px(1.3, 90.0, 1.0);
         assert!(mid_halo < 90.0 * SUN_HALO_MAX_AU + 0.01, "halo {mid_halo}");
@@ -1876,17 +2054,69 @@ mod tests {
     }
 
     #[test]
-    fn comet_orbits_stay_readable_under_planet_orbits() {
+    fn comet_orbits_stay_visible_and_distinct_from_planet_orbits() {
         let planet = line_color(ORBIT);
         let comet = line_color(COMET_ORBIT);
         let luma = |c: [f32; 4]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3];
-        let planet_luma = luma(planet);
-        let comet_luma = luma(comet);
-        assert!(comet[3] > 0.65, "orbite de comète trop transparente : {}", comet[3]);
-        assert!(comet_luma > 0.22, "orbite de comète trop sombre : {comet_luma}");
         assert!(
-            comet_luma < planet_luma * 0.88,
-            "orbite de comète trop proche de l'orbite planète : {comet_luma} / {planet_luma}"
+            comet[3] > 0.9,
+            "orbite de comète trop transparente : {}",
+            comet[3]
+        );
+        assert!(
+            luma(comet) > 0.16,
+            "orbite de comète trop sombre : {}",
+            luma(comet)
+        );
+        assert!(
+            (planet[0] - planet[1]).abs() < 0.01 && (planet[1] - planet[2]).abs() < 0.01,
+            "orbite planète pas grise"
+        );
+        assert!(
+            (luma(planet) - 0.657).abs() < 0.01,
+            "orbite planète pas à la luminosité du cyan : {}",
+            luma(planet)
+        );
+        assert!(
+            luma(comet) < luma(planet) * 0.55,
+            "orbite de comète pas assez foncée : {} / {}",
+            luma(comet),
+            luma(planet)
+        );
+    }
+
+    #[test]
+    fn moon_display_matches_earth_scale_and_two_radii() {
+        let size_scale = 1.0;
+        let earth_r = planet_visual_radius_px(Body::Earth, size_scale);
+        let moon_r = moon_visual_radius_px(size_scale);
+        let ratio = moon_radius_ratio();
+        assert!(
+            (f64::from(moon_r) / f64::from(earth_r) - ratio).abs() < 1.0e-5,
+            "rayon Lune {moon_r} / Terre {earth_r}, ratio attendu {ratio}"
+        );
+
+        // Plancher de la Terre : le ratio lunaire reste celui des rayons réels.
+        let tiny = planet_visual_radius_px(Body::Earth, 0.01);
+        let moon_tiny = moon_visual_radius_px(0.01);
+        assert!((f64::from(moon_tiny) / f64::from(tiny) - ratio).abs() < 1.0e-5);
+
+        let px_per_au = 12.0;
+        let earth_r_au = earth_display_radius_au(size_scale, px_per_au);
+        let jd = 2_460_000.5;
+        let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+        let moon = moon_display_pos(jd, earth_r_au);
+        let dist = (moon - earth).length();
+        assert!(
+            (dist - MOON_DISPLAY_DISTANCE_R * earth_r_au).abs() < 1.0e-12,
+            "distance {dist}, attendu {}",
+            MOON_DISPLAY_DISTANCE_R * earth_r_au
+        );
+        let dir = moon_geocentric_ecliptic(jd).normalized();
+        let placed = (moon - earth).normalized();
+        assert!(
+            (placed - dir).length() < 1.0e-9,
+            "la Lune n'est pas dans la direction géocentrique réelle"
         );
     }
 }

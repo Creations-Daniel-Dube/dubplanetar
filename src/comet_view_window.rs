@@ -79,133 +79,133 @@ impl CometViewWindow {
             window = window.current_pos(p);
         }
         window.show(ctx, |ui| {
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.close_request = true;
-                }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}   ·   heure locale",
-                        state::format_local(observation.when)
-                    ))
-                    .color(LABEL)
-                    .size(15.0),
-                );
-                ui.label(
-                    egui::RichText::new("Échap ferme la fenêtre.")
-                        .color(DIM)
-                        .size(13.0),
-                );
-                ui.add_space(6.0);
-
-                ui.label(
-                    egui::RichText::new(format!("Désignation : {}", comet.designation))
-                        .color(DIM)
-                        .size(13.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Périhélie q = {:.4} UA   ·   e = {:.5}",
-                        comet.q_au, comet.e
-                    ))
-                    .color(LABEL)
-                    .size(14.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "i = {:.2}°   ·   Ω = {:.2}°   ·   ω = {:.2}°",
-                        comet.incl_deg, comet.node_deg, comet.peri_deg
-                    ))
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close_request = true;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}   ·   heure locale",
+                    state::format_local(observation.when)
+                ))
+                .color(LABEL)
+                .size(15.0),
+            );
+            ui.label(
+                egui::RichText::new("Échap ferme la fenêtre.")
                     .color(DIM)
                     .size(13.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Passage au périhélie : {}",
-                        format_jd_date(comet.tp_jd)
-                    ))
-                    .color(ACCENT)
-                    .size(13.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "r = {:.3} UA (Soleil)   ·   Δ = {:.3} UA (Terre)   ·   H = {:.1}, n = {:.1}",
-                        r_au, delta_au, comet.h_mag, comet.slope
-                    ))
-                    .color(LABEL)
-                    .size(13.0),
-                );
-                ui.label(
-                    egui::RichText::new(match mag {
-                        Some(m) => format!(
-                            "Magnitude estimée : {m:.1}   ·   m ≈ H + 5 log Δ + 2.5 n log r"
-                        ),
-                        None => "Magnitude estimée : indisponible".to_owned(),
-                    })
-                    .color(ACCENT)
-                    .size(14.0),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Prévision indicative : l'éclat réel d'une comète varie fortement.",
-                    )
-                    .color(DIM)
-                    .size(12.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Position écliptique J2000 : ({:.3}, {:.3}, {:.3}) UA",
-                        pos.x, pos.y, pos.z
-                    ))
-                    .color(DIM)
-                    .size(12.0),
-                );
-                ui.add_space(8.0);
+            );
+            ui.add_space(6.0);
 
-                let sky = ui.available_rect_before_wrap();
-                if sky.width() < 40.0 || sky.height() < 40.0 {
-                    return;
-                }
-                ui.allocate_rect(sky, egui::Sense::hover());
-                let painter = ui.painter().with_clip_rect(sky);
-                painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
-
-                let minute = (jd * 1440.0).round() as i64;
-                // Texture large (silhouette de comète), calée sur la largeur dispo.
-                let tex_w = (sky.width() * 0.92).round().clamp(160.0, 520.0) as usize;
-                let need_new = match &self.texture {
-                    Some((id, m, tex)) => {
-                        id != &comet.designation || *m != minute || tex.size()[0] != tex_w
+            ui.label(
+                egui::RichText::new(format!("Désignation : {}", comet.designation))
+                    .color(DIM)
+                    .size(13.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Périhélie q = {:.4} UA   ·   e = {:.5}",
+                    comet.q_au, comet.e
+                ))
+                .color(LABEL)
+                .size(14.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "i = {:.2}°   ·   Ω = {:.2}°   ·   ω = {:.2}°",
+                    comet.incl_deg, comet.node_deg, comet.peri_deg
+                ))
+                .color(DIM)
+                .size(13.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Passage au périhélie : {}",
+                    format_jd_date(comet.tp_jd)
+                ))
+                .color(ACCENT)
+                .size(13.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "r = {:.3} UA (Soleil)   ·   Δ = {:.3} UA (Terre)   ·   H = {:.1}, n = {:.1}",
+                    r_au, delta_au, comet.h_mag, comet.slope
+                ))
+                .color(LABEL)
+                .size(13.0),
+            );
+            ui.label(
+                egui::RichText::new(match mag {
+                    Some(m) => {
+                        format!("Magnitude estimée : {m:.1}   ·   m ≈ H + 5 log Δ + 2.5 n log r")
                     }
-                    None => true,
+                    None => "Magnitude estimée : indisponible".to_owned(),
+                })
+                .color(ACCENT)
+                .size(14.0),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Prévision indicative : l'éclat réel d'une comète varie fortement.",
+                )
+                .color(DIM)
+                .size(12.0),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Position écliptique J2000 : ({:.3}, {:.3}, {:.3}) UA",
+                    pos.x, pos.y, pos.z
+                ))
+                .color(DIM)
+                .size(12.0),
+            );
+            ui.add_space(8.0);
+
+            let sky = ui.available_rect_before_wrap();
+            if sky.width() < 40.0 || sky.height() < 40.0 {
+                return;
+            }
+            ui.allocate_rect(sky, egui::Sense::hover());
+            let painter = ui.painter().with_clip_rect(sky);
+            painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
+
+            let minute = (jd * 1440.0).round() as i64;
+            // Texture large (silhouette de comète), calée sur la largeur dispo.
+            let tex_w = (sky.width() * 0.92).round().clamp(160.0, 520.0) as usize;
+            let need_new = match &self.texture {
+                Some((id, m, tex)) => {
+                    id != &comet.designation || *m != minute || tex.size()[0] != tex_w
+                }
+                None => true,
+            };
+            if need_new {
+                let image = comet_render::sprite_image(tex_w, &comet.designation, mag, r_au);
+                let tex = ctx.load_texture(
+                    format!("comet-detail-{}", comet.designation),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.texture = Some((comet.designation.clone(), minute, tex));
+            }
+            if let Some((_, _, tex)) = &self.texture {
+                let [w, h] = tex.size();
+                let aspect = (w as f32 / h as f32).max(1.0);
+                let max_w = sky.width() * 0.92;
+                let max_h = sky.height() * 0.72;
+                let (dw, dh) = if max_w / aspect <= max_h {
+                    (max_w, max_w / aspect)
+                } else {
+                    (max_h * aspect, max_h)
                 };
-                if need_new {
-                    let image = comet_render::sprite_image(tex_w, &comet.designation, mag, r_au);
-                    let tex = ctx.load_texture(
-                        format!("comet-detail-{}", comet.designation),
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.texture = Some((comet.designation.clone(), minute, tex));
-                }
-                if let Some((_, _, tex)) = &self.texture {
-                    let [w, h] = tex.size();
-                    let aspect = (w as f32 / h as f32).max(1.0);
-                    let max_w = sky.width() * 0.92;
-                    let max_h = sky.height() * 0.72;
-                    let (dw, dh) = if max_w / aspect <= max_h {
-                        (max_w, max_w / aspect)
-                    } else {
-                        (max_h * aspect, max_h)
-                    };
-                    let rect = egui::Rect::from_center_size(sky.center(), egui::vec2(dw, dh));
-                    painter.image(
-                        tex.id(),
-                        rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
-                    );
-                }
-            });
+                let rect = egui::Rect::from_center_size(sky.center(), egui::vec2(dw, dh));
+                painter.image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        });
 
         if !open || self.close_request {
             *selected = None;

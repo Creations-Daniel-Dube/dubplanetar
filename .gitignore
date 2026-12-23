@@ -3,4 +3,6 @@
 /data/hyg_v42.csv.gz
 /data/hyg_v42.csv
 /data/hyg_page.html
+/data/hyg_raw/
 /data/_*.py
+/data/faint_raw/

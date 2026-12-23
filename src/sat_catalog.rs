@@ -451,7 +451,14 @@ impl SatStore {
     }
 }
 
-fn slot_view(slot: &Slot) -> (Arc<Vec<SatRecord>>, Option<String>, Option<SystemTime>, bool) {
+fn slot_view(
+    slot: &Slot,
+) -> (
+    Arc<Vec<SatRecord>>,
+    Option<String>,
+    Option<SystemTime>,
+    bool,
+) {
     match slot {
         Slot::Empty => (Arc::new(Vec::new()), None, None, false),
         Slot::Ready(data) => (
@@ -476,7 +483,9 @@ fn slot_view(slot: &Slot) -> (Arc<Vec<SatRecord>>, Option<String>, Option<System
 }
 
 fn file_age(at: SystemTime) -> Duration {
-    SystemTime::now().duration_since(at).unwrap_or(Duration::ZERO)
+    SystemTime::now()
+        .duration_since(at)
+        .unwrap_or(Duration::ZERO)
 }
 
 pub fn format_count(n: usize) -> String {
@@ -627,8 +636,7 @@ struct GpRow {
 }
 
 pub fn parse_omm_json(bytes: &[u8]) -> Result<Vec<SatRecord>, String> {
-    let rows: Vec<GpRow> =
-        serde_json::from_slice(bytes).map_err(|err| format!("JSON : {err}"))?;
+    let rows: Vec<GpRow> = serde_json::from_slice(bytes).map_err(|err| format!("JSON : {err}"))?;
     if rows.is_empty() {
         return Err("catalogue vide".into());
     }
@@ -821,15 +829,9 @@ mod tests {
             omm("ISS (ZARYA)", 25_544, 80.0, "PAY", "LARGE"),
         );
         let records = parse_omm_json(json.as_bytes()).expect("parse");
-        let starlink = records
-            .iter()
-            .find(|rec| rec.norad_id() == 44_735)
-            .unwrap();
+        let starlink = records.iter().find(|rec| rec.norad_id() == 44_735).unwrap();
         assert_eq!(starlink.constellation, Some(Constellation::Starlink));
-        let gps = records
-            .iter()
-            .find(|rec| rec.norad_id() == 48_852)
-            .unwrap();
+        let gps = records.iter().find(|rec| rec.norad_id() == 48_852).unwrap();
         assert_eq!(gps.constellation, Some(Constellation::Gps));
         let mode = ViewMode::Constellation(Constellation::Starlink);
         let selection = select_refs(&records, &[], mode, 10, &[]);

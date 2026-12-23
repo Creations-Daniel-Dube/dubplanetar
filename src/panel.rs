@@ -9,7 +9,7 @@ use crate::state::Observation;
 pub trait Panel {
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
-    /// Vrai quand le panneau impose Terre et interdit la vision réelle.
+    /// Vrai quand le panneau impose la Terre comme point de vue.
     fn locks_shared_view(&self) -> bool {
         false
     }

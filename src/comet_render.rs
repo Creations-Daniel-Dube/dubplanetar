@@ -585,7 +585,8 @@ pub fn style_from_magnitude(mag: Option<f64>, size_scale: f64) -> MagStyle {
         alpha,
         glow,
         tail,
-        show_label: true,
+        // Nom sur la carte si la magnitude estimée est inférieure ou égale à 7.
+        show_label: mag <= 7.0,
         hit_radius: if tail >= 0.05 {
             head_diam * 0.65 + 6.0
         } else {
@@ -1414,17 +1415,22 @@ mod tests {
         assert!((bright.size_px - REF_MARKER_PX).abs() < 0.5);
         assert!(bright.tail > 0.7);
         assert!(bright.show_label);
+        assert!(style_from_magnitude(Some(3.9), 1.0).show_label);
+        assert!(style_from_magnitude(Some(4.0), 1.0).show_label);
+        assert!(style_from_magnitude(Some(7.0), 1.0).show_label);
+        assert!(!style_from_magnitude(Some(7.1), 1.0).show_label);
+        assert!(mid.show_label);
         assert!(mid.size_px < bright.size_px);
         assert!(faint.size_px >= MIN_MARKER_PX);
         assert!(faint.tail < 0.05);
-        assert!(faint.show_label);
+        assert!(!faint.show_label);
         assert!(ghost.size_px >= MIN_MARKER_PX);
         assert!(ghost.glow >= 0.08);
         assert!(ghost.glow < bright.glow);
         assert!(mid.glow < bright.glow);
         assert!(faint.glow < mid.glow);
         assert!(bright.glow > 0.8);
-        assert!(ghost.show_label);
+        assert!(!ghost.show_label);
         let zoomed = style_from_magnitude(Some(-0.9), 16.0);
         assert!(
             zoomed.size_px > bright.size_px * 4.0,

@@ -49,19 +49,36 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "level",
+        nargs="?",
         choices=("patch", "minor", "major"),
         help="patch = Z+1, minor = Y+1, major = X+1",
     )
+    parser.add_argument(
+        "--set",
+        dest="set_version",
+        help="écrit exactement la version X.Y.Z demandée",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if bool(args.level) == bool(args.set_version):
+        raise SystemExit("Indiquer un niveau (patch, minor, major) ou --set X.Y.Z.")
 
     toml_text = CARGO_TOML.read_text(encoding="utf-8")
     major, minor, patch, old_line = parse_version(toml_text)
-    new_major, new_minor, new_patch = bump(args.level, major, minor, patch)
+    if args.set_version:
+        set_match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", args.set_version)
+        if not set_match:
+            raise SystemExit('Version attendue : X.Y.Z, sans zéro en tête.')
+        new_major, new_minor, new_patch = (int(set_match.group(i)) for i in range(1, 4))
+        if format_version(new_major, new_minor, new_patch) != args.set_version:
+            raise SystemExit('Version attendue : X.Y.Z, sans zéro en tête.')
+    else:
+        new_major, new_minor, new_patch = bump(args.level, major, minor, patch)
     new_display = format_version(new_major, new_minor, new_patch)
     new_line = f'version = "{new_display}"'
 
-    print(f"{format_version(major, minor, patch)} -> {new_display} ({args.level})")
+    how = args.set_version if args.set_version else args.level
+    print(f"{format_version(major, minor, patch)} -> {new_display} ({how})")
     if args.dry_run:
         return 0
 
