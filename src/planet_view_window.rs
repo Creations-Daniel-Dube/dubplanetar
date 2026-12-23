@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Fenêtre d'une planète vue depuis la Terre, ouverte depuis le Système Solaire.
 
@@ -11,6 +11,7 @@ use image::RgbaImage;
 
 use crate::bodies::{self, Body};
 use crate::ephemeris::{self, Appearance};
+use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
 use crate::state::{self, Observation, Viewpoint};
@@ -26,6 +27,7 @@ pub struct PlanetViewWindow {
     cache: Option<Cached>,
     map: Option<StoredMap>,
     close_request: bool,
+    shown: Option<Body>,
 }
 
 struct StoredMap {
@@ -61,6 +63,7 @@ impl PlanetViewWindow {
             cache: None,
             map: None,
             close_request: false,
+            shown: None,
         }
     }
 
@@ -70,11 +73,16 @@ impl PlanetViewWindow {
         observation: &mut Observation,
         body: &mut Option<Body>,
     ) {
+        if *body != self.shown {
+            crate::star_info::dismiss(observation);
+            self.shown = *body;
+        }
         let Some(planet) = *body else {
             return;
         };
         if planet == Body::Earth {
             *body = None;
+            self.shown = None;
             return;
         }
 
@@ -94,6 +102,8 @@ impl PlanetViewWindow {
             });
         if !open || self.close_request {
             *body = None;
+            self.shown = None;
+            crate::star_info::dismiss(observation);
             self.close_request = false;
             self.pending = None;
             self.cache = None;
@@ -240,7 +250,7 @@ impl PlanetViewWindow {
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
                 if cached.north_down != north_down {
-                    let color = finish_planet(&cached.north_up, north_down);
+                    let color = finish_planet(cached.key.body, &cached.north_up, north_down);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                 }
@@ -299,7 +309,7 @@ impl PlanetViewWindow {
         north_up: RgbaImage,
     ) {
         let body = key.body;
-        let color = finish_planet(&north_up, north_down);
+        let color = finish_planet(body, &north_up, north_down);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
@@ -321,9 +331,16 @@ impl PlanetViewWindow {
     }
 }
 
-fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+fn finish_planet(body: Body, north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+    // La fenêtre de détail éclaire déjà la Lune comme une planète (×1,32).
+    // Le facteur 1 doit conserver cet éclat.
+    let light = if body == Body::Moon {
+        parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_PLANET_LIGHT)
+    } else {
+        parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT)
+    };
+    vision::scale_disk(&mut color, light);
     color
 }
 

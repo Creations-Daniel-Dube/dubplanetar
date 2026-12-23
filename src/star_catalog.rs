@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 use crate::ephemeris::Vec3;
+use crate::parametres_visuels::{FACTEUR_SATURATION_HALO_ETOILES, FACTEUR_TAILLE_COEUR_ETOILES};
 
 const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
 const MAG_LIMIT_DEFAULT: f32 = 8.0;
@@ -170,7 +171,9 @@ fn parse_faint(bytes: &[u8]) -> Result<FaintCatalog, String> {
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     if version != FAINT_VERSION {
-        return Err(format!("version {version} inattendue (attendu {FAINT_VERSION})"));
+        return Err(format!(
+            "version {version} inattendue (attendu {FAINT_VERSION})"
+        ));
     }
     let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     let n_dec = u16::from_le_bytes(bytes[12..14].try_into().unwrap()) as usize;
@@ -501,9 +504,9 @@ pub fn paint_stars(
     let size_scale = size_scale.max(0.25);
     for star in stars {
         let (radius, alpha) = style_for_mag(star.mag);
-        let radius = (radius * size_scale).max(0.6);
-        let mut color = color_for_bv(star.bv);
-        color = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+        let radius = (radius * size_scale * FACTEUR_TAILLE_COEUR_ETOILES).max(0.6);
+        let base = color_for_bv(star.bv);
+        let color = saturate_point_rgb(base, alpha);
         let pos = center
             + egui::vec2(
                 east_sign * star.east_arcsec as f32 * scale,
@@ -511,6 +514,20 @@ pub fn paint_stars(
             );
         painter.circle_filled(pos, radius, color);
     }
+}
+
+/// Points sans halo : le facteur 1 garde la teinte B−V actuelle. Au-delà, l'écart au gris suit le facteur.
+fn saturate_point_rgb(color: egui::Color32, alpha: u8) -> egui::Color32 {
+    let r = f32::from(color.r());
+    let g = f32::from(color.g());
+    let b = f32::from(color.b());
+    let gray = (r + g + b) / 3.0;
+    let push = |c: f32| {
+        (gray + (c - gray) * FACTEUR_SATURATION_HALO_ETOILES)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    egui::Color32::from_rgba_unmultiplied(push(r), push(g), push(b), alpha)
 }
 
 /// Demi-diagonale du rectangle visible, en secondes d'arc (+ marge de pan).

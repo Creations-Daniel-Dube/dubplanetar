@@ -1,9 +1,12 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-21        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Sprites d'étoiles découpés dans la charte de magnitude.
 
+use crate::parametres_visuels::{
+    self, FACTEUR_SATURATION_HALO_ETOILES, FACTEUR_TAILLE_COEUR_ETOILES,
+};
 use crate::telescope_optics::{self, OpticsResult};
 
 const SPRITE_BYTES: [&[u8]; 12] = [
@@ -46,7 +49,7 @@ impl StarSprites {
         }
     }
 
-    /// Halo coloré, puis cœur blanc. Le diamètre du cœur suit la magnitude.
+    /// Sprite teinté, puis cœur blanc. Le diamètre du cœur suit la magnitude.
     pub fn paint(
         &self,
         painter: &egui::Painter,
@@ -70,29 +73,19 @@ impl StarSprites {
         else {
             return;
         };
-        let opacity = opacity.clamp(0.0, 1.0);
-        let halo = ((f32::from(halo) * opacity).round() as u8).max(1);
-        let core = ((f32::from(core) * opacity).round() as u8).max(1);
+        let opacity = opacity.max(0.0);
+        let halo = ((f32::from(halo) * opacity).round().clamp(0.0, 255.0) as u8).max(1);
+        let core = ((f32::from(core) * opacity).round().clamp(0.0, 255.0) as u8).max(1);
         let pixel = 1.0 / painter.ctx().pixels_per_point().max(0.5);
-        let radius = telescope_optics::core_diameter_pts(mag, pixel) * 0.5;
+        let radius =
+            telescope_optics::core_diameter_pts(mag, pixel) * 0.5 * FACTEUR_TAILLE_COEUR_ETOILES;
         if mag < 12.0 {
+            // Halo = lueur du sprite coloré. La couleur B−V se lit dans le sprite seulement.
             let tint_rgb = saturate_halo_rgb(color);
-            // Halo assez large et opaque pour que le B−V se lise autour du cœur blanc.
-            let halo_r = (radius * 2.2).max(radius + pixel * 1.5);
-            let halo_a = ((f32::from(halo) * 0.70).round() as u8).max(1);
-            painter.circle_filled(
-                pos,
-                halo_r,
-                egui::Color32::from_rgba_unmultiplied(tint_rgb[0], tint_rgb[1], tint_rgb[2], halo_a),
-            );
-            let side = telescope_optics::sprite_side_pts(mag);
+            let side = parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(mag));
             let (lo, hi, t) = sprite_pair(mag);
-            let tint = egui::Color32::from_rgba_unmultiplied(
-                tint_rgb[0],
-                tint_rgb[1],
-                tint_rgb[2],
-                halo,
-            );
+            let tint =
+                egui::Color32::from_rgba_unmultiplied(tint_rgb[0], tint_rgb[1], tint_rgb[2], halo);
             self.paint_one(painter, pos, lo, side, tint, 1.0 - t);
             if t > 0.01 && hi != lo {
                 self.paint_one(painter, pos, hi, side, tint, t);
@@ -113,8 +106,8 @@ impl StarSprites {
         light_gain: f64,
         alpha: u8,
     ) {
-        let length = telescope_optics::spike_length_pts(mag)
-            * telescope_optics::spike_gain(light_gain);
+        let length =
+            telescope_optics::spike_length_pts(mag) * telescope_optics::spike_gain(light_gain);
         if length < 3.0 {
             return;
         }
@@ -165,7 +158,7 @@ impl StarSprites {
     }
 }
 
-/// Étoiles projetées, avec le portrait commun : cœur blanc, halo coloré, branches.
+/// Étoiles projetées, avec le portrait commun : cœur blanc, sprite coloré, branches.
 pub fn paint_projected(
     sprites: &StarSprites,
     painter: &egui::Painter,
@@ -203,6 +196,7 @@ pub fn paint_projected(
 }
 
 /// Planète ou satellite encore trop petit pour un disque : même portrait qu'une étoile.
+/// `opacity` multiplie l'éclat du portrait (1 = éclat actuel). Au-delà de 1, l'alpha plafonne à 255.
 pub fn paint_point(
     sprites: &StarSprites,
     painter: &egui::Painter,
@@ -210,6 +204,7 @@ pub fn paint_point(
     mag: f32,
     color: egui::Color32,
     catalog_limit: f64,
+    opacity: f32,
 ) {
     sprites.paint(
         painter,
@@ -218,7 +213,7 @@ pub fn paint_point(
         color,
         telescope_optics::naked_eye(catalog_limit),
         telescope_optics::STAR_LIGHT_DEFAULT,
-        1.0,
+        opacity,
     );
 }
 
@@ -233,7 +228,8 @@ pub(crate) fn saturate_halo_rgb(color: egui::Color32) -> [u8; 3] {
     let g = f32::from(color.g());
     let b = f32::from(color.b());
     let gray = (r + g + b) / 3.0;
-    let push = |c: f32| (gray + (c - gray) * 1.80).round().clamp(0.0, 255.0) as u8;
+    let sat = 1.80 * FACTEUR_SATURATION_HALO_ETOILES;
+    let push = |c: f32| (gray + (c - gray) * sat).round().clamp(0.0, 255.0) as u8;
     [push(r), push(g), push(b)]
 }
 
@@ -293,5 +289,43 @@ mod tests {
             "B−V 0.20 saturé doit rester B > R, obtenu {:?}",
             tint
         );
+    }
+
+    #[test]
+    fn sprite_cores_are_centered_on_the_canvas() {
+        for (index, bytes) in SPRITE_BYTES.iter().enumerate() {
+            let image = decode_sprite(bytes);
+            let width = image.size[0];
+            let height = image.size[1];
+            let peak = image
+                .pixels
+                .iter()
+                .map(|pixel| pixel.a())
+                .max()
+                .expect("sprite vide");
+            let threshold = (f32::from(peak) * 0.85).round() as u8;
+            let mut sx = 0.0;
+            let mut sy = 0.0;
+            let mut sw = 0.0;
+            for y in 0..height {
+                for x in 0..width {
+                    let alpha = image.pixels[y * width + x].a();
+                    if alpha >= threshold {
+                        let weight = f32::from(alpha);
+                        sx += x as f32 * weight;
+                        sy += y as f32 * weight;
+                        sw += weight;
+                    }
+                }
+            }
+            let cx = sx / sw;
+            let cy = sy / sw;
+            let gx = (width as f32 - 1.0) * 0.5;
+            let gy = (height as f32 - 1.0) * 0.5;
+            assert!(
+                (cx - gx).abs() <= 0.75 && (cy - gy).abs() <= 0.75,
+                "sprite {index} cœur décalé : ({cx:.2}, {cy:.2}) contre centre ({gx:.2}, {gy:.2})"
+            );
+        }
     }
 }

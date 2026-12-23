@@ -14,6 +14,7 @@ use crate::animation;
 use crate::bodies::{self, Body};
 use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
+use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::star_catalog;
@@ -240,6 +241,7 @@ impl Panel for PlanetsPanel {
                     vision::body_magnitude(*body, jd, app) as f32,
                     egui::Color32::from_rgb(r, g, b),
                     12.0,
+                    parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
                 );
                 let hit = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
                 let response = ui.interact(
@@ -434,7 +436,10 @@ impl PlanetsPanel {
 
 fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+    vision::scale_disk(
+        &mut color,
+        parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT),
+    );
     color
 }
 

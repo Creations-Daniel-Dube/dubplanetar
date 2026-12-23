@@ -234,12 +234,7 @@ fn earth_and_moon(viewpoint: Viewpoint, jd: f64) -> MoonSystem {
     let (eq_km, _) = Body::Earth.radii_km();
     let sun_dist_km = earth.length() * AU_KM;
     let hidden = occulted(moon_geo_km, app.orientation.to_observer, eq_km)
-        || in_umbra(
-            moon_geo_km,
-            app.orientation.to_sun,
-            eq_km,
-            sun_dist_km,
-        );
+        || in_umbra(moon_geo_km, app.orientation.to_sun, eq_km, sun_dist_km);
     let phase_deg = app.phase_angle_rad.to_degrees();
     let planet_magnitude = crate::vision::visual_magnitude(
         Body::Earth,

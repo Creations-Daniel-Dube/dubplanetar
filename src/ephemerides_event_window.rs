@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Popup d'un événement d'éphémérides : rendu + animation Heures/Minutes.
 
@@ -20,10 +20,11 @@ use crate::ephemerides_gen::{
 };
 use crate::ephemeris;
 use crate::geolocation::ObserverSite;
+use crate::moon_paint::MoonPainter;
+use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::satellites;
-use crate::moon_paint::MoonPainter;
 use crate::star_catalog;
 use crate::star_sprite::{self, StarSprites};
 use crate::state::{self, Observation, Playback, StepUnit, Viewpoint};
@@ -170,7 +171,10 @@ impl LunarMoonRaster {
                 self.bump_loaded = true;
             }
             let mut color = vision::present_disk(&done.image, north_down);
-            vision::scale_disk(&mut color, vision::NORMAL_MOON_LIGHT);
+            vision::scale_disk(
+                &mut color,
+                parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT),
+            );
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
@@ -393,7 +397,10 @@ impl PairPlanetRaster {
                 self.map_stamp = pending.stamp;
             }
             let mut color = vision::present_disk(&done.image, north_down);
-            vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+            vision::scale_disk(
+                &mut color,
+                parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT),
+            );
             if let Some(cached) = &mut self.cache {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = pending;
@@ -607,6 +614,7 @@ impl EphemeridesEventWindow {
                 observation.when = state::truncate_second(ev.max_local);
             }
         }
+        crate::star_info::dismiss(observation);
         self.event = Some(event);
     }
 
@@ -960,6 +968,7 @@ impl EphemeridesEventWindow {
     }
 
     fn close(&mut self, observation: &mut Observation) {
+        crate::star_info::dismiss(observation);
         observation.playback = Playback::Stopped;
         observation.next_step = None;
         if let Some((unit, amount)) = self.saved_unit.take() {
@@ -1241,6 +1250,7 @@ impl EphemeridesEventWindow {
                 vision::body_magnitude(body, jd, &app) as f32,
                 egui::Color32::from_rgb(r, g, b),
                 12.0,
+                parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
             );
             return;
         }

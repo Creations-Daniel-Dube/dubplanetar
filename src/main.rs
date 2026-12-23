@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-12        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -28,6 +28,7 @@ mod jgrs;
 mod moon_paint;
 mod moon_panel;
 mod panel;
+mod parametres_visuels;
 mod planet_view_window;
 mod planets_panel;
 mod raster_pump;
@@ -495,6 +496,9 @@ impl eframe::App for DubPlanetar {
                     &mut manual_open_failed,
                 );
             });
+        if current != self.current {
+            crate::star_info::dismiss(&mut self.observation);
+        }
         self.current = current;
         self.manual_open_failed = manual_open_failed;
         if open_location {
@@ -522,6 +526,9 @@ impl eframe::App for DubPlanetar {
 
         if let Some(id) = self.observation.pending_panel.take() {
             if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
+                if idx != self.current {
+                    crate::star_info::dismiss(&mut self.observation);
+                }
                 self.current = idx;
             }
         }

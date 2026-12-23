@@ -222,12 +222,7 @@ pub fn moon_appearance_from(viewpoint: Viewpoint, jd: f64) -> Appearance {
         illuminated: (1.0 + cos_i) * 0.5,
         phase_angle_rad: cos_i.acos(),
         sub_observer_lat_rad: orientation.z_axis.dot(to_observer).clamp(-1.0, 1.0).asin(),
-        pole_pa_rad: position_angle(
-            moon_ra,
-            moon_dec,
-            alpha0.to_radians(),
-            delta0.to_radians(),
-        ),
+        pole_pa_rad: position_angle(moon_ra, moon_dec, alpha0.to_radians(), delta0.to_radians()),
         bright_limb_pa_rad: position_angle(moon_ra, moon_dec, sun_ra, sun_dec),
         flattening: Body::Moon.flattening(),
         orientation,
@@ -949,10 +944,16 @@ mod tests {
         let earth = appearance_from(Body::Earth, Viewpoint::Mars, when);
         let moon = moon_appearance_from(Viewpoint::Mars, when);
         assert!((moon.distance_au - earth.distance_au).abs() < 0.01);
-        assert!(moon.eq_diameter_arcsec > 0.0 && moon.eq_diameter_arcsec < earth.eq_diameter_arcsec);
+        assert!(
+            moon.eq_diameter_arcsec > 0.0 && moon.eq_diameter_arcsec < earth.eq_diameter_arcsec
+        );
         assert!((0.0..=1.0).contains(&moon.illuminated));
         let from_earth = appearance(Body::Moon, when);
-        assert!((moon_appearance_from(Viewpoint::Earth, when).distance_au - from_earth.distance_au).abs() < 1e-12);
+        assert!(
+            (moon_appearance_from(Viewpoint::Earth, when).distance_au - from_earth.distance_au)
+                .abs()
+                < 1e-12
+        );
     }
 
     fn sub_observer_west_deg(app: &Appearance) -> f64 {

@@ -17,6 +17,7 @@ use crate::geolocation::{GeoStatus, GeoStore};
 use crate::halo;
 use crate::moon_paint::{MoonPainter, TelescopeSight};
 use crate::panel::Panel;
+use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
@@ -469,9 +470,12 @@ impl TelescopePanel {
     fn disk_light(&self, magnitude: f64) -> f32 {
         let result = self.optics.compute();
         if self.target == Body::Moon {
-            vision::NORMAL_MOON_LIGHT
+            parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
         } else {
-            telescope_optics::planet_layer_gain(magnitude, result.exit_pupil_mm)
+            parametres_visuels::lumiere_planete(telescope_optics::planet_layer_gain(
+                magnitude,
+                result.exit_pupil_mm,
+            ))
         }
     }
 
@@ -538,7 +542,9 @@ impl TelescopePanel {
         } else {
             telescope_optics::point_source_weight(
                 disk_diam_pts,
-                telescope_optics::sprite_side_pts(magnitude as f32),
+                parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(
+                    magnitude as f32,
+                )),
             )
         };
 
@@ -573,7 +579,7 @@ impl TelescopePanel {
                 egui::Color32::from_rgb(r, g, b),
                 optics,
                 STAR_LIGHT_DEFAULT,
-                1.0,
+                parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
             );
         }
 
@@ -764,7 +770,7 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
 fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
     let gain = if body == Body::Moon {
-        vision::NORMAL_MOON_LIGHT
+        parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
     } else {
         light
     };
@@ -1097,7 +1103,11 @@ mod tests {
             high.y,
             extreme.y
         );
-        assert!(high.y.abs() > 80.0, "vitesse à 400× trop basse : {}", high.y);
+        assert!(
+            high.y.abs() > 80.0,
+            "vitesse à 400× trop basse : {}",
+            high.y
+        );
     }
 
     #[test]
