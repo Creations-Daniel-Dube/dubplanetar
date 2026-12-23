@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use image::{Rgba, RgbaImage};
 
-use crate::bodies;
+use crate::bodies::{self, Body};
 use crate::disk::{self, DiskInput};
 use crate::satellites::{MAG_LIMIT, Satellite};
 use crate::star_sprite::StarSprites;
@@ -164,6 +164,11 @@ impl MoonPainter {
             if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
+                let light = if moon.name == "Lune" {
+                    vision::NORMAL_MOON_LIGHT
+                } else {
+                    vision::NORMAL_PLANET_LIGHT
+                };
                 let texture = self.moon_disk(
                     ctx,
                     moon,
@@ -171,7 +176,7 @@ impl MoonPainter {
                     radius_px,
                     gain_q,
                     gain,
-                    vision::NORMAL_PLANET_LIGHT,
+                    light,
                     false,
                 );
                 let ppp_f = ppp as f32;
@@ -198,15 +203,15 @@ impl MoonPainter {
         if !show_name {
             return;
         }
-        let offset = at - center;
-        let label_at = if offset.length() < 8.0 {
-            at + egui::vec2(10.0, -8.0)
+        let diameter_pts = (moon.diameter_arcsec * scale) as f32;
+        let radius = if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
+            diameter_pts * 0.5
         } else {
-            at + offset.normalized() * 12.0
+            telescope_optics::sprite_side_pts(moon.magnitude as f32) * 0.5
         };
         painter.text(
-            label_at,
-            egui::Align2::LEFT_CENTER,
+            egui::pos2(at.x, at.y + radius + 3.0),
+            egui::Align2::CENTER_TOP,
             moon.name,
             egui::FontId::proportional(12.0),
             label_color,
@@ -263,20 +268,29 @@ impl MoonPainter {
         }) {
             return found.texture.clone();
         }
+        let lunar = moon.name == "Lune";
         let image = disk::render_disk(
             &DiskInput {
                 orientation: &moon.orientation,
-                flattening: 0.0,
+                flattening: if lunar { Body::Moon.flattening() } else { 0.0 },
                 albedo: moon.color,
                 texture: map.as_deref(),
-                lon_offset_turns: 0.0,
+                lon_offset_turns: if lunar {
+                    Body::Moon.texture_lon_offset()
+                } else {
+                    0.0
+                },
                 bump: None,
                 rings: &[],
                 draw_axis: false,
-                look: disk::look_airless(),
+                look: if lunar {
+                    disk::look_for(Body::Moon, minute as f64 / 1_440.0, moon.illuminated)
+                } else {
+                    disk::look_airless()
+                },
             },
             f64::from(radius_px),
-            96,
+            if lunar { 256 } else { 96 },
         );
         let tinted = tint_disk(&image, gain);
         let mut color = egui::ColorImage::from_rgba_unmultiplied(

@@ -10,7 +10,7 @@ use image::RgbaImage;
 
 use crate::bodies::{self, Body};
 use crate::ephemeris::{self, Appearance};
-use crate::moon_paint::{self, MoonPainter};
+use crate::moon_paint::MoonPainter;
 use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem, Satellite};
 use crate::star_catalog;
@@ -28,7 +28,8 @@ pub struct SatelliteWindow {
     pan_east_arcsec: f64,
     pan_north_arcsec: f64,
     shown: Option<Body>,
-    /// Afficher les noms à côté des lunes (peut masquer une ombre sur le disque).
+    shown_viewpoint: Option<Viewpoint>,
+    /// Afficher les noms sous les lunes.
     show_moon_names: bool,
     pump: RasterPump,
     token: u64,
@@ -49,6 +50,7 @@ pub struct SatelliteWindow {
 #[derive(Clone, PartialEq)]
 struct DiskKey {
     body: Body,
+    viewpoint: Viewpoint,
     minute: i64,
     radius_px: i32,
     stamp: Option<(u64, u64)>,
@@ -60,7 +62,6 @@ struct DiskKey {
 struct Cached {
     key: DiskKey,
     north_up: RgbaImage,
-    gain_q: i32,
     north_down: bool,
     texture: egui::TextureHandle,
 }
@@ -72,6 +73,7 @@ impl SatelliteWindow {
             pan_east_arcsec: 0.0,
             pan_north_arcsec: 0.0,
             shown: None,
+            shown_viewpoint: None,
             show_moon_names: true,
             pump: RasterPump::new(),
             token: 0,
@@ -102,15 +104,29 @@ impl SatelliteWindow {
         observation: &mut Observation,
         body: &mut Option<Body>,
     ) {
-        if observation.viewpoint != Viewpoint::Earth {
-            *body = None;
+        // Les ombres de Jupiter (éphémérides) restent vues de la Terre.
+        let viewpoint = if self.sim_gen.is_some() {
+            Viewpoint::Earth
+        } else {
+            observation.viewpoint
+        };
+        if let Some(planet) = *body {
+            let allowed = match viewpoint {
+                Viewpoint::Earth => planet != Body::Earth && planet != Body::Moon,
+                _ => planet == Body::Earth,
+            };
+            if !allowed || self.shown_viewpoint.is_some_and(|seen| seen != viewpoint) {
+                *body = None;
+            }
         }
         let Some(planet) = *body else {
             self.shown = None;
+            self.shown_viewpoint = None;
             return;
         };
-        if self.shown != Some(planet) {
+        if self.shown != Some(planet) || self.shown_viewpoint != Some(viewpoint) {
             self.shown = Some(planet);
+            self.shown_viewpoint = Some(viewpoint);
             self.zoom = 1.0;
             self.pan_east_arcsec = 0.0;
             self.pan_north_arcsec = 0.0;
@@ -118,8 +134,8 @@ impl SatelliteWindow {
         let mut open = true;
         let title = format!("{} et ses satellites", planet.name_fr());
         let jd = ephemeris::julian_day_utc(observation.when.with_timezone(&chrono::Utc));
-        let app = ephemeris::appearance(planet, jd);
-        let system = satellites::system(planet, jd);
+        let app = ephemeris::appearance_from(planet, viewpoint, jd);
+        let system = satellites::system_from(planet, viewpoint, jd);
         let win_id = match self.sim_gen {
             Some(layout_token) => egui::Id::unique(("satellite-window", layout_token)),
             None => egui::Id::unique("satellite-window"),
@@ -138,11 +154,12 @@ impl SatelliteWindow {
             window = window.current_pos(pos);
         }
         window.show(ctx, |ui| {
-            self.contents(ui, observation, planet, jd, &app, system.as_ref());
+            self.contents(ui, observation, viewpoint, planet, jd, &app, system.as_ref());
         });
         if !open || self.close_request {
             *body = None;
             self.shown = None;
+            self.shown_viewpoint = None;
             self.close_request = false;
             self.sim_place_pos = None;
             self.sim_size = None;
@@ -154,6 +171,7 @@ impl SatelliteWindow {
         &mut self,
         ui: &mut egui::Ui,
         observation: &mut Observation,
+        viewpoint: Viewpoint,
         planet: Body,
         jd: f64,
         app: &Appearance,
@@ -243,15 +261,14 @@ impl SatelliteWindow {
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let radius_px = quantize_radius(app.eq_diameter_arcsec * 0.5 * scale * ppp);
         let show_axis = observation.show_pole_axis;
-        let gain = disk_gain(system.planet_magnitude, app.eq_diameter_arcsec, scale);
         let minute = (jd * 1_440.0).round() as i64;
         let busy = self.sync(
             ui.ctx(),
             planet,
+            viewpoint,
             app,
             minute,
             radius_px,
-            gain,
             observation.north_down,
             show_axis,
         );
@@ -353,19 +370,18 @@ impl SatelliteWindow {
         &mut self,
         ctx: &egui::Context,
         planet: Body,
+        viewpoint: Viewpoint,
         app: &Appearance,
         minute: i64,
         radius_px: i32,
-        gain: f64,
         north_down: bool,
         show_axis: bool,
     ) -> bool {
-        let gain_q = (gain * 40.0).round() as i32;
         for done in self.pump.poll() {
             if self.token == done.token {
                 if let Some(key) = self.pending.clone() {
                     if key.axis == show_axis {
-                        self.install(ctx, key, gain_q, gain, north_down, done.image);
+                        self.install(ctx, key, north_down, done.image);
                     }
                 }
             }
@@ -373,6 +389,7 @@ impl SatelliteWindow {
         let stamp = bodies::texture_stamp(planet);
         let key = DiskKey {
             body: planet,
+            viewpoint,
             minute,
             radius_px,
             stamp,
@@ -385,11 +402,10 @@ impl SatelliteWindow {
         };
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
-                if cached.north_down != north_down || cached.gain_q != gain_q {
-                    let color = grade_disk(&cached.north_up, gain, north_down);
+                if cached.north_down != north_down {
+                    let color = finish_planet(&cached.north_up, north_down);
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
-                    cached.gain_q = gain_q;
                 }
                 return false;
             }
@@ -436,24 +452,20 @@ impl SatelliteWindow {
         &mut self,
         ctx: &egui::Context,
         key: DiskKey,
-        gain_q: i32,
-        gain: f64,
         north_down: bool,
         north_up: RgbaImage,
     ) {
-        let color = grade_disk(&north_up, gain, north_down);
+        let color = finish_planet(&north_up, north_down);
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_up = north_up;
-            cached.gain_q = gain_q;
             cached.north_down = north_down;
         } else {
             let texture = ctx.load_texture("satellite-planet", color, egui::TextureOptions::LINEAR);
             self.cache = Some(Cached {
                 key,
                 north_up,
-                gain_q,
                 north_down,
                 texture,
             });
@@ -461,8 +473,8 @@ impl SatelliteWindow {
     }
 }
 
-fn grade_disk(src: &RgbaImage, gain: f64, north_down: bool) -> egui::ColorImage {
-    let mut color = colorize(src, gain, north_down);
+fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
     vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
     color
 }
@@ -470,48 +482,6 @@ fn grade_disk(src: &RgbaImage, gain: f64, north_down: bool) -> egui::ColorImage 
 fn quantize_radius(radius_px: f64) -> i32 {
     let step = 2.0_f64;
     (radius_px / step).round().max(1.0) as i32 * step as i32
-}
-
-fn disk_gain(planet_mag: f64, diameter_arcsec: f64, px_per_arcsec: f64) -> f64 {
-    let radius = (diameter_arcsec * 0.5).max(0.05);
-    let area = std::f64::consts::PI * radius * radius;
-    let pixel = (1.0 / px_per_arcsec.max(1e-4)).powi(2);
-    let per_pixel = planet_mag + 2.5 * area.log10() - 2.5 * pixel.log10();
-    moon_paint::point_gain(per_pixel).clamp(0.32, 1.0)
-}
-
-fn colorize(src: &RgbaImage, gain: f64, north_down: bool) -> egui::ColorImage {
-    let owned;
-    let image = if north_down {
-        owned = flip_180(src);
-        &owned
-    } else {
-        src
-    };
-    let mut pixels = image.as_raw().clone();
-    for px in pixels.chunks_exact_mut(4) {
-        if px[3] == 0 {
-            continue;
-        }
-        for channel in &mut px[..3] {
-            *channel = (f64::from(*channel) * gain).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        &pixels,
-    )
-}
-
-fn flip_180(src: &RgbaImage) -> RgbaImage {
-    let (w, h) = src.dimensions();
-    let mut dst = RgbaImage::new(w, h);
-    for y in 0..h {
-        for x in 0..w {
-            dst.put_pixel(w - 1 - x, h - 1 - y, *src.get_pixel(x, y));
-        }
-    }
-    dst
 }
 
 fn paint_scale(painter: &egui::Painter, sky: egui::Rect, px_per_arcsec: f64, color: egui::Color32) {

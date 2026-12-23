@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.5.3**
+**Version 3.5.5**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -11,7 +11,7 @@ On peut en outre :
 - parcourir le **Système Solaire** en vue 3D (orbites, zoom, rotation, pan), voir les **comètes** proches du périhélie, et ouvrir le détail d'une planète ou d'une comète d'un clic ;
 - regarder le **Suivi Satellites (Terre)** en 3D, avec les satellites artificiels (SGP4) à leur place géocentrique ;
 - regarder les planètes et le Soleil **depuis une autre planète** que la Terre (la Lune reste vue de la Terre) ;
-- ouvrir, par un double-clic, les **satellites** de Mars, Jupiter, Saturne, Uranus et Neptune, quand la vue est depuis la Terre ;
+- ouvrir, par un double-clic, la vue **planète et satellites** de Mercure à Neptune depuis la Terre, ou la Terre et la Lune depuis une autre planète ;
 - consulter les **Éphémérides** (365 jours, visibles depuis vos coordonnées) : éclipses, conjonctions, occultations, comètes brillantes, ombres sur Jupiter ;
 - suivre les **aurores boréales** (Kp, vent solaire, prévisions NOAA / GFZ) pour la position IP de l'ordinateur ;
 - régler la **position de l'observateur** (géolocalisation IP, carte, ou coordonnées saisies) ;
@@ -193,23 +193,26 @@ Cette vue imite une page de revue d'astronomie : **toutes les planètes du Syst�
 
 **Survol de la souris**
 
-Passez la souris sur un disque pour un encadré détaillé : distance en unités astronomiques, diamètre, % éclairé, angle de phase, latitude sous l'observateur, orientation du pôle, angle du limbe éclairé. Si les satellites sont disponibles : **Double-clic : satellites**.
+Passez la souris sur un disque pour un encadré détaillé : distance en unités astronomiques, diamètre, % éclairé, angle de phase, latitude sous l'observateur, orientation du pôle, angle du limbe éclairé. Quand la fenêtre satellites est disponible, l'encadré rappelle aussi **Double-clic : satellites**.
 
 **Double-clic — satellites**
 
-Seulement quand **Vu depuis** est la Terre. Un double-clic sur Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : le double-clic ne fait rien.
+Quand **Vu depuis** est la Terre, un double-clic sur Mercure, Vénus, Mars, Jupiter, Saturne, Uranus ou Neptune ouvre une fenêtre. Mercure et Vénus n'ont pas de satellites : la fenêtre montre la planète seule dans son champ d'étoiles.
 
-La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé). Le fond du champ montre les **étoiles** HYG jusqu'à la magnitude 8, plus les étoiles faibles jusqu'à la magnitude 12 si **Étoiles faibles** est cochée, projetées dans le même plan céleste. Le disque de la planète les cache, y compris sur le côté non éclairé. Autour, les satellites les plus lumineux sont à leur place réelle, vue de la Terre :
+Quand **Vu depuis** est une autre planète, seul un double-clic sur **la Terre** ouvre la fenêtre. Elle montre la Terre et la Lune telles qu'on les voit depuis cette planète : écart, diamètres, phases et orientations.
+
+La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé), avec la même couleur et la même luminosité. Le fond du champ montre les **étoiles** HYG jusqu'à la magnitude 8, plus les étoiles faibles jusqu'à la magnitude 12 si **Étoiles faibles** est cochée, projetées dans le même plan céleste. Le disque de la planète les cache, y compris sur le côté non éclairé. Autour, les satellites les plus lumineux sont à leur place réelle :
 
 | Planète | Satellites |
 |---------|------------|
+| Terre | Lune (seulement vue depuis une autre planète) |
 | Mars | Phobos, Déimos |
 | Jupiter | Io, Europe, Ganymède, Callisto |
 | Saturne | Téthys, Dioné, Rhéa, Titan, Japet |
 | Uranus | Miranda, Ariel, Umbriel, Titania, Obéron |
 | Neptune | Triton (les autres sont trop faibles) |
 
-Le champ de départ contient l'orbite la plus large : les lunes sont alors des étoiles, classées par magnitude. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite atteint 7 points, il devient un disque avec sa phase, sans la croix de l'étoile. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé.
+Le champ de départ contient l'orbite la plus large : les lunes sont alors des étoiles, classées par magnitude. Sans satellite, le champ d'ouverture vaut quatre diamètres de la planète. La molette, ou **W** / **S**, zoome sans changer les écarts ni les diamètres. **A** / **D** déplacent la vue. Dès qu'un satellite atteint 7 points, il devient un disque avec sa phase, sans la croix de l'étoile. Une lune derrière la planète, ou dans son ombre, disparaît. Sur Jupiter et Saturne, l'ombre de la lune est dessinée sur le disque quand elle tombe du côté visible. Au-delà de la magnitude 16, le point n'est plus tracé. Si **Noms des satellites** est cochée, le nom s'affiche sous le satellite, centré sur lui.
 
 La fenêtre suit la date et l'animation. Elle reprend les cases **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles** et **Noms des satellites**. La croix ou Échap ferment la fenêtre. Changer **Vu depuis** la ferme aussi.
 
@@ -298,7 +301,7 @@ Tables sur **365 jours** à partir de l'horloge commune, pour les événements *
 
 Le calcul tourne en arrière-plan : les autres onglets restent utilisables. Un message **Calcul en cours** indique l'étape. Sans coordonnées, les tables restent vides.
 
-Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi. Sur une conjonction ou une occultation planète, la case **Étoiles faibles** ajoute les étoiles faibles jusqu'à la magnitude 12 ; l'éclipse solaire reste sur HYG (magnitude ≤ 8). Les étoiles et les satellites de ces vues ont le même portrait que dans **Vues Télescopes**, à l'éclat de l'œil nu : couleur B−V dans le halo. Un **clic** sur une étoile ouvre la bulle d'info. Sous 7 points, une planète ou un satellite reste une étoile ; dès 7 points, seul le disque est dessiné.
+Les dates soulignées sont cliquables : elles ouvrent une **popup** d'animation (éclipse, conjonction, occultation planète, comète, ombre jovienne). La popup a son propre bandeau **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt**, avec un saut en **secondes**, **minutes** ou **heures**, et l'heure affichée à la seconde. Dans la vue, **W** / **S** zooment. Sur une conjonction, une occultation ou les satellites de Jupiter, **A** / **D** déplacent aussi. Sur une conjonction ou une occultation planète, la case **Étoiles faibles** ajoute les étoiles faibles jusqu'à la magnitude 12 ; l'éclipse solaire reste sur HYG (magnitude ≤ 8). Les étoiles et les satellites de ces vues ont le même portrait que dans **Vues Télescopes**, à l'éclat de l'œil nu : couleur B−V dans le halo. Un **clic** sur une étoile ouvre la bulle d'info. Sous 7 points, une planète ou un satellite reste une étoile ; dès 7 points, seul le disque est dessiné. Quand un nom de satellite est affiché, il est sous le satellite, centré sur lui.
 
 Disposition des cases :
 
@@ -378,7 +381,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 11. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
 12. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
 13. Sur **Lune** ou **Soleil**, la molette ou **W** / **S** grossit, le glisser ou **A** / **D** déplace. **Grossissement par défaut** retrouve la taille d'ouverture. Sur **Système Solaire** et **Suivi Satellites (Terre)**, **Q** / **E** tournent la vue dans le plan, **R** / **F** la basculent vers le haut ou vers le bas. Sur **Vues Télescopes**, **W** / **S** / **A** / **D** déplacent le cercle, et le glisser déplace la vue dans le cercle.
-14. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites.
+14. Dans **Planètes à l'échelle**, choisissez **Vu depuis**, ou double-cliquez une planète pour ses satellites. Depuis une autre planète, double-cliquez la Terre pour voir la Terre et la Lune.
 
 ---
 
@@ -390,7 +393,7 @@ Open **dubPlanetar**. The window has a left-hand menu and a main sky view. On fi
 
 **Position observateur** (*observer site*) sits at the bottom of the menu. At launch the app tries IP geolocation (cached under `%LOCALAPPDATA%/dubPlanetar/`, valid 7 days). That site is used for **Éphémérides** tables, the topocentric star field on **Lune**, and other site-based calculations. **Aurores Boréales** always uses the computer's IP location, even if you typed coordinates by hand.
 
-You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, pick a **solar filter** on the Soleil tab, and open **Vues Télescopes** for an eyepiece view of a planet or the Moon. **Grossissement par défaut** restores the opening framing.
+You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, or Earth and the Moon when the view is from another planet, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, pick a **solar filter** on the Soleil tab, and open **Vues Télescopes** for an eyepiece view of a planet or the Moon. **Grossissement par défaut** restores the opening framing.
 
 ### Left menu
 
@@ -552,23 +555,26 @@ All **major planets (Mercury to Neptune) at one instant**, on a **common scale i
 
 **Mouse hover**
 
-Tooltip on each disk: distance (AU), diameter, illuminated %, phase angle, sub-observer latitude, pole position angle, bright-limb angle. When moons are available: **Double-clic : satellites**.
+Tooltip on each disk: distance (AU), diameter, illuminated %, phase angle, sub-observer latitude, pole position angle, bright-limb angle. When the satellite window is available, the tooltip also says **Double-clic : satellites**.
 
 **Double-click — satellites**
 
-Only when **Vu depuis** is Earth. Double-click Mars, Jupiter, Saturn, Uranus, or Neptune to open a window. Mercury and Venus have no moons, so the double-click does nothing.
+When **Vu depuis** is Earth, double-click Mercury, Venus, Mars, Jupiter, Saturn, Uranus, or Neptune to open a window. Mercury and Venus have no moons, so the window shows the planet alone in its star field.
 
-The planet is drawn as on the grid (phase, map, rings, axis if requested). The field background shows HYG **stars** down to magnitude 8, plus faint stars down to magnitude 12 when **Étoiles faibles** is checked, projected in the same celestial plane. The planet disk hides them, including on the unlit side. Around the planet, the brightest moons sit at their true places as seen from Earth:
+When **Vu depuis** is another planet, only a double-click on **Earth** opens the window. It shows Earth and the Moon as seen from that planet: separation, diameters, phases, and orientations.
+
+The planet is drawn as on the grid (phase, map, rings, axis if requested), with the same colour and brightness. The field background shows HYG **stars** down to magnitude 8, plus faint stars down to magnitude 12 when **Étoiles faibles** is checked, projected in the same celestial plane. The planet disk hides them, including on the unlit side. Around the planet, the brightest moons sit at their true places:
 
 | Planet | Satellites |
 |--------|------------|
+| Earth | Moon (only when seen from another planet) |
 | Mars | Phobos, Deimos |
 | Jupiter | Io, Europa, Ganymede, Callisto |
 | Saturn | Tethys, Dione, Rhea, Titan, Iapetus |
 | Uranus | Miranda, Ariel, Umbriel, Titania, Oberon |
 | Neptune | Triton (the others are too faint) |
 
-The opening field contains the widest orbit, so the moons are stars ranked by magnitude. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon reaches 7 points, it becomes a disk with its phase, without the star cross. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn.
+The opening field contains the widest orbit, so the moons are stars ranked by magnitude. With no moon, the opening field is four planet diameters. The scroll wheel, or **W** / **S**, zooms without changing separations or diameters. **A** / **D** pan the view. Once a moon reaches 7 points, it becomes a disk with its phase, without the star cross. A moon behind the planet, or in its shadow, disappears. On Jupiter and Saturn the moon's shadow is drawn on the disk when it falls on the visible face. Fainter than magnitude 16, the point is not drawn. When **Noms des satellites** is checked, the name sits under the moon, centred on it.
 
 The window follows the date and the animation. It uses **Nord vers le bas**, **Axe du pôle**, **Étoiles faibles**, and **Noms des satellites**. The close box or Escape dismisses it. Changing **Vu depuis** closes it too.
 
@@ -636,7 +642,7 @@ Tables covering **365 days** from the shared clock, for events **visible from yo
 
 The job runs in the background: other tabs stay usable. A **Calcul en cours** message names the current step. With no coordinates, the tables stay empty.
 
-Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan. On a conjunction or planetary occultation, **Étoiles faibles** adds faint stars down to magnitude 12; the solar eclipse stays on HYG (magnitude ≤ 8). Stars and moons in these views use the same portrait as in **Vues Télescopes**, at naked-eye brightness: B−V colour in the halo. **Click** a star for the info bubble. Under 7 points, a planet or moon stays a star; from 7 points, only the disk is drawn.
+Underlined dates are clickable: they open an **animation popup** (eclipse, conjunction, planetary occultation, comet, Jovian shadow). The popup has its own **Reculer / − 1 fois / Lecture / + 1 fois / Arrêt** bar, with a step in **seconds**, **minutes**, or **hours**, and the time shown to the second. In the view, **W** / **S** zoom. On a conjunction, an occultation, or Jupiter's moons, **A** / **D** also pan. On a conjunction or planetary occultation, **Étoiles faibles** adds faint stars down to magnitude 12; the solar eclipse stays on HYG (magnitude ≤ 8). Stars and moons in these views use the same portrait as in **Vues Télescopes**, at naked-eye brightness: B−V colour in the halo. **Click** a star for the info bubble. Under 7 points, a planet or moon stays a star; from 7 points, only the disk is drawn. When a moon name is shown, it sits under the moon, centred on it.
 
 | Row | Tables |
 |-----|--------|
@@ -713,7 +719,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 11. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
 12. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
 13. On **Lune** or **Soleil**, the wheel or **W** / **S** magnifies, and drag or **A** / **D** pans. **Grossissement par défaut** restores the opening size. On **Système Solaire** and **Suivi Satellites (Terre)**, **Q** / **E** turn the view in plane, **R** / **F** tilt it up or down. On **Vues Télescopes**, **W** / **S** / **A** / **D** move the circle, and drag moves the view inside the circle.
-14. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons.
+14. On **Planètes à l'échelle**, choose **Vu depuis**, or double-click a planet for its moons. From another planet, double-click Earth to see Earth and the Moon.
 
 ---
 

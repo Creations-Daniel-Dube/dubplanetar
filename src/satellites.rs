@@ -12,6 +12,7 @@
 
 use crate::bodies::Body;
 use crate::ephemeris::{self, Appearance, Orientation, Vec3};
+use crate::state::Viewpoint;
 
 const AU_KM: f64 = 149_597_870.7;
 const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
@@ -46,6 +47,8 @@ pub struct Satellite {
     pub texture_stem: Option<&'static str>,
     /// Repère du globe (méridien 0° vers la planète pour les cartes synchrones).
     pub orientation: Orientation,
+    /// Fraction éclairée. Sert au disque de la Lune ; 1 ailleurs.
+    pub illuminated: f64,
 }
 
 /// Radical de la carte équirectangulaire, selon le nom affiché.
@@ -55,6 +58,7 @@ pub fn texture_stem_for(name: &str) -> Option<&'static str> {
         "Europe" => Some("europa"),
         "Ganymède" => Some("ganymede"),
         "Callisto" => Some("callisto"),
+        "Lune" => Some("moon"),
         _ => None,
     }
 }
@@ -74,8 +78,34 @@ pub fn has_moons(body: Body) -> bool {
     )
 }
 
+/// Satellites de `body` vus depuis `viewpoint`.
+///
+/// Depuis la Terre : Mercure à Neptune. Depuis une autre planète : seulement
+/// la Terre, avec la Lune.
+pub fn system_from(body: Body, viewpoint: Viewpoint, jd: f64) -> Option<MoonSystem> {
+    if body == Body::Earth {
+        if viewpoint == Viewpoint::Earth {
+            return None;
+        }
+        return Some(earth_and_moon(viewpoint, jd));
+    }
+    if viewpoint != Viewpoint::Earth {
+        return None;
+    }
+    system(body, jd)
+}
+
 pub fn system(body: Body, jd: f64) -> Option<MoonSystem> {
-    if !has_moons(body) {
+    if !matches!(
+        body,
+        Body::Mercury
+            | Body::Venus
+            | Body::Mars
+            | Body::Jupiter
+            | Body::Saturn
+            | Body::Uranus
+            | Body::Neptune
+    ) {
         return None;
     }
     let app = ephemeris::appearance(body, jd);
@@ -191,7 +221,76 @@ fn place_moon(
         shadow,
         texture_stem: texture_stem_for(moon.name),
         orientation: locked_moon_orientation(app, moon.pos_km),
+        illuminated: 1.0,
     }
+}
+
+fn earth_and_moon(viewpoint: Viewpoint, jd: f64) -> MoonSystem {
+    let app = ephemeris::appearance_from(Body::Earth, viewpoint, jd);
+    let observer = ephemeris::heliocentric(viewpoint.as_body(), jd);
+    let mut earth = ephemeris::heliocentric(Body::Earth, jd);
+    let light_days = (earth - observer).length() * LIGHT_DAYS_PER_AU;
+    earth = ephemeris::heliocentric(Body::Earth, jd - light_days);
+    let moon_geo = ephemeris::moon_geocentric_j2000(jd - light_days);
+    let moon = earth + moon_geo;
+    let moon_app = ephemeris::moon_appearance_from(viewpoint, jd);
+    let earth_km = (earth - observer) * AU_KM;
+    let moon_km = (moon - observer) * AU_KM;
+    let (east, north) = relative_sky_arcsec(earth_km, moon_km);
+    let moon_geo_km = moon_geo * AU_KM;
+    let (eq_km, _) = Body::Earth.radii_km();
+    let sun_dist_km = earth.length() * AU_KM;
+    let hidden = occulted(moon_geo_km, app.orientation.to_observer, eq_km)
+        || in_umbra(
+            moon_geo_km,
+            app.orientation.to_sun,
+            eq_km,
+            sun_dist_km,
+        );
+    let phase_deg = app.phase_angle_rad.to_degrees();
+    let planet_magnitude = crate::vision::visual_magnitude(
+        Body::Earth,
+        earth.length(),
+        app.distance_au,
+        phase_deg,
+        app.sub_observer_lat_rad.to_degrees(),
+    );
+    let moon_mag = crate::vision::visual_magnitude(
+        Body::Moon,
+        moon.length(),
+        moon_app.distance_au,
+        moon_app.phase_angle_rad.to_degrees(),
+        moon_app.sub_observer_lat_rad.to_degrees(),
+    );
+    MoonSystem {
+        planet_magnitude,
+        outer_arcsec: east.hypot(north).max(moon_app.eq_diameter_arcsec),
+        moons: vec![Satellite {
+            name: "Lune",
+            color: Body::Moon.albedo(),
+            east_arcsec: east,
+            north_arcsec: north,
+            diameter_arcsec: moon_app.eq_diameter_arcsec,
+            magnitude: moon_mag,
+            hidden,
+            shadow: None,
+            texture_stem: texture_stem_for("Lune"),
+            orientation: moon_app.orientation,
+            illuminated: moon_app.illuminated,
+        }],
+    }
+}
+
+/// Écart est / nord de `target` par rapport à `origin`, tous deux vus de l'observateur.
+fn relative_sky_arcsec(origin_km: Vec3, target_km: Vec3) -> (f64, f64) {
+    let los = origin_km.normalized();
+    let (east, north) = celestial_axes(los);
+    let dir = target_km.normalized();
+    let along = dir.dot(los).clamp(-1.0, 1.0);
+    (
+        dir.dot(east).atan2(along) * ARCSEC_PER_RAD,
+        dir.dot(north).atan2(along) * ARCSEC_PER_RAD,
+    )
 }
 
 /// Méridien 0° face à la planète (cartes USGS des Galileéns), pôle = pôle de la planète.
@@ -1188,11 +1287,26 @@ mod tests {
     fn each_planet_has_the_expected_moons() {
         assert!(!has_moons(Body::Mercury) && !has_moons(Body::Venus));
         let count = |body| system(body, J2000_JD).unwrap().moons.len();
+        assert_eq!(count(Body::Mercury), 0);
+        assert_eq!(count(Body::Venus), 0);
         assert_eq!(count(Body::Mars), 2);
         assert_eq!(count(Body::Jupiter), 4);
         assert_eq!(count(Body::Saturn), 5);
         assert_eq!(count(Body::Uranus), 5);
         assert_eq!(count(Body::Neptune), 1);
+        assert!(system_from(Body::Earth, Viewpoint::Earth, J2000_JD).is_none());
+        assert!(system_from(Body::Mars, Viewpoint::Mars, J2000_JD).is_none());
+        let earth = system_from(Body::Earth, Viewpoint::Mars, J2000_JD).unwrap();
+        assert_eq!(earth.moons.len(), 1);
+        assert_eq!(earth.moons[0].name, "Lune");
+        let span = earth.moons[0]
+            .east_arcsec
+            .hypot(earth.moons[0].north_arcsec);
+        assert!(
+            (200.0..900.0).contains(&span),
+            "Lune vue de Mars à {span:.1}\""
+        );
+        assert!(earth.moons[0].diameter_arcsec > 1.0);
         let saturn = system(Body::Saturn, J2000_JD).unwrap();
         for moon in &saturn.moons {
             let span = moon.east_arcsec.hypot(moon.north_arcsec);

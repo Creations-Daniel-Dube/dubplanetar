@@ -16,7 +16,6 @@ use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
-use crate::satellites;
 use crate::star_catalog;
 use crate::star_sprite::{self, StarSprites};
 use crate::state::{Observation, Viewpoint};
@@ -222,7 +221,7 @@ impl Panel for PlanetsPanel {
                     );
                     planet_clicked = response.clicked() || response.double_clicked();
                     let mut tip = tooltip(app);
-                    if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
+                    if can_open_satellites(observation.viewpoint, *body) {
                         tip.push_str("\nDouble-clic : satellites");
                         if response.double_clicked() {
                             opened = Some(*body);
@@ -250,7 +249,7 @@ impl Panel for PlanetsPanel {
                 );
                 planet_clicked = response.clicked() || response.double_clicked();
                 let mut tip = tooltip(app);
-                if observation.viewpoint == Viewpoint::Earth && satellites::has_moons(*body) {
+                if can_open_satellites(observation.viewpoint, *body) {
                     tip.push_str("\nDouble-clic : satellites");
                     if response.double_clicked() {
                         opened = Some(*body);
@@ -471,6 +470,13 @@ fn body_from_id(id: u64) -> Option<Body> {
 struct Slot {
     body: Body,
     rect: egui::Rect,
+}
+
+fn can_open_satellites(viewpoint: Viewpoint, body: Body) -> bool {
+    match viewpoint {
+        Viewpoint::Earth => body != Body::Earth && body != Body::Moon,
+        _ => body == Body::Earth,
+    }
 }
 
 fn viewpoint_picker(ui: &mut egui::Ui, observation: &mut Observation, x: f32, y: f32) {

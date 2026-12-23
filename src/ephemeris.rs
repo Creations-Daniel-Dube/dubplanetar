@@ -187,6 +187,53 @@ pub fn appearance_from(target: Body, viewpoint: Viewpoint, jd: f64) -> Appearanc
     }
 }
 
+/// Disque de la Lune vu depuis `viewpoint`. Depuis la Terre, c'est l'aspect géocentrique.
+pub fn moon_appearance_from(viewpoint: Viewpoint, jd: f64) -> Appearance {
+    if viewpoint == Viewpoint::Earth {
+        return moon_appearance(jd);
+    }
+    let observer = heliocentric(viewpoint.as_body(), jd);
+    let mut earth = heliocentric(Body::Earth, jd);
+    let mut moon = earth + moon_geocentric_j2000(jd);
+    let light_days = (moon - observer).length() * LIGHT_DAYS_PER_AU;
+    earth = heliocentric(Body::Earth, jd - light_days);
+    moon = earth + moon_geocentric_j2000(jd - light_days);
+
+    let look = moon - observer;
+    let distance = look.length().max(1e-12);
+    let to_observer = -look.normalized();
+    let to_sun = -moon.normalized();
+    let cos_i = to_observer.dot(to_sun).clamp(-1.0, 1.0);
+    let (eq_km, _) = Body::Moon.radii_km();
+    let eq_diameter = 2.0 * eq_km / (distance * AU_KM) * ARCSEC_PER_RAD;
+
+    let (alpha0, delta0, w_deg) = rotational_elements(Body::Moon, jd - light_days);
+    let orientation = orientation_axes(alpha0, delta0, w_deg, to_observer, to_sun);
+
+    let moon_ra = look.y.atan2(look.x);
+    let moon_dec = look.z.atan2(look.x.hypot(look.y));
+    let sun = -observer;
+    let sun_ra = sun.y.atan2(sun.x);
+    let sun_dec = sun.z.atan2(sun.x.hypot(sun.y));
+
+    Appearance {
+        distance_au: distance,
+        eq_diameter_arcsec: eq_diameter,
+        illuminated: (1.0 + cos_i) * 0.5,
+        phase_angle_rad: cos_i.acos(),
+        sub_observer_lat_rad: orientation.z_axis.dot(to_observer).clamp(-1.0, 1.0).asin(),
+        pole_pa_rad: position_angle(
+            moon_ra,
+            moon_dec,
+            alpha0.to_radians(),
+            delta0.to_radians(),
+        ),
+        bright_limb_pa_rad: position_angle(moon_ra, moon_dec, sun_ra, sun_dec),
+        flattening: Body::Moon.flattening(),
+        orientation,
+    }
+}
+
 /// Angle de position de `to` vu depuis `from`, depuis le nord vers l'est, en radians.
 pub(crate) fn position_angle(from_ra: f64, from_dec: f64, to_ra: f64, to_dec: f64) -> f64 {
     let dra = to_ra - from_ra;
@@ -894,6 +941,18 @@ mod tests {
         assert!((0.0..=1.0).contains(&app.illuminated));
         assert!((app.orientation.to_observer.length() - 1.0).abs() < 1e-9);
         assert!((app.orientation.to_sun.length() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn moon_seen_from_mars_is_near_the_earth() {
+        let when = jd(2012, 4, 15);
+        let earth = appearance_from(Body::Earth, Viewpoint::Mars, when);
+        let moon = moon_appearance_from(Viewpoint::Mars, when);
+        assert!((moon.distance_au - earth.distance_au).abs() < 0.01);
+        assert!(moon.eq_diameter_arcsec > 0.0 && moon.eq_diameter_arcsec < earth.eq_diameter_arcsec);
+        assert!((0.0..=1.0).contains(&moon.illuminated));
+        let from_earth = appearance(Body::Moon, when);
+        assert!((moon_appearance_from(Viewpoint::Earth, when).distance_au - from_earth.distance_au).abs() < 1e-12);
     }
 
     fn sub_observer_west_deg(app: &Appearance) -> f64 {
