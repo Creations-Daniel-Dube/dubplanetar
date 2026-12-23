@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Fenêtre d'une planète vue depuis la Terre, ouverte depuis le Système Solaire.
 
@@ -27,6 +27,7 @@ pub struct PlanetViewWindow {
     cache: Option<Cached>,
     map: Option<StoredMap>,
     close_request: bool,
+    shown: Option<Body>,
 }
 
 struct StoredMap {
@@ -62,6 +63,7 @@ impl PlanetViewWindow {
             cache: None,
             map: None,
             close_request: false,
+            shown: None,
         }
     }
 
@@ -71,11 +73,16 @@ impl PlanetViewWindow {
         observation: &mut Observation,
         body: &mut Option<Body>,
     ) {
+        if *body != self.shown {
+            crate::star_info::dismiss(observation);
+            self.shown = *body;
+        }
         let Some(planet) = *body else {
             return;
         };
         if planet == Body::Earth {
             *body = None;
+            self.shown = None;
             return;
         }
 
@@ -95,6 +102,8 @@ impl PlanetViewWindow {
             });
         if !open || self.close_request {
             *body = None;
+            self.shown = None;
+            crate::star_info::dismiss(observation);
             self.close_request = false;
             self.pending = None;
             self.cache = None;

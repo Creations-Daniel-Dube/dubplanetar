@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-21        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Bulle d'info au clic sur une étoile de champ.
 
@@ -115,6 +115,11 @@ pub fn handle_field_click(
         observation.star_info = None;
         false
     }
+}
+
+/// Ferme la bulle d'info, par exemple en changeant d'écran.
+pub fn dismiss(observation: &mut Observation) {
+    observation.star_info = None;
 }
 
 /// Affiche la bulle si une étoile est sélectionnée.

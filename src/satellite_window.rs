@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Fenêtre des satellites, ouverte par un double-clic depuis la Terre.
 
@@ -120,6 +120,9 @@ impl SatelliteWindow {
                 *body = None;
             }
         }
+        if *body != self.shown {
+            crate::star_info::dismiss(observation);
+        }
         let Some(planet) = *body else {
             self.shown = None;
             self.shown_viewpoint = None;
@@ -169,6 +172,7 @@ impl SatelliteWindow {
             *body = None;
             self.shown = None;
             self.shown_viewpoint = None;
+            crate::star_info::dismiss(observation);
             self.close_request = false;
             self.sim_place_pos = None;
             self.sim_size = None;

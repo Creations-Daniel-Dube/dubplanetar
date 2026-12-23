@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-23        *
 // ***************************************************
 //! Popup d'un événement d'éphémérides : rendu + animation Heures/Minutes.
 
@@ -614,6 +614,7 @@ impl EphemeridesEventWindow {
                 observation.when = state::truncate_second(ev.max_local);
             }
         }
+        crate::star_info::dismiss(observation);
         self.event = Some(event);
     }
 
@@ -967,6 +968,7 @@ impl EphemeridesEventWindow {
     }
 
     fn close(&mut self, observation: &mut Observation) {
+        crate::star_info::dismiss(observation);
         observation.playback = Playback::Stopped;
         observation.next_step = None;
         if let Some((unit, amount)) = self.saved_unit.take() {
