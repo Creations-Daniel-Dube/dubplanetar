@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-22        *
 // ***************************************************
 //! Système solaire en vue 3D GPU, à la date partagée.
 //! Le Soleil est une source de lumière ; les étiquettes restent en egui.
@@ -58,6 +58,11 @@ const ZOOM_MIN: f64 = 0.5;
 /// Quasi illimité : à 2e5 le champ ≈ 0,00035 UA (échelle satellite / proche orbite).
 const ZOOM_MAX: f64 = 200_000.0;
 const ORBIT_SAMPLES: usize = 288;
+/// Échantillons de l'orbite lunaire sur une lunaison (même fenêtre que le suivi satellites).
+const MOON_ORBIT_SAMPLES: usize = 180;
+const MOON_ORBIT_HALF_DAYS: f64 = 13.65;
+/// Centre de la Lune, en rayons terrestres affichés sur la carte.
+const MOON_DISPLAY_DISTANCE_R: f64 = 2.0;
 /// Plus dense + anomalie vraie (voir `comet_ephemeris::sample_orbit`) → arcs moins « cassés ».
 const COMET_ORBIT_SAMPLES: usize = 720;
 const DAYS_PER_YEAR: f64 = 365.25;
@@ -148,6 +153,9 @@ pub struct SolarSystemPanel {
     sun_brightness: f32,
     orbits: HashMap<Body, Vec<[f64; 3]>>,
     orbits_day: Option<i64>,
+    /// Directions géocentriques unitaires, écliptique J2000. Le rayon suit le zoom.
+    moon_orbit_dirs: Vec<Vec3>,
+    moon_orbit_day: Option<i64>,
     selected: Option<Body>,
     planet_view: PlanetViewWindow,
     catalog: CometStore,
@@ -184,6 +192,9 @@ struct LineCacheKey {
     mag_q: i32,
     focus: OrbitFocus,
     selected: Option<String>,
+    /// L'orbite lunaire a un rayon d'écran : elle change avec le zoom et la vue.
+    zoom_q: i64,
+    px_per_au_q: i64,
 }
 
 impl SolarSystemPanel {
@@ -205,6 +216,8 @@ impl SolarSystemPanel {
             sun_brightness: SUN_BRIGHTNESS_DEFAULT,
             orbits: HashMap::new(),
             orbits_day: None,
+            moon_orbit_dirs: Vec::new(),
+            moon_orbit_day: None,
             selected: None,
             planet_view: PlanetViewWindow::new(),
             catalog,
@@ -509,10 +522,12 @@ impl Panel for SolarSystemPanel {
         );
 
         self.ensure_orbits(jd, day);
+        self.ensure_moon_orbit(jd, day);
         let comet_status = self.sync_comets(jd, day, ui.ctx());
 
         let cam = Camera::from_angles(self.yaw, self.pitch);
-        let focus = self.focus_ecliptic(jd);
+        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
+        let focus = self.focus_ecliptic(jd, size_scale, px_per_au);
         let view = room.center();
         let pan_x = self.pan_x_au;
         let pan_y = self.pan_y_au;
@@ -530,12 +545,11 @@ impl Panel for SolarSystemPanel {
         let look_eq = ephemeris::ecliptic_to_equatorial(cam.look);
         let mag_limit = f64::from(self.comet_mag_limit);
         let ppp = ui.ctx().pixels_per_point();
-        let size_scale = self.zoom.sqrt().clamp(0.7, 28.0);
         let (sun_core_px, sun_halo_px) = sun_screen_px(self.sun_brightness, px_per_au, ppp);
         let sun_halo_pt = sun_halo_px / ppp.max(0.5);
         let rel = |p: Vec3| p - focus;
 
-        let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 1);
+        let mut markers: Vec<Marker> = Vec::with_capacity(PLANETS.len() + 2);
         let (sx, sy, sz) = cam.project_about(Vec3::new(0.0, 0.0, 0.0), focus);
         markers.push(Marker {
             body: None,
@@ -554,6 +568,17 @@ impl Panel for SolarSystemPanel {
                 radius: r,
             });
         }
+        let earth_r_au = earth_display_radius_au(size_scale, px_per_au);
+        let moon_pos = moon_display_pos(jd, earth_r_au);
+        {
+            let (x, y, z) = cam.project_about(moon_pos, focus);
+            markers.push(Marker {
+                body: Some(Body::Moon),
+                screen: to_screen(x, y),
+                depth: z,
+                radius: moon_visual_radius_px(size_scale),
+            });
+        }
 
         let line_key = LineCacheKey {
             day,
@@ -565,6 +590,8 @@ impl Panel for SolarSystemPanel {
             mag_q: (self.comet_mag_limit * 10.0).round() as i32,
             focus: self.orbit_focus.clone(),
             selected: self.selected_comet.as_ref().map(|c| c.designation.clone()),
+            zoom_q: (self.zoom * 1_000.0).round() as i64,
+            px_per_au_q: (px_per_au * 1_000.0).round() as i64,
         };
         if self.line_key.as_ref() != Some(&line_key) {
             let mut lines = Vec::new();
@@ -580,6 +607,19 @@ impl Panel for SolarSystemPanel {
                             close: true,
                         });
                     }
+                }
+                if !self.moon_orbit_dirs.is_empty() {
+                    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+                    let orbit_r = MOON_DISPLAY_DISTANCE_R * earth_r_au;
+                    lines.push(LineStrip {
+                        points: self
+                            .moon_orbit_dirs
+                            .iter()
+                            .map(|dir| rel(earth + *dir * orbit_r))
+                            .collect(),
+                        color: line_color(ORBIT),
+                        close: true,
+                    });
                 }
             }
             if self.show_comet_orbits && self.show_comets {
@@ -620,6 +660,29 @@ impl Panel for SolarSystemPanel {
                 orientation,
                 to_sun: (-pos).normalized(),
                 lon_offset: body.texture_lon_offset() as f32,
+                albedo: [
+                    f32::from(albedo[0]) / 255.0,
+                    f32::from(albedo[1]) / 255.0,
+                    f32::from(albedo[2]) / 255.0,
+                ],
+            });
+        }
+        {
+            let display_r = moon_visual_radius_px(size_scale);
+            let orientation = ecliptic_orientation(ephemeris::map_disc_orientation(
+                Body::Moon,
+                jd,
+                moon_pos,
+                cam.look,
+            ));
+            let albedo = Body::Moon.albedo();
+            globes.push(GlobeDraw {
+                body: Body::Moon,
+                center: rel(moon_pos),
+                radius_au: (display_r / px_per_au as f32).max(1.0e-6),
+                orientation,
+                to_sun: (-moon_pos).normalized(),
+                lon_offset: Body::Moon.texture_lon_offset() as f32,
                 albedo: [
                     f32::from(albedo[0]) / 255.0,
                     f32::from(albedo[1]) / 255.0,
@@ -1047,9 +1110,12 @@ impl SolarSystemPanel {
         }
     }
 
-    fn focus_ecliptic(&self, jd: f64) -> Vec3 {
+    fn focus_ecliptic(&self, jd: f64, size_scale: f64, px_per_au: f64) -> Vec3 {
         match &self.orbit_focus {
             OrbitFocus::Sun => Vec3::new(0.0, 0.0, 0.0),
+            OrbitFocus::Body(Body::Moon) => {
+                moon_display_pos(jd, earth_display_radius_au(size_scale, px_per_au))
+            }
             OrbitFocus::Body(body) => ephemeris::heliocentric_ecliptic(*body, jd),
             OrbitFocus::Comet(desig) => {
                 if let Some(c) = self
@@ -1179,6 +1245,15 @@ impl SolarSystemPanel {
             self.orbits.insert(body, sample_orbit(body, jd));
         }
         self.orbits_day = Some(day);
+    }
+
+    fn ensure_moon_orbit(&mut self, jd: f64, day: i64) {
+        if self.moon_orbit_day == Some(day) && self.moon_orbit_dirs.len() == MOON_ORBIT_SAMPLES {
+            return;
+        }
+        self.moon_orbit_dirs = sample_moon_orbit_dirs(jd);
+        self.moon_orbit_day = Some(day);
+        self.line_key = None;
     }
 }
 
@@ -1495,6 +1570,11 @@ fn box_blur_mono(buf: &mut [f32], w: usize, h: usize, radius: i32) {
 fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
     // Telluriques : vrai ratio entre elles (réf. Terre), réduites vs Jupiter
     // pour le cadrage d'ouverture. Géantes : bases figées (carte non linéaire).
+    // La Lune suit le rayon terrestre déjà affiché, pour garder le ratio même
+    // quand la Terre touche un plancher ou un plafond de pixels.
+    if body == Body::Moon {
+        return moon_visual_radius_px(size_scale);
+    }
     const EARTH_BASE_PX: f32 = 5.0;
     let base = match body {
         Body::Mercury | Body::Venus | Body::Earth | Body::Mars => {
@@ -1506,7 +1586,7 @@ fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
         Body::Saturn => 16.0,
         Body::Uranus => 12.0,
         Body::Neptune => 11.5,
-        Body::Moon => 6.0,
+        Body::Moon => unreachable!("rayon lunaire traité plus haut"),
     };
     // Plancher bas : un clamp à 5 px écrasait Mercure/Mars au zoom initial.
     let globe = (base * size_scale as f32).clamp(1.5, 400.0);
@@ -1516,6 +1596,40 @@ fn planet_visual_radius_px(body: Body, size_scale: f64) -> f32 {
     (globe * extent).clamp(1.5, (DISC_RASTER_MAX as f32) * 0.5)
 }
 
+fn moon_radius_ratio() -> f64 {
+    Body::Moon.radii_km().0 / Body::Earth.radii_km().0
+}
+
+fn moon_visual_radius_px(size_scale: f64) -> f32 {
+    planet_visual_radius_px(Body::Earth, size_scale) * moon_radius_ratio() as f32
+}
+
+fn earth_display_radius_au(size_scale: f64, px_per_au: f64) -> f64 {
+    f64::from(planet_visual_radius_px(Body::Earth, size_scale)) / px_per_au.max(1.0e-12)
+}
+
+/// Direction géocentrique de la Lune, écliptique J2000.
+fn moon_geocentric_ecliptic(jd: f64) -> Vec3 {
+    ephemeris::equatorial_to_ecliptic(ephemeris::moon_geocentric_j2000(jd))
+}
+
+/// Position affichée : direction réelle, centre à `2 R` du centre de la Terre.
+fn moon_display_pos(jd: f64, earth_radius_au: f64) -> Vec3 {
+    let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+    let dir = moon_geocentric_ecliptic(jd).normalized();
+    earth + dir * (MOON_DISPLAY_DISTANCE_R * earth_radius_au)
+}
+
+fn sample_moon_orbit_dirs(jd: f64) -> Vec<Vec3> {
+    (0..MOON_ORBIT_SAMPLES)
+        .map(|i| {
+            let t = jd - MOON_ORBIT_HALF_DAYS
+                + (2.0 * MOON_ORBIT_HALF_DAYS) * (i as f64) / (MOON_ORBIT_SAMPLES as f64);
+            moon_geocentric_ecliptic(t).normalized()
+        })
+        .collect()
+}
+
 fn hit_sun(pointer: egui::Pos2, markers: &[Marker]) -> bool {
     markers
         .iter()
@@ -1523,6 +1637,13 @@ fn hit_sun(pointer: egui::Pos2, markers: &[Marker]) -> bool {
 }
 
 fn hit_planet(pointer: egui::Pos2, markers: &[Marker]) -> Option<Body> {
+    // Au zoom d'ouverture, la zone de clic de la Lune recouvre la Terre.
+    // Le disque terrestre garde la priorité.
+    if let Some(earth) = markers.iter().find(|m| m.body == Some(Body::Earth))
+        && pointer.distance(earth.screen) <= earth.radius
+    {
+        return Some(Body::Earth);
+    }
     let mut best: Option<(Body, f32, f64)> = None;
     for m in markers {
         let Some(body) = m.body else {
@@ -1961,6 +2082,41 @@ mod tests {
             "orbite de comète pas assez foncée : {} / {}",
             luma(comet),
             luma(planet)
+        );
+    }
+
+    #[test]
+    fn moon_display_matches_earth_scale_and_two_radii() {
+        let size_scale = 1.0;
+        let earth_r = planet_visual_radius_px(Body::Earth, size_scale);
+        let moon_r = moon_visual_radius_px(size_scale);
+        let ratio = moon_radius_ratio();
+        assert!(
+            (f64::from(moon_r) / f64::from(earth_r) - ratio).abs() < 1.0e-5,
+            "rayon Lune {moon_r} / Terre {earth_r}, ratio attendu {ratio}"
+        );
+
+        // Plancher de la Terre : le ratio lunaire reste celui des rayons réels.
+        let tiny = planet_visual_radius_px(Body::Earth, 0.01);
+        let moon_tiny = moon_visual_radius_px(0.01);
+        assert!((f64::from(moon_tiny) / f64::from(tiny) - ratio).abs() < 1.0e-5);
+
+        let px_per_au = 12.0;
+        let earth_r_au = earth_display_radius_au(size_scale, px_per_au);
+        let jd = 2_460_000.5;
+        let earth = ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+        let moon = moon_display_pos(jd, earth_r_au);
+        let dist = (moon - earth).length();
+        assert!(
+            (dist - MOON_DISPLAY_DISTANCE_R * earth_r_au).abs() < 1.0e-12,
+            "distance {dist}, attendu {}",
+            MOON_DISPLAY_DISTANCE_R * earth_r_au
+        );
+        let dir = moon_geocentric_ecliptic(jd).normalized();
+        let placed = (moon - earth).normalized();
+        assert!(
+            (placed - dir).length() < 1.0e-9,
+            "la Lune n'est pas dans la direction géocentrique réelle"
         );
     }
 }

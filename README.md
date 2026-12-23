@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.5.5**
+**Version 3.5.6**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -39,7 +39,7 @@ Les entrées du menu mènent aux parties du logiciel. **Vues Télescopes** est i
 
 | Bouton | Rôle |
 |--------|------|
-| **Système Solaire** | Carte 3D du Système solaire (Soleil, planètes et comètes). |
+| **Système Solaire** | Carte 3D du Système solaire (Soleil, planètes, Lune et comètes). |
 | **Suivi Satellites (Terre)** | Terre, Lune et satellites artificiels, vue géocentrique 3D. |
 | **Planètes à l'échelle** | Mercure à Neptune sur une même échelle en secondes d'arc. |
 | **Lune** | La Lune en grand sur tout l'écran, avec le fond d'étoiles et les planètes proches. |
@@ -87,7 +87,7 @@ Le bandeau bas est l'**horloge commune** des vues **Système Solaire**, **Suivi 
 
 ### Système Solaire
 
-Vue **3D** du Système solaire à l'instant choisi, dessinée par le moteur graphique GPU. Le Soleil est une source de lumière au centre. De très loin, il se lit comme une étoile très brillante, de l'ordre de la magnitude −5 : noyau serré, halo court et quatre branches de diffraction, plus lumineuse que Vénus. Ce n'est plus un disque blanc. Dès que les orbites de la Terre et de Mars sont lisibles, le halo reste à l'intérieur. En zoomant, l'étoile se fond progressivement dans le disque solaire : les branches s'effacent et le noyau grandit sur plusieurs crans de molette. Le curseur **Luminosité Soleil** part de 8. Une planète qui passe devant le cache. Les planètes texturées, les anneaux et les comètes sont éclairés par cette lumière. Les comètes assez brillantes (magnitude ≤ 5) ont un noyau et des queues ; les plus faibles sont de petits points visibles, d'autant plus petits que la magnitude est faible. Étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
+Vue **3D** du Système solaire à l'instant choisi, dessinée par le moteur graphique GPU. Le Soleil est une source de lumière au centre. De très loin, il se lit comme une étoile très brillante, de l'ordre de la magnitude −5 : noyau serré, halo court et quatre branches de diffraction, plus lumineuse que Vénus. Ce n'est plus un disque blanc. Dès que les orbites de la Terre et de Mars sont lisibles, le halo reste à l'intérieur. En zoomant, l'étoile se fond progressivement dans le disque solaire : les branches s'effacent et le noyau grandit sur plusieurs crans de molette. Le curseur **Luminosité Soleil** part de 8. Une planète qui passe devant le cache. Les planètes texturées, les anneaux, la Lune et les comètes sont éclairés par cette lumière. La Lune est dessinée près de la Terre : son diamètre suit l'échelle de la Terre affichée, et son centre est à **2 rayons terrestres affichés** du centre de la Terre, dans la direction réelle. Son orbite, gris clair comme celles des planètes, suit la case **Orbites des planètes**. Les comètes assez brillantes (magnitude ≤ 5) ont un noyau et des queues ; les plus faibles sont de petits points visibles, d'autant plus petits que la magnitude est faible. Étiquettes en français, fond d'étoiles du catalogue HYG (magnitude ≤ 8) sur la sphère céleste.
 
 **Comètes**
 
@@ -101,11 +101,11 @@ En haut au centre : **recherche de comète** (catalogue hors SOHO, périhélie e
 - **Bouton droit** + glisser : rotation (yaw / pitch). **Q** : rotation antihoraire. **E** : rotation horaire. **R** : rotation vers le haut. **F** : rotation vers le bas.
 - **Bouton gauche** + glisser : pan. **A** / **D** : vers la gauche / vers la droite.
 - Les touches restent enfoncées pour un mouvement continu. Le déplacement **A** / **D** et les rotations **Q** / **E** / **R** / **F** ralentissent quand le zoom rapproche un objet. Pendant la recherche de comète, les lettres restent dans le champ.
-- **Clic** (sans glisser) sur une planète : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Nord / Axe du pôle). Échap ferme la fenêtre.
+- **Clic** (sans glisser) sur une planète, ou sur la Lune : ouvre une fenêtre **« {planète} vue depuis la Terre »** (phase, carte, anneaux le cas échéant, cases Nord / Axe du pôle). Si le pointeur est sur le disque terrestre, la Terre garde la priorité sur la Lune. Échap ferme la fenêtre.
 - **Clic** sur une comète : ouvre sa fenêtre de détail.
 - Case **Afficher les comètes** (cochée par défaut).
-- Case **Orbites des planètes** (cochée par défaut). Les orbites des planètes sont gris clair. Décochée, elles disparaissent ; les planètes restent visibles.
-- Case **Étiquettes planètes** (cochée par défaut) : noms du Soleil et des planètes. Décochée, ces noms disparaissent ; les objets restent visibles.
+- Case **Orbites des planètes** (cochée par défaut). Les orbites des planètes et celle de la Lune sont gris clair. Décochée, elles disparaissent ; les planètes et la Lune restent visibles.
+- Case **Étiquettes planètes** (cochée par défaut) : noms du Soleil, des planètes et de la Lune. Décochée, ces noms disparaissent ; les objets restent visibles.
 - Case **Orbites des comètes** (cochée par défaut). Les orbites des comètes sont bleu acier foncé. Décochée, elles disparaissent ; les comètes restent visibles. La case est inactive quand **Afficher les comètes** est décochée.
 - Case **Étiquettes comètes** (cochée par défaut) : nom d'une comète si sa magnitude estimée est inférieure ou égale à 7. Décochée, ces noms disparaissent ; les comètes restent visibles. La case est inactive quand **Afficher les comètes** est décochée.
 - Curseur **Magnitude ≤** (défaut 12 ; les comètes plus faibles que le seuil sont masquées).
@@ -401,7 +401,7 @@ You can browse the **Solar System** in 3D, follow the satellites on **Suivi Sate
 
 | Button | Purpose |
 |--------|---------|
-| **Système Solaire** | 3D map of the Solar System (Sun, planets, and comets). |
+| **Système Solaire** | 3D map of the Solar System (Sun, planets, Moon, and comets). |
 | **Suivi Satellites (Terre)** | Earth, Moon, and artificial satellites, geocentric 3D. |
 | **Planètes à l'échelle** | Mercury through Neptune on one arcsecond scale. |
 | **Lune** | The Moon, large on screen, with the star field and nearby planets. |
@@ -449,7 +449,7 @@ The bottom bar is the **shared clock** for **Système Solaire**, **Suivi Satelli
 
 ### Solar System
 
-**3D** view of the Solar System at the chosen instant, drawn by the GPU graphics engine. The Sun is a light source at the centre. From far away it reads as a very bright star, around magnitude −5: tight core, short halo, and four diffraction spikes, brighter than Venus. It is no longer a white disk. Once the orbits of Earth and Mars are readable, the halo stays inside them. Zooming in melts the star gradually into the solar disk: the spikes fade and the core grows over several wheel notches. The **Luminosité Soleil** slider starts at 8. A planet passing in front hides it. Textured planets, rings, and comets are lit by that light. Bright enough comets (magnitude ≤ 5) show a nucleus and tails; fainter ones are small visible points, smaller as the magnitude fades. French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
+**3D** view of the Solar System at the chosen instant, drawn by the GPU graphics engine. The Sun is a light source at the centre. From far away it reads as a very bright star, around magnitude −5: tight core, short halo, and four diffraction spikes, brighter than Venus. It is no longer a white disk. Once the orbits of Earth and Mars are readable, the halo stays inside them. Zooming in melts the star gradually into the solar disk: the spikes fade and the core grows over several wheel notches. The **Luminosité Soleil** slider starts at 8. A planet passing in front hides it. Textured planets, rings, the Moon, and comets are lit by that light. The Moon is drawn near the Earth: its diameter follows the displayed Earth scale, and its centre sits **2 displayed Earth radii** from the Earth's centre, in the true direction. Its orbit, light gray like the planet orbits, follows **Orbites des planètes**. Bright enough comets (magnitude ≤ 5) show a nucleus and tails; fainter ones are small visible points, smaller as the magnitude fades. French labels, HYG stars (magnitude ≤ 8) on the celestial sphere.
 
 **Comets**
 
@@ -463,11 +463,11 @@ At the top centre: **comet search** (catalog excluding SOHO, perihelion between 
 - **Right-drag**: rotate (yaw / pitch). **Q**: counterclockwise. **E**: clockwise. **R**: rotate up. **F**: rotate down.
 - **Left-drag**: pan. **A** / **D**: left / right.
 - Hold a key for continuous motion. Pan **A** / **D** and rotations **Q** / **E** / **R** / **F** slow down as zoom brings an object closer. While the comet search field is focused, letters stay in that field.
-- **Click** (no drag) on a planet: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, North / Pole-axis checkboxes). Escape closes it.
+- **Click** (no drag) on a planet, or on the Moon: opens **« {planet} vue depuis la Terre »** (phase, map, rings when applicable, North / Pole-axis checkboxes). If the pointer is on the Earth's disk, the Earth keeps priority over the Moon. Escape closes it.
 - **Click** a comet: opens its detail window.
 - **Afficher les comètes** (on by default).
-- **Orbites des planètes** (on by default). Planet orbits are light gray. Unchecked, the orbits hide and the planets stay visible.
-- **Étiquettes planètes** (on by default): names of the Sun and the planets. Unchecked, those names hide and the objects stay visible.
+- **Orbites des planètes** (on by default). Planet orbits and the Moon's orbit are light gray. Unchecked, the orbits hide and the planets and the Moon stay visible.
+- **Étiquettes planètes** (on by default): names of the Sun, the planets, and the Moon. Unchecked, those names hide and the objects stay visible.
 - **Orbites des comètes** (on by default). Comet orbits are dark steel blue. Unchecked, the orbits hide and the comets stay visible. The box is disabled while **Afficher les comètes** is unchecked.
 - **Étiquettes comètes** (on by default): a comet name when its estimated magnitude is 7 or brighter. Unchecked, those names hide and the comets stay visible. The box is disabled while **Afficher les comètes** is unchecked.
 - **Magnitude ≤** slider (default 12; fainter comets are hidden).

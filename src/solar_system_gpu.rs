@@ -1,8 +1,8 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-12        *
+// * Dernières Modifications -->   2026-12-22        *
 // ***************************************************
-//! Scène GPU du Système Solaire : ciel, orbites, Soleil lumineux, planètes, comètes.
+//! Scène GPU du Système Solaire : ciel, orbites, Soleil lumineux, planètes, Lune, comètes.
 
 use bytemuck::{Pod, Zeroable};
 use image::RgbaImage;
@@ -27,6 +27,18 @@ const PLANETS: [Body; 8] = [
     Body::Saturn,
     Body::Uranus,
     Body::Neptune,
+];
+/// Globes texturés : les planètes, plus la Lune.
+const GLOBES: [Body; 9] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Earth,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+    Body::Moon,
 ];
 
 #[repr(C)]
@@ -289,7 +301,7 @@ impl SolarSystemGpu {
         let comet_sampler = gpu::clamp_sampler(device, "solar-comet");
         let max_dim = device.limits().max_texture_dimension_2d;
         let mut globes = Vec::new();
-        for body in PLANETS {
+        for body in GLOBES {
             let map = gpu::prepare_map(bodies::load_texture(body), max_dim);
             let stamp = bodies::texture_stamp(body);
             globes.push((
