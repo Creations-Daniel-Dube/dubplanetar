@@ -16,6 +16,7 @@ use crate::ephemerides_gen;
 use crate::ephemeris::{self, Appearance, Vec3};
 use crate::geolocation::{GeoStatus, GeoStore};
 use crate::panel::Panel;
+use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
 use crate::star_sprite::{self, StarSprites};
@@ -587,11 +588,15 @@ impl SkyDisks {
             if done.token != token {
                 continue;
             }
-            let Some((body, key)) = keys.iter().find(|(body, _)| sky_body_id(**body) == done.id) else {
+            let Some((body, key)) = keys.iter().find(|(body, _)| sky_body_id(**body) == done.id)
+            else {
                 continue;
             };
             let mut color = vision::present_disk(&done.image, north_down);
-            vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+            vision::scale_disk(
+                &mut color,
+                parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT),
+            );
             if let Some(cached) = self.cache.get_mut(body) {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = key.clone();
@@ -624,7 +629,11 @@ impl SkyDisks {
                 stamp: bodies::texture_stamp(planet.body),
                 north_down,
             };
-            if self.cache.get(&planet.body).is_some_and(|cached| cached.key == key) {
+            if self
+                .cache
+                .get(&planet.body)
+                .is_some_and(|cached| cached.key == key)
+            {
                 continue;
             }
             missing.push((planet.body, key));
@@ -633,7 +642,9 @@ impl SkyDisks {
             return false;
         }
         let already = self.requested.as_ref().is_some_and(|(_, keys)| {
-            missing.iter().all(|(body, key)| keys.get(body) == Some(key))
+            missing
+                .iter()
+                .all(|(body, key)| keys.get(body) == Some(key))
         });
         if !already {
             let token = self.pump.bump_token();
@@ -938,7 +949,10 @@ fn paint_sky_planets(
                 let [w, h] = cached.texture.size();
                 let radius_px = cached.key.radius_px.max(1) as f32;
                 let radius_pts = diam_pts * 0.5;
-                let display = egui::vec2(w as f32 * radius_pts / radius_px, h as f32 * radius_pts / radius_px);
+                let display = egui::vec2(
+                    w as f32 * radius_pts / radius_px,
+                    h as f32 * radius_pts / radius_px,
+                );
                 clip.image(
                     cached.texture.id(),
                     egui::Rect::from_center_size(at, display),
@@ -956,6 +970,7 @@ fn paint_sky_planets(
             planet.magnitude as f32,
             egui::Color32::from_rgb(r, g, b),
             12.0,
+            parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
         );
     }
 }
@@ -1011,6 +1026,7 @@ fn paint_labeled_star_marker(
         star.mag,
         star_catalog::color_for_bv(star.bv),
         12.0,
+        1.0,
     );
     clip.circle_stroke(pos, radius + 1.5, egui::Stroke::new(1.5, SKY_GREEN));
 }

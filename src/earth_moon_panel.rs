@@ -20,6 +20,7 @@ use crate::earth_moon_gpu::{
 };
 use crate::ephemeris::{self, Vec3};
 use crate::panel::Panel;
+use crate::parametres_visuels;
 use crate::sat_catalog::{self, Constellation, GpGroup, SatStore, Snapshot, ViewMode};
 use crate::sat_propagate::{self, OrbitBand, SatFix};
 use crate::state::{self, Observation};
@@ -356,6 +357,7 @@ impl Panel for EarthMoonPanel {
                     to_sun: to_sun_earth,
                     lon_offset: Body::Earth.texture_lon_offset() as f32,
                     albedo: albedo_f32(Body::Earth),
+                    light: 1.0,
                 },
                 moon: GlobeDraw {
                     center_km: moon_km,
@@ -369,6 +371,7 @@ impl Panel for EarthMoonPanel {
                     to_sun: to_sun_moon,
                     lon_offset: Body::Moon.texture_lon_offset() as f32,
                     albedo: albedo_f32(Body::Moon),
+                    light: parametres_visuels::FACTEUR_LUMINOSITE_LUNE_HORS_ECRAN_LUNE,
                 },
                 moon_farther: moon_z >= 0.0,
                 sats,

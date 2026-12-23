@@ -11,6 +11,7 @@ use image::RgbaImage;
 use crate::bodies::{self, Body};
 use crate::ephemeris::{self, Appearance};
 use crate::moon_paint::MoonPainter;
+use crate::parametres_visuels;
 use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem, Satellite};
 use crate::star_catalog;
@@ -154,7 +155,15 @@ impl SatelliteWindow {
             window = window.current_pos(pos);
         }
         window.show(ctx, |ui| {
-            self.contents(ui, observation, viewpoint, planet, jd, &app, system.as_ref());
+            self.contents(
+                ui,
+                observation,
+                viewpoint,
+                planet,
+                jd,
+                &app,
+                system.as_ref(),
+            );
         });
         if !open || self.close_request {
             *body = None;
@@ -335,6 +344,7 @@ impl SatelliteWindow {
                 system.planet_magnitude as f32,
                 egui::Color32::from_rgb(r, g, b),
                 12.0,
+                parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
             );
         }
         for moon in &system.moons {
@@ -475,7 +485,10 @@ impl SatelliteWindow {
 
 fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
-    vision::scale_disk(&mut color, vision::NORMAL_PLANET_LIGHT);
+    vision::scale_disk(
+        &mut color,
+        parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT),
+    );
     color
 }
 

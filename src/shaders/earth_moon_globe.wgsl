@@ -61,5 +61,6 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     if alpha < 0.04 {
         discard;
     }
-    return vec4<f32>(rgb * lit, alpha);
+    let light = select(1.0, globe.flags.y, globe.flags.y > 0.0);
+    return vec4<f32>(clamp(rgb * lit * light, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
 }

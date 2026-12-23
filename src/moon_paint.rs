@@ -10,6 +10,7 @@ use image::{Rgba, RgbaImage};
 
 use crate::bodies::{self, Body};
 use crate::disk::{self, DiskInput};
+use crate::parametres_visuels;
 use crate::satellites::{MAG_LIMIT, Satellite};
 use crate::star_sprite::StarSprites;
 use crate::telescope_optics;
@@ -24,6 +25,22 @@ pub struct TelescopeSight {
     pub brightness: f32,
     /// Pupille de sortie, pour la luminosité de surface des disques résolus.
     pub exit_pupil_mm: f64,
+}
+
+fn opacite_corps(moon: &Satellite) -> f32 {
+    if moon.name == "Lune" {
+        parametres_visuels::FACTEUR_LUMINOSITE_LUNE_HORS_ECRAN_LUNE
+    } else {
+        parametres_visuels::FACTEUR_LUMINOSITE_SATELLITES
+    }
+}
+
+fn lumiere_corps(moon: &Satellite, gain: f32) -> f32 {
+    if moon.name == "Lune" {
+        parametres_visuels::lumiere_lune_hors_ecran_lune(gain)
+    } else {
+        parametres_visuels::lumiere_satellite(gain)
+    }
 }
 
 /// 1 à la magnitude 5, 0 au-delà de 16. L'étirement en puissance garde
@@ -119,9 +136,12 @@ impl MoonPainter {
                 let gain = f64::from(alpha) / 255.0;
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
-                let moon_light = telescope_optics::disk_layer_gain(
-                    false,
-                    telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm),
+                let moon_light = lumiere_corps(
+                    moon,
+                    telescope_optics::disk_layer_gain(
+                        false,
+                        telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm),
+                    ),
                 );
                 let texture =
                     self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain, moon_light, true);
@@ -152,7 +172,7 @@ impl MoonPainter {
                         exit_pupil_mm: sight.exit_pupil_mm,
                     },
                     sight.brightness,
-                    1.0,
+                    opacite_corps(moon),
                 );
             }
         } else {
@@ -165,20 +185,12 @@ impl MoonPainter {
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
                 let light = if moon.name == "Lune" {
-                    vision::NORMAL_MOON_LIGHT
+                    parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
                 } else {
-                    vision::NORMAL_PLANET_LIGHT
+                    parametres_visuels::lumiere_satellite(vision::NORMAL_PLANET_LIGHT)
                 };
-                let texture = self.moon_disk(
-                    ctx,
-                    moon,
-                    minute,
-                    radius_px,
-                    gain_q,
-                    gain,
-                    light,
-                    false,
-                );
+                let texture =
+                    self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain, light, false);
                 let ppp_f = ppp as f32;
                 let size = texture.size();
                 let display = egui::vec2(size[0] as f32 / ppp_f, size[1] as f32 / ppp_f);
@@ -197,6 +209,7 @@ impl MoonPainter {
                     moon.magnitude as f32,
                     egui::Color32::from_rgb(r, g, b),
                     MAG_LIMIT,
+                    opacite_corps(moon),
                 );
             }
         }
@@ -207,7 +220,9 @@ impl MoonPainter {
         let radius = if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
             diameter_pts * 0.5
         } else {
-            telescope_optics::sprite_side_pts(moon.magnitude as f32) * 0.5
+            parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(
+                moon.magnitude as f32,
+            )) * 0.5
         };
         painter.text(
             egui::pos2(at.x, at.y + radius + 3.0),

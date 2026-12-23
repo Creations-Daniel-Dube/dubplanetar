@@ -181,9 +181,19 @@ fn geometric_star_size(mag: f32, anchor: f32, faint_ratio: f32, bright_ratio: f3
 pub fn sprite_side_pts(mag: f32) -> f32 {
     let mag = mag.max(-5.0);
     if mag >= 12.0 {
-        return geometric_star_size(12.0, SPRITE_ANCHOR_PTS, SPRITE_FAINT_RATIO, SPRITE_BRIGHT_RATIO);
+        return geometric_star_size(
+            12.0,
+            SPRITE_ANCHOR_PTS,
+            SPRITE_FAINT_RATIO,
+            SPRITE_BRIGHT_RATIO,
+        );
     }
-    geometric_star_size(mag, SPRITE_ANCHOR_PTS, SPRITE_FAINT_RATIO, SPRITE_BRIGHT_RATIO)
+    geometric_star_size(
+        mag,
+        SPRITE_ANCHOR_PTS,
+        SPRITE_FAINT_RATIO,
+        SPRITE_BRIGHT_RATIO,
+    )
 }
 
 /// Gain de lumière du cœur, `(D / 7 mm)²`.
@@ -522,7 +532,8 @@ mod tests {
     fn bright_star_steps_accelerate_toward_magnitude_minus_five() {
         let mut previous_step = 0.0_f32;
         for mag in (-4..=5).rev() {
-            let step = core_diameter_pts((mag - 1) as f32, 1.0) - core_diameter_pts(mag as f32, 1.0);
+            let step =
+                core_diameter_pts((mag - 1) as f32, 1.0) - core_diameter_pts(mag as f32, 1.0);
             if mag < 5 {
                 assert!(
                     step > previous_step,
@@ -547,11 +558,17 @@ mod tests {
         assert!((core_flux(gain_50) - 51.0).abs() < 0.1);
         assert!((core_flux(gain_400) / core_flux(gain_50) - 64.0).abs() < 1e-9);
         assert!(core_flux(gain_50) > 1.0);
-        let bright_50 = core_alpha(1.0, gain_50, limiting_magnitude(50.0), STAR_LIGHT_DEFAULT).unwrap();
+        let bright_50 =
+            core_alpha(1.0, gain_50, limiting_magnitude(50.0), STAR_LIGHT_DEFAULT).unwrap();
         let bright_400 =
             core_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
-        let faint_400 =
-            core_alpha(12.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        let faint_400 = core_alpha(
+            12.0,
+            gain_400,
+            limiting_magnitude(400.0),
+            STAR_LIGHT_DEFAULT,
+        )
+        .unwrap();
         assert_eq!(bright_50, 255);
         assert_eq!(bright_400, 255);
         assert_eq!(faint_400, 255);
@@ -564,8 +581,10 @@ mod tests {
         assert!(core_diameter_pts(8.0, 1.0) > core_diameter_pts(12.0, 1.0));
         assert!((core_diameter_pts(12.0, 1.0) - 1.0).abs() < 1e-4);
         assert!(core_diameter_pts(-4.3, 1.0) < spike_length_pts(-4.3));
-        let halo_bright = sprite_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
-        let halo_field = sprite_alpha(8.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        let halo_bright =
+            sprite_alpha(1.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
+        let halo_field =
+            sprite_alpha(8.0, gain_400, limiting_magnitude(400.0), STAR_LIGHT_DEFAULT).unwrap();
         assert!(halo_bright > halo_field);
     }
 
@@ -695,8 +714,7 @@ mod tests {
             jupiter > neptune + 0.4,
             "Jupiter {jupiter} Neptune {neptune}"
         );
-        let io_50 =
-            look(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
+        let io_50 = look(5.0, (50.0_f64 / 7.0).powi(2), limiting_magnitude(50.0), 6.0).unwrap();
         let io_200 = look(
             5.0,
             (200.0_f64 / 7.0).powi(2),
@@ -711,9 +729,21 @@ mod tests {
             6.0,
         )
         .unwrap();
-        assert!(io_50.1 >= 120, "halo d'Io trop faible à 50 mm : {}", io_50.1);
-        assert!(io_200.1 >= 160, "halo d'Io trop faible à 200 mm : {}", io_200.1);
-        assert!(io_400.1 >= 180, "halo d'Io trop faible à 400 mm : {}", io_400.1);
+        assert!(
+            io_50.1 >= 120,
+            "halo d'Io trop faible à 50 mm : {}",
+            io_50.1
+        );
+        assert!(
+            io_200.1 >= 160,
+            "halo d'Io trop faible à 200 mm : {}",
+            io_200.1
+        );
+        assert!(
+            io_400.1 >= 180,
+            "halo d'Io trop faible à 400 mm : {}",
+            io_400.1
+        );
         assert!(io_200.0 >= 3.4, "Io trop petit à 200 mm : {}", io_200.0);
         assert!(io_400.1 > io_50.1);
         let core_50 = core_alpha(

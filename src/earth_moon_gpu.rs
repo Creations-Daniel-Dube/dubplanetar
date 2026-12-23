@@ -70,6 +70,8 @@ pub struct GlobeDraw {
     pub to_sun: Vec3,
     pub lon_offset: f32,
     pub albedo: [f32; 3],
+    /// Multiplicateur de lumière du globe. 1 = éclat actuel.
+    pub light: f32,
 }
 
 pub struct LineStrip {
@@ -726,7 +728,12 @@ fn write_globe(queue: &wgpu::Queue, buffer: &wgpu::Buffer, draw: &GlobeDraw, has
             draw.albedo[2],
             draw.lon_offset,
         ],
-        flags: [if has_texture { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        flags: [
+            if has_texture { 1.0 } else { 0.0 },
+            draw.light.max(0.0),
+            0.0,
+            0.0,
+        ],
     };
     queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
 }
