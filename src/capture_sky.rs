@@ -1,8 +1,8 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-28        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
-//! Compositeur hors écran du ciel d'enregistrement : couleur, objets, paysage.
+//! Compositeur hors écran du ciel d'enregistrement : couleur, objets, sol.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -85,11 +85,6 @@ pub enum SkyTarget {
     Pair(Body, Body),
 }
 
-struct Decor {
-    image: RgbaImage,
-    skyline_y: f32,
-}
-
 struct DiskCache {
     key: DiskKey,
     image: RgbaImage,
@@ -108,9 +103,6 @@ pub struct SkyComposer {
     moon_bump: Option<Arc<HeightMap>>,
     moon_bump_loaded: bool,
     disks: Vec<DiskCache>,
-    decor_day: Option<Decor>,
-    decor_night: Option<Decor>,
-    decor_loaded: bool,
 }
 
 impl SkyComposer {
@@ -121,9 +113,6 @@ impl SkyComposer {
             moon_bump: None,
             moon_bump_loaded: false,
             disks: Vec::new(),
-            decor_day: None,
-            decor_night: None,
-            decor_loaded: false,
         }
     }
 
@@ -143,12 +132,11 @@ impl SkyComposer {
         self.ensure_assets();
         let mut image = RgbaImage::new(width.max(2), height.max(2));
         let (sun_ra, sun_dec, _) = ephemerides_gen::sun_equatorial_at(jd);
-        let (_, sun_alt) = ephemerides_gen::horizontal_coords(sun_ra, sun_dec, jd, site);
+        let (sun_az, sun_alt) = ephemerides_gen::horizontal_coords(sun_ra, sun_dec, jd, site);
         paint_sky(&mut image, camera, sun_alt);
 
         let mut hits = Vec::new();
         let mag_limit = mag_limit_for_zoom(camera.zoom);
-        let star_fade = star_visibility(sun_alt);
         let optics = telescope_optics::naked_eye(f64::from(mag_limit));
 
         star_catalog::visit_named_stars(mag_limit, |ra, dec, mag, bv, name| {
@@ -162,8 +150,8 @@ impl SkyComposer {
             if !on_canvas(width, height, x, y, 40.0) {
                 return;
             }
-            let fade = if mag > 1.5 { star_fade } else { 1.0 };
-            if fade < 0.04 {
+            let fade = sky_object_opacity(mag, sun_alt, mag_limit);
+            if fade < 0.12 {
                 return;
             }
             self.paint_star(&mut image, x, y, mag, star_catalog::color_for_bv(bv), optics, fade);
@@ -190,16 +178,11 @@ impl SkyComposer {
             optics,
             comets,
         );
-        self.paint_decor(&mut image, camera, sun_alt);
+        paint_ground(&mut image, camera, sun_az, sun_alt);
         (image, hits)
     }
 
     fn ensure_assets(&mut self) {
-        if !self.decor_loaded {
-            self.decor_day = load_decor("terre_jour");
-            self.decor_night = load_decor("terre_nuit");
-            self.decor_loaded = true;
-        }
         if !self.moon_bump_loaded {
             self.moon_bump = bodies::bump_file(Body::Moon)
                 .and_then(|p| bodies::load_bump_file(&p))
@@ -253,6 +236,9 @@ impl SkyComposer {
         };
         let mut image = image;
         scale_rgba(&mut image, light * parametres_visuels::lumiere_planete(1.0));
+        if body == Body::Moon {
+            lift_moon_night(&mut image);
+        }
         if self.disks.len() > 24 {
             self.disks.remove(0);
         }
@@ -357,11 +343,7 @@ impl SkyComposer {
                     self.paint_moons(image, hits, jd, site, camera, *body, *az, *alt, px_per_deg, optics);
                 }
             } else {
-                let fade = if mag > 2.0 {
-                    star_visibility(sun_alt).max(0.35)
-                } else {
-                    1.0
-                };
+                let fade = sky_object_opacity(mag, sun_alt, mag_limit_for_zoom(camera.zoom)).max(0.55);
                 let [r, g, b] = body.albedo();
                 self.paint_star(image, x, y, mag, egui_rgb(r, g, b), optics, fade);
             }
@@ -437,6 +419,8 @@ impl SkyComposer {
                         let moon = self.disk_image(Body::Moon, jd, radius);
                         let north = north_screen_angle(camera, width, height, mra, mdec, jd, site);
                         blit_rotated(image, &moon, mx, my, north);
+                        // La Lune couvre le disque, mais le Soleil continue d'émettre autour.
+                        paint_sun_corona(image, sx, sy, sun_r as f32, mx, my, moon_r as f32);
                     }
                 }
             }
@@ -598,29 +582,6 @@ impl SkyComposer {
         }
         fill_circle(image, x, y, radius.max(0.6), [255, 255, 255, core]);
     }
-
-    fn paint_decor(&self, image: &mut RgbaImage, camera: SkyCamera, sun_alt: f64) {
-        let width = image.width();
-        let height = image.height();
-        let horizon_y = match project(camera, width, height, camera.look_az_deg, 0.0) {
-            Some((_, y)) => y,
-            None if camera.look_alt_deg >= 0.0 => height as f32 + 8.0,
-            None => -8.0,
-        };
-        let day_w = decor_day_weight(sun_alt);
-        let night_w = 1.0 - day_w;
-        let scale = camera.zoom as f32;
-        if let Some(decor) = &self.decor_day {
-            if day_w > 0.02 {
-                blit_decor(image, decor, horizon_y, scale, day_w);
-            }
-        }
-        if let Some(decor) = &self.decor_night {
-            if night_w > 0.02 {
-                blit_decor(image, decor, horizon_y, scale, night_w);
-            }
-        }
-    }
 }
 
 fn paint_one_moon(
@@ -726,31 +687,6 @@ fn body_id(body: Body) -> u8 {
         Body::Earth => 7,
         Body::Moon => 8,
     }
-}
-
-fn load_decor(stem: &str) -> Option<Decor> {
-    let image = bodies::load_texture_stem(stem)?;
-    let skyline_y = skyline_row(&image);
-    Some(Decor { image, skyline_y })
-}
-
-fn skyline_row(image: &RgbaImage) -> f32 {
-    let w = image.width();
-    let h = image.height();
-    let mut rows = Vec::new();
-    for x in (0..w).step_by(8) {
-        for y in 0..h {
-            if image.get_pixel(x, y).0[3] > 40 {
-                rows.push(y as f32);
-                break;
-            }
-        }
-    }
-    if rows.is_empty() {
-        return h as f32 * 0.66;
-    }
-    rows.sort_by(|a, b| a.total_cmp(b));
-    rows[rows.len() / 2]
 }
 
 /// Direction locale (est, nord, haut) d'un azimut / hauteur.
@@ -956,12 +892,209 @@ fn twilight_amount(sun_alt: f64) -> f32 {
     }
 }
 
-fn decor_day_weight(sun_alt: f64) -> f32 {
-    (((sun_alt + 4.0) / 8.0).clamp(0.0, 1.0)) as f32
+/// Hauteur de l'œil au-dessus du sol, en mètres.
+const EYE_HEIGHT_M: f64 = 1.7;
+
+/// Sol en perspective dans la même caméra que le ciel.
+/// PNG `terre_jour` / `terre_nuit` : conservés, non dessinés pour l'instant.
+fn paint_ground(image: &mut RgbaImage, camera: SkyCamera, sun_az: f64, sun_alt: f64) {
+    let width = image.width();
+    let height = image.height();
+    let (look, right, up) = camera_basis(camera);
+    let fov = fov_deg(camera.zoom).to_radians();
+    let focal = (f64::from(width) * 0.5) / (fov * 0.5).tan();
+    if !focal.is_finite() || focal.abs() < 1e-6 {
+        return;
+    }
+    let sun_dir = altaz_vec(sun_az, sun_alt);
+    let half_w = f64::from(width) * 0.5;
+    let half_h = f64::from(height) * 0.5;
+    for y in 0..height {
+        let dy = -(f64::from(y) + 0.5 - half_h) / focal;
+        for x in 0..width {
+            let dx = (f64::from(x) + 0.5 - half_w) / focal;
+            let dir = (look + right * dx + up * dy).normalized();
+            // Sous l'horizon géométrique : le rayon touche le sol.
+            if dir.z >= -1e-5 {
+                continue;
+            }
+            let rgb = shade_ground_pixel(dir, sun_dir, sun_alt);
+            image.put_pixel(x, y, Rgba([rgb[0], rgb[1], rgb[2], 255]));
+        }
+    }
 }
 
-fn star_visibility(sun_alt: f64) -> f32 {
-    (1.0 - day_amount(sun_alt) * 0.96).clamp(0.0, 1.0)
+fn shade_ground_pixel(dir: Vec3, sun_dir: Vec3, sun_alt: f64) -> [u8; 3] {
+    let (east, north, dist) = ground_hit(dir);
+    let normal = ground_normal(east, north, dist);
+    let day = day_amount(sun_alt);
+    let twilight = twilight_amount(sun_alt);
+    let sun_up = (((sun_alt + 1.5) / 6.0).clamp(0.0, 1.0)) as f32;
+    let ndotl = normal.dot(sun_dir).max(0.0) as f32;
+
+    let ambient = 0.04 + 0.28 * day + 0.16 * twilight * (1.0 - 0.55 * day);
+    let diffuse = ndotl * sun_up * (0.38 + 0.42 * day);
+    let mut light = (ambient + diffuse).clamp(0.0, 1.2);
+    if sun_alt <= -12.0 {
+        // Nuit astronomique : le sol reste presque noir.
+        let deep = ((-12.0 - sun_alt) / 6.0).clamp(0.0, 1.0) as f32;
+        light *= 1.0 - 0.92 * deep;
+    }
+
+    let day_albedo = [46.0, 104.0, 48.0];
+    let night_albedo = [5.0, 7.0, 5.0];
+    let tw_albedo = [58.0, 62.0, 34.0];
+    let mut albedo = [
+        night_albedo[0] + (day_albedo[0] - night_albedo[0]) * day,
+        night_albedo[1] + (day_albedo[1] - night_albedo[1]) * day,
+        night_albedo[2] + (day_albedo[2] - night_albedo[2]) * day,
+    ];
+    let tw_mix = twilight * (1.0 - day);
+    albedo = [
+        albedo[0] + (tw_albedo[0] - albedo[0]) * tw_mix,
+        albedo[1] + (tw_albedo[1] - albedo[1]) * tw_mix,
+        albedo[2] + (tw_albedo[2] - albedo[2]) * tw_mix,
+    ];
+
+    let warm = twilight * sun_up;
+    let tint = [1.0 + 0.22 * warm, 1.0 - 0.02 * warm, 1.0 - 0.28 * warm];
+    let mut rgb = [
+        albedo[0] * light * tint[0],
+        albedo[1] * light * tint[1],
+        albedo[2] * light * tint[2],
+    ];
+
+    let haze = (1.0 - (-dist / 1100.0).exp()) as f32;
+    let haze_rgb = if sun_alt >= 6.0 {
+        [142.0, 168.0, 158.0]
+    } else if sun_alt >= -6.0 {
+        [96.0, 62.0, 44.0]
+    } else {
+        [3.0, 4.0, 5.0]
+    };
+    let haze_w = haze * (0.18 + 0.42 * day + 0.22 * twilight);
+    for i in 0..3 {
+        rgb[i] = rgb[i] + (haze_rgb[i] - rgb[i]) * haze_w;
+    }
+    [
+        rgb[0].round().clamp(0.0, 255.0) as u8,
+        rgb[1].round().clamp(0.0, 255.0) as u8,
+        rgb[2].round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+fn ground_hit(dir: Vec3) -> (f64, f64, f64) {
+    let mut t = EYE_HEIGHT_M / -dir.z;
+    let mut east = dir.x * t;
+    let mut north = dir.y * t;
+    let relief = ground_height(east, north);
+    let t_relief = (EYE_HEIGHT_M - relief) / -dir.z;
+    if t_relief > 0.05 {
+        t = t_relief;
+        east = dir.x * t;
+        north = dir.y * t;
+    }
+    let dist = (east * east + north * north).sqrt();
+    (east, north, dist)
+}
+
+fn ground_height(east: f64, north: f64) -> f64 {
+    let dist = (east * east + north * north).sqrt();
+    let near = 1.0 / (1.0 + dist / 280.0);
+    let hills = 7.0 * (east * 0.016).sin() * (north * 0.013).cos()
+        + 3.2 * ((east * 0.7 + north) * 0.038).sin()
+        + 1.4 * ((north * 0.8 - east) * 0.07).cos();
+    hills * (0.22 + 0.78 * near)
+}
+
+fn ground_normal(east: f64, north: f64, dist: f64) -> Vec3 {
+    let step = (0.8 + dist * 0.01).clamp(0.8, 12.0);
+    let h = ground_height(east, north);
+    let hx = ground_height(east + step, north);
+    let hy = ground_height(east, north + step);
+    Vec3::new(-(hx - h) / step, -(hy - h) / step, 1.0).normalized()
+}
+
+/// Magnitude limite imposée par la luminosité du ciel.
+/// La nuit, c'est la limite du zoom. Le jour, vers −3,6 : Vénus reste visible, pas les étoiles faibles à l'œil nu.
+pub fn sky_limiting_magnitude(sun_alt: f64, night_limit: f32) -> f32 {
+    let day_limit = -3.6;
+    let t = ((sun_alt + 18.0) / 26.0).clamp(0.0, 1.0) as f32;
+    let smooth = t * t * (3.0 - 2.0 * t);
+    night_limit + (day_limit - night_limit) * smooth
+}
+
+/// Opacité d'un astre selon sa magnitude et la luminosité du ciel.
+/// Sur cet écran, une étoile du champ reste assez claire pour se lire sur le bleu du jour.
+pub fn sky_object_opacity(mag: f32, sun_alt: f64, night_limit: f32) -> f32 {
+    let sky_limit = sky_limiting_magnitude(sun_alt, night_limit);
+    let over = mag - sky_limit;
+    let physical = if over <= -0.35 {
+        1.0
+    } else if over >= 1.7 {
+        0.0
+    } else {
+        (1.0 - (over + 0.35) / 2.05).clamp(0.0, 1.0)
+    };
+    if mag > night_limit {
+        return physical;
+    }
+    let reach = ((night_limit - mag) / (night_limit + 4.0).max(1.0)).clamp(0.0, 1.0);
+    let readable = 0.64 + 0.30 * reach;
+    let twilight = 1.0 - 0.08 * day_amount(sun_alt);
+    physical.max(readable * twilight).clamp(0.0, 1.0)
+}
+
+/// Nom de phase et fraction éclairée de la Lune.
+pub fn moon_phase_label(jd: f64) -> (&'static str, f64) {
+    let illuminated = ephemeris::appearance(Body::Moon, jd).illuminated;
+    let waxing = moon_is_waxing(jd);
+    let name = if illuminated < 0.03 {
+        "Nouvelle Lune"
+    } else if illuminated > 0.97 {
+        "Pleine Lune"
+    } else if (illuminated - 0.5).abs() <= 0.06 {
+        if waxing {
+            "Premier quartier"
+        } else {
+            "Dernier quartier"
+        }
+    } else if illuminated < 0.5 {
+        if waxing {
+            "Premier croissant"
+        } else {
+            "Dernier croissant"
+        }
+    } else if waxing {
+        "Gibbeuse croissante"
+    } else {
+        "Gibbeuse décroissante"
+    };
+    (name, illuminated)
+}
+
+fn moon_is_waxing(jd: f64) -> bool {
+    let moon = ephemeris::moon_geocentric_j2000(jd);
+    let earth = ephemeris::heliocentric(Body::Earth, jd);
+    let moon_ra = moon.y.atan2(moon.x);
+    let sun_ra = (-earth.y).atan2(-earth.x);
+    (moon_ra - sun_ra).rem_euclid(std::f64::consts::TAU) < std::f64::consts::PI
+}
+
+fn lift_moon_night(image: &mut RgbaImage) {
+    for px in image.pixels_mut() {
+        if px.0[3] < 8 {
+            continue;
+        }
+        let peak = px.0[0].max(px.0[1]).max(px.0[2]);
+        if peak >= 42 {
+            continue;
+        }
+        // Côté nuit : assez de lumière cendrée pour que le disque ne soit pas un rond noir.
+        px.0[0] = px.0[0].max(46);
+        px.0[1] = px.0[1].max(46);
+        px.0[2] = px.0[2].max(42);
+    }
 }
 
 #[cfg(test)]
@@ -988,8 +1121,37 @@ fn on_canvas(width: u32, height: u32, x: f32, y: f32, pad: f32) -> bool {
 }
 
 fn paint_sun(image: &mut RgbaImage, cx: f32, cy: f32, radius: f32) {
+    paint_sun_disk(image, cx, cy, radius, None);
+}
+
+/// Couronne hors du disque lunaire, pour que le Soleil reste une source de lumière pendant l'occultation.
+fn paint_sun_corona(
+    image: &mut RgbaImage,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    moon_x: f32,
+    moon_y: f32,
+    moon_r: f32,
+) {
+    paint_sun_disk(
+        image,
+        cx,
+        cy,
+        radius,
+        Some((moon_x, moon_y, moon_r.max(1.0))),
+    );
+}
+
+fn paint_sun_disk(
+    image: &mut RgbaImage,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    hide_inside: Option<(f32, f32, f32)>,
+) {
     let r = radius.max(2.0);
-    let glow = r * 3.2;
+    let glow = r * 8.5;
     let x0 = (cx - glow).floor() as i32;
     let y0 = (cy - glow).floor() as i32;
     let x1 = (cx + glow).ceil() as i32;
@@ -1002,24 +1164,35 @@ fn paint_sun(image: &mut RgbaImage, cx: f32, cy: f32, radius: f32) {
             if d > glow {
                 continue;
             }
+            if let Some((mx, my, mr)) = hide_inside {
+                let md = (x as f32 + 0.5 - mx).hypot(y as f32 + 0.5 - my);
+                if md <= mr {
+                    continue;
+                }
+                if d <= r {
+                    continue;
+                }
+            }
             if d <= r {
                 let limb = (d / r).clamp(0.0, 1.0);
-                let shade = 1.0 - 0.28 * limb * limb;
+                let shade = 1.0 - 0.10 * limb * limb;
                 blend(
                     image,
                     x,
                     y,
                     [
-                        (255.0 * shade) as u8,
-                        (236.0 * shade) as u8,
-                        (170.0 * shade) as u8,
+                        255,
+                        (252.0 * shade) as u8,
+                        (214.0 * shade) as u8,
                         255,
                     ],
                 );
             } else {
                 let t = 1.0 - (d - r) / (glow - r);
-                let a = (t * t * 140.0) as u8;
-                blend(image, x, y, [255, 220, 140, a]);
+                let core = (t * t * 230.0) as u8;
+                let halo = (t.powf(1.35) * 150.0) as u8;
+                let a = core.max(halo);
+                blend(image, x, y, [255, 236, 170, a]);
             }
         }
     }
@@ -1068,35 +1241,6 @@ fn scale_rgba(image: &mut RgbaImage, factor: f32) {
         px.0[0] = (f32::from(px.0[0]) * factor).round().clamp(0.0, 255.0) as u8;
         px.0[1] = (f32::from(px.0[1]) * factor).round().clamp(0.0, 255.0) as u8;
         px.0[2] = (f32::from(px.0[2]) * factor).round().clamp(0.0, 255.0) as u8;
-    }
-}
-
-fn blit_decor(dst: &mut RgbaImage, decor: &Decor, horizon_y: f32, zoom: f32, weight: f32) {
-    let dw = dst.width() as f32;
-    let dh = dst.height() as f32;
-    let src_w = decor.image.width() as f32;
-    let src_h = decor.image.height() as f32;
-    // À 1×, le PNG couvre la largeur. Le zoom agrandit autour du centre.
-    let scale = (dw / src_w) * zoom;
-    let draw_w = src_w * scale;
-    let draw_h = src_h * scale;
-    let left = (dw - draw_w) * 0.5;
-    let top = horizon_y - decor.skyline_y * scale;
-    let x0 = left.floor().max(0.0) as u32;
-    let y0 = top.floor().max(0.0) as u32;
-    let x1 = (left + draw_w).ceil().min(dw) as u32;
-    let y1 = (top + draw_h).ceil().min(dh) as u32;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let u = (x as f32 + 0.5 - left) / scale;
-            let v = (y as f32 + 0.5 - top) / scale;
-            let sample = sample_rgba(&decor.image, u, v);
-            if sample[3] < 2 {
-                continue;
-            }
-            let a = (f32::from(sample[3]) * weight).round().clamp(0.0, 255.0) as u8;
-            blend(dst, x as i32, y as i32, [sample[0], sample[1], sample[2], a]);
-        }
     }
 }
 
@@ -1291,6 +1435,145 @@ mod tests {
         assert_eq!(night, [0, 0, 0]);
         let day = sky_sample(20.0);
         assert!(day[2] > day[0], "ciel de jour bleu, obtenu {day:?}");
+    }
+
+    #[test]
+    fn ground_is_green_by_day_and_dark_by_night() {
+        let camera = SkyCamera {
+            look_az_deg: 180.0,
+            look_alt_deg: 0.0,
+            zoom: 1.0,
+        };
+        let sky = Rgba([20, 40, 180, 255]);
+        let mut day = RgbaImage::from_pixel(160, 90, sky);
+        paint_ground(&mut day, camera, 180.0, 40.0);
+        let day_px = day.get_pixel(80, 82).0;
+        assert!(
+            day_px[1] > day_px[0] && day_px[1] > day_px[2] && day_px[1] > 40,
+            "sol de jour vert, obtenu {day_px:?}"
+        );
+
+        let mut night = RgbaImage::from_pixel(160, 90, sky);
+        paint_ground(&mut night, camera, 180.0, -25.0);
+        let night_px = night.get_pixel(80, 82).0;
+        assert!(
+            night_px[0] < 16 && night_px[1] < 16 && night_px[2] < 16,
+            "sol de nuit sombre, obtenu {night_px:?}"
+        );
+    }
+
+    #[test]
+    fn ground_horizon_follows_unproject() {
+        let camera = SkyCamera {
+            look_az_deg: 40.0,
+            look_alt_deg: 12.0,
+            zoom: 1.0,
+        };
+        let sky = Rgba([10, 20, 200, 255]);
+        let mut image = RgbaImage::from_pixel(200, 120, sky);
+        paint_ground(&mut image, camera, 90.0, 30.0);
+        let mut saw_ground = false;
+        let mut saw_sky = false;
+        for y in 0..image.height() {
+            for x in 0..image.width() {
+                let Some((_, alt)) = unproject(
+                    camera,
+                    image.width(),
+                    image.height(),
+                    x as f32 + 0.5,
+                    y as f32 + 0.5,
+                ) else {
+                    continue;
+                };
+                let px = image.get_pixel(x, y).0;
+                if alt > 0.6 {
+                    assert_eq!(px, sky.0, "au-dessus de l'horizon, pixel ({x},{y}) alt {alt}");
+                    saw_sky = true;
+                } else if alt < -0.6 {
+                    assert_ne!(px, sky.0, "sous l'horizon, pixel ({x},{y}) alt {alt}");
+                    saw_ground = true;
+                }
+            }
+        }
+        assert!(saw_sky && saw_ground, "la vue doit montrer ciel et sol");
+
+        let high = SkyCamera {
+            look_az_deg: 40.0,
+            look_alt_deg: 42.0,
+            zoom: 1.0,
+        };
+        let mut up = RgbaImage::from_pixel(200, 120, sky);
+        paint_ground(&mut up, high, 90.0, 30.0);
+        let bottom = up.get_pixel(100, 119).0;
+        let (_, bottom_alt) = unproject(high, 200, 120, 100.5, 119.5).unwrap();
+        assert!(
+            bottom_alt > 0.6,
+            "en visant haut, le bas de l'image reste au-dessus de l'horizon, alt {bottom_alt}"
+        );
+        assert_eq!(bottom, sky.0, "pas de sol collé en bas quand on vise le ciel");
+    }
+
+    #[test]
+    fn daytime_stars_stay_readable_and_venus_stays_full() {
+        let night_limit = mag_limit_for_zoom(1.0);
+        let star = sky_object_opacity(4.5, 40.0, night_limit);
+        assert!(
+            star > 0.45,
+            "une étoile du champ doit rester lisible de jour, opacité {star}"
+        );
+        let venus = sky_object_opacity(-4.2, 40.0, night_limit);
+        assert!(
+            (venus - 1.0).abs() < 1e-4,
+            "Vénus reste pleine de jour, opacité {venus}"
+        );
+        let night = sky_object_opacity(4.5, -20.0, night_limit);
+        assert!(night > star, "la nuit, l'étoile est plus présente qu'au jour");
+        let twilight_faint = sky_object_opacity(4.5, -8.0, night_limit);
+        let twilight_bright = sky_object_opacity(0.2, -8.0, night_limit);
+        assert!(
+            twilight_bright > twilight_faint,
+            "au crépuscule, l'étoile brillante {twilight_bright} dépasse la faible {twilight_faint}"
+        );
+        assert!(sky_limiting_magnitude(-20.0, night_limit) > 4.5);
+        assert!(sky_limiting_magnitude(30.0, night_limit) < -3.0);
+    }
+
+    #[test]
+    fn full_moon_phase_label_and_disk() {
+        let dt = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2012, 5, 6, 3, 35, 0).unwrap();
+        let jd = ephemeris::julian_day_utc(dt);
+        let (phase, illuminated) = moon_phase_label(jd);
+        assert_eq!(phase, "Pleine Lune");
+        assert!(illuminated > 0.97, "fraction {illuminated}");
+        let mut composer = SkyComposer::new();
+        let img = composer.disk_image(Body::Moon, jd, 36);
+        let mut max = 0_u8;
+        let mut darkest = 255_u8;
+        for px in img.pixels() {
+            if px.0[3] < 200 {
+                continue;
+            }
+            max = max.max(px.0[0]).max(px.0[1]).max(px.0[2]);
+            darkest = darkest.min(px.0[0].max(px.0[1]).max(px.0[2]));
+        }
+        assert!(max > 180, "pleine lune trop sombre, max {max}");
+        assert!(darkest >= 42, "le disque ne doit pas rester noir, min {darkest}");
+    }
+
+    #[test]
+    fn sun_disk_is_brighter_than_a_planet_disk_sample() {
+        let mut image = RgbaImage::from_pixel(80, 80, Rgba([90, 140, 200, 255]));
+        paint_sun(&mut image, 40.0, 40.0, 8.0);
+        let core = image.get_pixel(40, 40).0;
+        let glow = image.get_pixel(58, 40).0;
+        assert!(
+            core[0] > 240 && core[1] > 230,
+            "cœur solaire trop terne {core:?}"
+        );
+        assert!(
+            glow[0] > 140 && glow[0] > glow[2],
+            "le Soleil doit éclairer autour du disque, obtenu {glow:?}"
+        );
     }
 
     #[test]

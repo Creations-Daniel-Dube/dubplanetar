@@ -435,7 +435,8 @@ impl CaptureWindow {
             if let Some(pos) = response.interact_pointer_pos() {
                 if let Some(hit) = self.hit_at(&response, rect).cloned() {
                     self.selected = Some(hit.target.clone());
-                    self.info = Some(SkyInfo::from_hit(&hit, pos));
+                    let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
+                    self.info = Some(SkyInfo::from_hit(&hit, pos, jd));
                 } else {
                     self.info = None;
                     self.selected = None;
@@ -456,8 +457,22 @@ impl CaptureWindow {
                 egui::Color32::WHITE,
             );
         }
+        self.refresh_info();
         self.paint_selection(ui, rect);
         self.show_info(ui);
+    }
+
+    fn refresh_info(&mut self) {
+        let Some(selected) = self.selected.clone() else {
+            return;
+        };
+        let Some(anchor) = self.info.as_ref().map(|info| info.anchor) else {
+            return;
+        };
+        let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
+        if let Some(hit) = self.hits.iter().find(|hit| hit.target == selected) {
+            self.info = Some(SkyInfo::from_hit(hit, anchor, jd));
+        }
     }
 
     fn paint_selection(&self, ui: &egui::Ui, rect: egui::Rect) {
@@ -825,10 +840,15 @@ impl CaptureWindow {
 }
 
 impl SkyInfo {
-    fn from_hit(hit: &SkyHit, anchor: egui::Pos2) -> Self {
+    fn from_hit(hit: &SkyHit, anchor: egui::Pos2, jd: f64) -> Self {
         let mut lines = vec![format!("Magnitude  {:.1}", hit.mag)];
         if matches!(hit.target, SkyTarget::Star { .. }) && hit.bv.is_none() {
             lines.push("B−V = —".into());
+        }
+        if matches!(hit.target, SkyTarget::Body(Body::Moon)) {
+            let (phase, illuminated) = crate::capture_sky::moon_phase_label(jd);
+            lines.push(format!("Phase  {phase}"));
+            lines.push(format!("Éclairée  {:.0} %", illuminated * 100.0));
         }
         Self {
             title: hit.name.clone(),
