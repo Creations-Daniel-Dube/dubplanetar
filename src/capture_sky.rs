@@ -127,15 +127,6 @@ pub struct GpuSun {
 }
 
 #[derive(Clone, Copy)]
-pub struct GpuPoint {
-    pub x: f32,
-    pub y: f32,
-    pub mag: f32,
-    pub color: [u8; 3],
-    pub opacity: f32,
-}
-
-#[derive(Clone, Copy)]
 pub struct GpuFill {
     pub x: f32,
     pub y: f32,
@@ -150,6 +141,8 @@ pub struct GpuStarLike {
     pub mag: f32,
     pub color: [u8; 3],
     pub opacity: f32,
+    /// Les planètes gardent le halo de leur magnitude, sans aigrette de diffraction.
+    pub spikes: bool,
 }
 
 /// Objets hors catalogue d'étoiles, déjà projetés pour une image.
@@ -161,7 +154,6 @@ pub struct GpuSkyScene {
     pub disks: Vec<GpuBillboard>,
     pub comets: Vec<GpuBillboard>,
     pub sun: Option<GpuSun>,
-    pub points: Vec<GpuPoint>,
     pub fills: Vec<GpuFill>,
     pub star_likes: Vec<GpuStarLike>,
 }
@@ -216,7 +208,16 @@ impl SkyComposer {
             if fade < 0.12 {
                 return;
             }
-            self.paint_star(&mut image, x, y, mag, star_catalog::color_for_bv(bv), optics, fade);
+            self.paint_star(
+                &mut image,
+                x,
+                y,
+                mag,
+                star_catalog::color_for_bv(bv),
+                optics,
+                fade,
+                true,
+            );
             hits.push(SkyHit {
                 x,
                 y,
@@ -267,7 +268,6 @@ impl SkyComposer {
             disks: Vec::new(),
             comets: Vec::new(),
             sun: None,
-            points: Vec::new(),
             fills: Vec::new(),
             star_likes: Vec::new(),
         };
@@ -386,6 +386,7 @@ impl SkyComposer {
                         egui_rgb(255, 236, 170),
                         optics,
                         1.0,
+                        true,
                     );
                 }
                 hits.push(SkyHit {
@@ -448,7 +449,7 @@ impl SkyComposer {
                 }
             } else {
                 let [r, g, b] = body.albedo();
-                paint_planet_point(image, x, y, mag, [r, g, b], fade);
+                self.paint_star(image, x, y, mag, egui_rgb(r, g, b), optics, fade, false);
             }
             hits.push(SkyHit {
                 x,
@@ -488,6 +489,7 @@ impl SkyComposer {
                             egui_rgb(230, 230, 220),
                             optics,
                             1.0,
+                            true,
                         );
                     }
                     let moon_app = ephemeris::appearance(Body::Moon, jd);
@@ -567,6 +569,7 @@ impl SkyComposer {
                         mag: -26.7,
                         color: [255, 236, 170],
                         opacity: 1.0,
+                        spikes: true,
                     });
                 }
                 scene.hits.push(SkyHit {
@@ -663,12 +666,13 @@ impl SkyComposer {
                 }
             } else {
                 let [r, g, b] = body.albedo();
-                scene.points.push(GpuPoint {
+                scene.star_likes.push(GpuStarLike {
                     x,
                     y,
                     mag,
                     color: [r, g, b],
                     opacity: fade,
+                    spikes: false,
                 });
             }
             scene.hits.push(SkyHit {
@@ -724,6 +728,7 @@ impl SkyComposer {
                             mag: -12.0,
                             color: [230, 230, 220],
                             opacity: 1.0,
+                            spikes: true,
                         });
                     }
                     let moon_app = ephemeris::appearance(Body::Moon, jd);
@@ -873,6 +878,7 @@ impl SkyComposer {
                     mag: moon.magnitude as f32,
                     color: moon.color,
                     opacity: 1.0,
+                    spikes: true,
                 });
             }
             if let Some(shadow) = moon.shadow {
@@ -968,6 +974,7 @@ impl SkyComposer {
                     mag: mag as f32,
                     color: [180, 220, 255],
                     opacity: fade,
+                    spikes: true,
                 });
             }
             scene.hits.push(SkyHit {
@@ -1097,6 +1104,7 @@ impl SkyComposer {
                     egui_rgb(180, 220, 255),
                     optics,
                     fade,
+                    true,
                 );
             }
             hits.push(SkyHit {
@@ -1124,6 +1132,7 @@ impl SkyComposer {
         color: egui::Color32,
         optics: OpticsResult,
         opacity: f32,
+        spikes: bool,
     ) {
         if opacity <= 0.01 {
             return;
@@ -1144,12 +1153,16 @@ impl SkyComposer {
         if mag < 12.0 {
             let tint = star_sprite::saturate_halo_rgb(color);
             let side = parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(mag));
-            let (lo, hi, t) = star_sprite::sprite_pair(mag);
-            blit_sprite(image, &self.sprites[lo], x, y, side, tint, halo, 1.0 - t);
-            if t > 0.01 && hi != lo {
-                blit_sprite(image, &self.sprites[hi], x, y, side, tint, halo, t);
+            if spikes {
+                let (lo, hi, t) = star_sprite::sprite_pair(mag);
+                blit_sprite(image, &self.sprites[lo], x, y, side, tint, halo, 1.0 - t);
+                if t > 0.01 && hi != lo {
+                    blit_sprite(image, &self.sprites[hi], x, y, side, tint, halo, t);
+                }
+                paint_spikes(image, x, y, mag, optics.light_gain, halo);
+            } else {
+                paint_round_halo(image, x, y, side * 0.5, tint, halo);
             }
-            paint_spikes(image, x, y, mag, optics.light_gain, halo);
         }
         fill_circle(image, x, y, radius.max(0.6), [255, 255, 255, core]);
     }
@@ -1215,6 +1228,7 @@ fn paint_one_moon(
             egui_rgb(moon.color[0], moon.color[1], moon.color[2]),
             optics,
             1.0,
+            true,
         );
     }
     if let Some(shadow) = moon.shadow {
@@ -1610,55 +1624,6 @@ pub fn sky_object_opacity(mag: f32, sun_alt: f64, night_limit: f32) -> f32 {
     }
 }
 
-/// Planète trop petite pour un disque : point d'œil nu, sans le portrait d'étoile brillante.
-fn paint_planet_point(
-    image: &mut RgbaImage,
-    x: f32,
-    y: f32,
-    mag: f32,
-    color: [u8; 3],
-    opacity: f32,
-) {
-    if opacity < 0.12 {
-        return;
-    }
-    let bright = ((1.0 - mag) / 6.0).clamp(0.18, 1.0);
-    let core = (1.35 + 1.35 * bright).max(1.8);
-    let halo = core * 2.4;
-    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
-    let x0 = (x - halo - 1.0).floor() as i32;
-    let y0 = (y - halo - 1.0).floor() as i32;
-    let x1 = (x + halo + 1.0).ceil() as i32;
-    let y1 = (y + halo + 1.0).ceil() as i32;
-    for py in y0..=y1 {
-        for px in x0..=x1 {
-            let d = (px as f32 + 0.5 - x).hypot(py as f32 + 0.5 - y);
-            if d > halo {
-                continue;
-            }
-            if d <= core {
-                blend(
-                    image,
-                    px,
-                    py,
-                    [
-                        color[0].max(220),
-                        color[1].max(220),
-                        color[2].max(210),
-                        alpha,
-                    ],
-                );
-            } else {
-                let t = 1.0 - (d - core) / (halo - core).max(0.2);
-                let a = (f32::from(alpha) * t * t * 0.55).round() as u8;
-                if a > 2 {
-                    blend(image, px, py, [color[0], color[1], color[2], a]);
-                }
-            }
-        }
-    }
-}
-
 /// Nom de phase et fraction éclairée de la Lune.
 pub fn moon_phase_label(jd: f64) -> (&'static str, f64) {
     let illuminated = ephemeris::appearance(Body::Moon, jd).illuminated;
@@ -2032,6 +1997,35 @@ fn paint_spikes(image: &mut RgbaImage, cx: f32, cy: f32, mag: f32, light_gain: f
         let d = length * t;
         for (dx, dy) in [(d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)] {
             blend(image, (cx + dx) as i32, (cy + dy) as i32, [255, 255, 255, a]);
+        }
+    }
+}
+
+fn paint_round_halo(
+    image: &mut RgbaImage,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    tint: [u8; 3],
+    alpha: u8,
+) {
+    let r = radius.max(1.0);
+    let x0 = (cx - r - 1.0).floor() as i32;
+    let y0 = (cy - r - 1.0).floor() as i32;
+    let x1 = (cx + r + 1.0).ceil() as i32;
+    let y1 = (cy + r + 1.0).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+            if d > r {
+                continue;
+            }
+            let t = 1.0 - d / r;
+            let a = (f32::from(alpha) * t * t).round().clamp(0.0, 255.0) as u8;
+            if a < 2 {
+                continue;
+            }
+            blend(image, x, y, [tint[0], tint[1], tint[2], a]);
         }
     }
 }

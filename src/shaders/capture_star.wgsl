@@ -6,7 +6,7 @@ struct Frame {
     lens: vec4<f32>,
     /// x = temps sidéral local (rad), y = latitude (rad), z = hauteur du Soleil, w = facteur halo.
     site: vec4<f32>,
-    /// x = facteur cœur, y = inutilisé, z = inutilisé, w = inutilisé.
+    /// x = facteur cœur, y = facteur de saturation, z = gain des croix, w = inutilisé.
     optics: vec4<f32>,
     sprite_size: array<vec4<f32>, 12>,
 }
@@ -31,6 +31,7 @@ struct VsOut {
     @location(3) fade: f32,
     @location(4) local: vec2<f32>,
     @location(5) half_side: f32,
+    @location(6) spikes: f32,
 }
 
 fn horizontal(ra: f32, dec: f32) -> vec2<f32> {
@@ -117,7 +118,16 @@ fn color_for_bv(bv: f32) -> vec3<f32> {
 
 fn saturate_halo(color: vec3<f32>) -> vec3<f32> {
     let gray = (color.r + color.g + color.b) / 3.0;
-    return clamp(vec3<f32>(gray) + (color - vec3<f32>(gray)) * 1.80, vec3<f32>(0.0), vec3<f32>(1.0));
+    let sat = 1.80 * frame.optics.y;
+    return clamp(vec3<f32>(gray) + (color - vec3<f32>(gray)) * sat, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn spike_length(mag: f32) -> f32 {
+    if mag >= 7.0 {
+        return 0.0;
+    }
+    let reach = clamp((7.0 - mag) / 8.0, 0.0, 1.35);
+    return sprite_side(mag) * (0.28 + 0.22 * reach) * frame.optics.z;
 }
 
 fn halo_alpha(mag: f32) -> f32 {
@@ -132,6 +142,7 @@ struct PlacedIn {
     @location(2) mag: f32,
     @location(3) fade: f32,
     @location(4) tint: vec4<f32>,
+    @location(5) spikes: f32,
 }
 
 @vertex
@@ -142,6 +153,7 @@ fn vs_placed(input: PlacedIn) -> VsOut {
     out.mag = input.mag;
     out.color = vec4<f32>(saturate_halo(input.tint.rgb), 1.0);
     out.fade = input.fade;
+    out.spikes = input.spikes;
     let side = sprite_side(input.mag) * frame.site.w;
     let half_side = max(side, 2.0) * 0.5;
     out.half_side = half_side;
@@ -159,6 +171,7 @@ fn vs_main(input: VsIn) -> VsOut {
     out.mag = input.mag;
     out.color = vec4<f32>(saturate_halo(color_for_bv(input.bv)), 1.0);
     out.fade = 0.0;
+    out.spikes = 1.0;
     out.half_side = 1.0;
     out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
 
@@ -223,16 +236,27 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     var premul = vec3<f32>(0.0);
     var alpha = 0.0;
     if mag < 12.0 {
-        let pair = sprite_pair(mag);
-        let lo = i32(pair.x);
-        let hi = i32(pair.y);
-        var sample = sample_sprite(lo, input.uv);
-        if pair.z > 0.01 && hi != lo {
-            sample = mix(sample, sample_sprite(hi, input.uv), pair.z);
+        if input.spikes < 0.5 {
+            let halo_r = max(input.half_side, 1.0);
+            let halo_dist = length(input.local) * input.half_side;
+            if halo_dist <= halo_r {
+                let t = 1.0 - halo_dist / halo_r;
+                let halo_a = t * t * (halo_alpha(mag) * input.fade / 255.0);
+                premul = input.color.rgb * halo_a;
+                alpha = halo_a;
+            }
+        } else {
+            let pair = sprite_pair(mag);
+            let lo = i32(pair.x);
+            let hi = i32(pair.y);
+            var sample = sample_sprite(lo, input.uv);
+            if pair.z > 0.01 && hi != lo {
+                sample = mix(sample, sample_sprite(hi, input.uv), pair.z);
+            }
+            let sprite_a = sample.a * (halo_alpha(mag) * input.fade / 255.0);
+            premul = input.color.rgb * sprite_a;
+            alpha = sprite_a;
         }
-        let sprite_a = sample.a * (halo_alpha(mag) * input.fade / 255.0);
-        premul = input.color.rgb * sprite_a;
-        alpha = sprite_a;
     }
     let dist = length(input.local) * input.half_side;
     let core_r = max(geometric_core(mag), 0.6);
@@ -241,9 +265,8 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
         premul = mix(premul, vec3<f32>(core_a), core_a);
         alpha = max(alpha, core_a);
     }
-    if mag < 7.0 {
-        let reach = clamp((7.0 - mag) / 8.0, 0.0, 1.35);
-        let length_px = sprite_side(mag) * frame.site.w * (0.28 + 0.22 * reach);
+    if mag < 7.0 && input.spikes >= 0.5 {
+        let length_px = spike_length(mag);
         let ax = abs(input.local.x) * input.half_side;
         let ay = abs(input.local.y) * input.half_side;
         if length_px >= 3.0 && ((ay < 1.1 && ax <= length_px) || (ax < 1.1 && ay <= length_px)) {

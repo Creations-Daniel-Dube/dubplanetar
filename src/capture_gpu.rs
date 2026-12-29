@@ -74,6 +74,7 @@ struct PlacedStar {
     mag: f32,
     fade: f32,
     tint: [f32; 4],
+    spikes: f32,
 }
 
 #[repr(C)]
@@ -117,6 +118,7 @@ pub struct CaptureGpu {
     indices: wgpu::Buffer,
     stars: wgpu::Buffer,
     star_count: u32,
+    hyg_count: u32,
     placed: wgpu::Buffer,
     placed_capacity: u32,
     sprites: wgpu::Buffer,
@@ -244,7 +246,8 @@ impl CaptureGpu {
                         1 => Float32x2,
                         2 => Float32,
                         3 => Float32,
-                        4 => Float32x4
+                        4 => Float32x4,
+                        5 => Float32
                     ],
                 },
             ],
@@ -299,7 +302,7 @@ impl CaptureGpu {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let star_instances = build_stars();
+        let (star_instances, hyg_count) = build_stars();
         let stars = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("capture-stars"),
             contents: bytemuck::cast_slice(&star_instances),
@@ -392,6 +395,7 @@ impl CaptureGpu {
             indices,
             stars,
             star_count: star_instances.len() as u32,
+            hyg_count,
             placed,
             placed_capacity: 64,
             sprites,
@@ -483,7 +487,12 @@ impl CaptureGpu {
                 scene.sun_alt as f32,
                 parametres_visuels::FACTEUR_TAILLE_HALO_ETOILES,
             ],
-            optics: [FACTEUR_TAILLE_COEUR_ETOILES, 0.0, 0.0, 0.0],
+            optics: [
+                FACTEUR_TAILLE_COEUR_ETOILES,
+                parametres_visuels::FACTEUR_SATURATION_HALO_ETOILES,
+                crate::telescope_optics::spike_gain(1.0),
+                0.0,
+            ],
             sprite_size: self.sprite_size,
         };
         self.render_state
@@ -510,6 +519,7 @@ impl CaptureGpu {
                     star.color[2] as f32 / 255.0,
                     1.0,
                 ],
+                spikes: if star.spikes { 1.0 } else { 0.0 },
             })
             .collect();
         self.ensure_placed_capacity(placed.len() as u32);
@@ -568,7 +578,11 @@ impl CaptureGpu {
                 pass.set_vertex_buffer(0, self.corners.slice(..));
                 pass.set_vertex_buffer(1, self.stars.slice(..));
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..6, 0, 0..self.star_count);
+                // HYG d'abord. La couche faible ne part que si le zoom dépasse la magnitude 8.
+                pass.draw_indexed(0..6, 0, 0..self.hyg_count);
+                if scene.mag_limit > 8.0 && self.star_count > self.hyg_count {
+                    pass.draw_indexed(0..6, 0, self.hyg_count..self.star_count);
+                }
             }
             if !placed.is_empty() {
                 pass.set_pipeline(&self.placed_pipeline);
@@ -682,24 +696,6 @@ impl CaptureGpu {
             });
             binds.push(SpriteBind::White);
         }
-        for point in &scene.points {
-            let bright = ((1.0 - point.mag) / 6.0).clamp(0.18, 1.0);
-            let core = (1.35 + 1.35 * bright).max(1.8);
-            let halo = core * 2.4;
-            draws.push(SpriteInstance {
-                center: [point.x, point.y],
-                half_size: [halo + 1.0, halo + 1.0],
-                angle_mode: [0.0, 2.0],
-                tint: [
-                    point.color[0].max(220) as f32 / 255.0,
-                    point.color[1].max(220) as f32 / 255.0,
-                    point.color[2].max(210) as f32 / 255.0,
-                    point.opacity,
-                ],
-                extra: [core, halo, 0.0, 0.0],
-            });
-            binds.push(SpriteBind::White);
-        }
         for disk in &scene.disks {
             let (half_w, half_h) = self
                 .disks
@@ -770,7 +766,7 @@ impl CaptureGpu {
     }
 }
 
-fn build_stars() -> Vec<StarInstance> {
+fn build_stars() -> (Vec<StarInstance>, u32) {
     let mut out = Vec::new();
     star_catalog::visit_hyg(|ra, dec, mag, bv| {
         out.push(StarInstance {
@@ -780,6 +776,7 @@ fn build_stars() -> Vec<StarInstance> {
             bv: bv.unwrap_or(99.0),
         });
     });
+    let hyg_count = out.len() as u32;
     star_catalog::visit_faint(|ra, dec, mag, bv| {
         out.push(StarInstance {
             ra: ra as f32,
@@ -788,7 +785,7 @@ fn build_stars() -> Vec<StarInstance> {
             bv: bv.unwrap_or(99.0),
         });
     });
-    out
+    (out, hyg_count)
 }
 
 fn star_atlas() -> (Vec<RgbaImage>, [[f32; 4]; 12]) {
@@ -1055,5 +1052,325 @@ mod tests {
             renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
         };
         crate::capture_gpu::CaptureGpu::new(state).expect("pipelines capture");
+    }
+
+    fn render_state() -> Option<egui_wgpu::RenderState> {
+        let instance = wgpu::Instance::default();
+        let adapter = match block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) {
+            Ok(adapter) => adapter,
+            Err(_) => return None,
+        };
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("capture-readback"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            memory_hints: wgpu::MemoryHints::Performance,
+            ..Default::default()
+        }))
+        .ok()?;
+        let renderer = egui_wgpu::Renderer::new(
+            &device,
+            crate::gpu::COLOR_FORMAT,
+            egui_wgpu::RendererOptions::default(),
+        );
+        Some(egui_wgpu::RenderState {
+            adapter: adapter.clone(),
+            available_adapters: vec![adapter],
+            instance,
+            device,
+            queue,
+            target_format: crate::gpu::COLOR_FORMAT,
+            renderer: std::sync::Arc::new(egui::mutex::RwLock::new(renderer)),
+        })
+    }
+
+    fn site() -> crate::geolocation::ObserverSite {
+        crate::geolocation::ObserverSite {
+            lat_deg: 45.5,
+            lon_deg: -73.6,
+            city: "Test".into(),
+            country: "CA".into(),
+            source: "test".into(),
+        }
+    }
+
+    fn jd_for_sun(site: &crate::geolocation::ObserverSite, night: bool) -> f64 {
+        let start = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, 21, 0, 0, 0).unwrap();
+        for hour in 0..48 {
+            let jd = crate::ephemeris::julian_day_utc(start + chrono::Duration::hours(hour));
+            let (ra, dec, _) = crate::ephemerides_gen::sun_equatorial_at(jd);
+            let (_, alt) = crate::ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+            if night && alt < -20.0 {
+                return jd;
+            }
+            if !night && alt > 15.0 {
+                return jd;
+            }
+        }
+        panic!("pas d'instant {} pour le site de test", if night { "de nuit" } else { "de jour" });
+    }
+
+    fn bright_pixels(image: &image::RgbaImage, y0: u32, y1: u32) -> usize {
+        let mut count = 0;
+        for y in y0..y1.min(image.height()) {
+            for x in 0..image.width() {
+                let px = image.get_pixel(x, y).0;
+                if u16::from(px[0]) + u16::from(px[1]) + u16::from(px[2]) > 48 {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn capture_gpu_matches_cpu_sky_ground_and_star_tint() {
+        let Some(state) = render_state() else {
+            return;
+        };
+        let mut gpu = crate::capture_gpu::CaptureGpu::new(state).expect("GPU capture");
+        let mut composer = crate::capture_sky::SkyComposer::new();
+        let comets = crate::comet_catalog::new_store();
+        let site = site();
+        let width = 960;
+        let height = 540;
+
+        let day_jd = jd_for_sun(&site, false);
+        let horizon = crate::capture_sky::SkyCamera {
+            look_az_deg: 180.0,
+            look_alt_deg: 0.0,
+            zoom: 1.0,
+        };
+        gpu.render(
+            &mut composer,
+            width,
+            height,
+            day_jd,
+            &site,
+            horizon,
+            &comets,
+            true,
+        )
+        .expect("rendu jour");
+        let day = gpu.read_pixels().expect("pixels jour");
+        let sky = day.get_pixel(width / 2, 8).0;
+        let ground = day.get_pixel(width / 2, height - 8).0;
+        eprintln!("jour ciel {sky:?} sol {ground:?}");
+        assert!(
+            sky[2] > sky[0] && sky[2] > 80,
+            "ciel de jour bleu, obtenu {sky:?}"
+        );
+        assert!(
+            ground[1] > ground[0] && ground[1] > ground[2] && ground[1] > 40,
+            "sol de jour vert sous l'horizon, obtenu {ground:?}"
+        );
+
+        let night_jd = jd_for_sun(&site, true);
+        let high = crate::capture_sky::SkyCamera {
+            look_az_deg: 180.0,
+            look_alt_deg: 40.0,
+            zoom: 1.0,
+        };
+        gpu.render(
+            &mut composer,
+            width,
+            height,
+            night_jd,
+            &site,
+            high,
+            &comets,
+            true,
+        )
+        .expect("rendu nuit");
+        let night = gpu.read_pixels().expect("pixels nuit");
+        let (cpu_night, _) = composer.render(width, height, night_jd, &site, high, &comets);
+        let gpu_bright = bright_pixels(&night, 0, height);
+        let cpu_bright = bright_pixels(&cpu_night, 0, height);
+        let gpu_lit = night
+            .pixels()
+            .filter(|px| u16::from(px.0[0]) + u16::from(px.0[1]) + u16::from(px.0[2]) > 8)
+            .count();
+        let cpu_lit = cpu_night
+            .pixels()
+            .filter(|px| u16::from(px.0[0]) + u16::from(px.0[1]) + u16::from(px.0[2]) > 8)
+            .count();
+        eprintln!("nuit pixels lumineux GPU {gpu_bright} CPU {cpu_bright} ; non noirs GPU {gpu_lit} CPU {cpu_lit}");
+
+        gpu.render(
+            &mut composer,
+            width,
+            height,
+            night_jd,
+            &site,
+            horizon,
+            &comets,
+            true,
+        )
+        .expect("rendu nuit horizon");
+        let night_horizon = gpu.read_pixels().expect("pixels nuit horizon");
+        let (cpu_horizon, _) = composer.render(width, height, night_jd, &site, horizon, &comets);
+        let gpu_bottom = night_horizon.get_pixel(width / 2, height - 6).0;
+        let cpu_bottom = cpu_horizon.get_pixel(width / 2, height - 6).0;
+        let gpu_low = bright_pixels(&night_horizon, height * 3 / 4, height);
+        let cpu_low = bright_pixels(&cpu_horizon, height * 3 / 4, height);
+        eprintln!("nuit horizon bas GPU {gpu_bottom:?} CPU {cpu_bottom:?} ; bas lumineux GPU {gpu_low} CPU {cpu_low}");
+        let down = crate::capture_sky::SkyCamera {
+            look_az_deg: 180.0,
+            look_alt_deg: -8.0,
+            zoom: 1.0,
+        };
+        gpu.render(
+            &mut composer,
+            width,
+            height,
+            night_jd,
+            &site,
+            down,
+            &comets,
+            true,
+        )
+        .expect("rendu vers le sol");
+        let down_img = gpu.read_pixels().expect("pixels sol");
+        let (cpu_down, _) = composer.render(width, height, night_jd, &site, down, &comets);
+        let gpu_down_lit = bright_pixels(&down_img, 0, height);
+        let cpu_down_lit = bright_pixels(&cpu_down, 0, height);
+        let gpu_down_px = down_img.get_pixel(width / 2, height / 2).0;
+        let cpu_down_px = cpu_down.get_pixel(width / 2, height / 2).0;
+        eprintln!(
+            "visée -8° centre GPU {gpu_down_px:?} CPU {cpu_down_px:?} ; lumineux GPU {gpu_down_lit} CPU {cpu_down_lit}"
+        );
+
+        assert!(
+            gpu_lit < cpu_lit.saturating_mul(5) / 4 + 400,
+            "à 1× le GPU doit rester près du compositeur CPU : non noirs GPU {gpu_lit}, CPU {cpu_lit}"
+        );
+        assert!(
+            gpu_bright < cpu_bright.saturating_mul(3) / 2 + 400,
+            "à 1× le GPU ne doit pas semer la couche faible : GPU {gpu_bright}, CPU {cpu_bright}"
+        );
+        assert!(
+            gpu_down_lit < cpu_down_lit.saturating_mul(3) / 2 + 400,
+            "en visant le sol, les étoiles GPU restent celles du CPU : GPU {gpu_down_lit}, CPU {cpu_down_lit}"
+        );
+
+        let mut checked = false;
+        for star in crate::star_catalog::stars() {
+            let Some(bv) = star.bv else {
+                continue;
+            };
+            if star.mag > 2.2 || bv < 1.25 {
+                continue;
+            }
+            let (az, alt) =
+                crate::ephemerides_gen::horizontal_coords(star.ra, star.dec, night_jd, &site);
+            if alt < 12.0 {
+                continue;
+            }
+            let aimed = crate::capture_sky::SkyCamera {
+                look_az_deg: az,
+                look_alt_deg: alt,
+                zoom: 1.0,
+            };
+            gpu.render(
+                &mut composer,
+                width,
+                height,
+                night_jd,
+                &site,
+                aimed,
+                &comets,
+                true,
+            )
+            .expect("rendu étoile");
+            let star_img = gpu.read_pixels().expect("pixels étoile");
+            let Some((x, y)) = crate::capture_sky::project(aimed, width, height, az, alt) else {
+                continue;
+            };
+            let sx = x.round() as i32;
+            let sy = y.round() as i32;
+            if sx < 12 || sy < 12 || sx >= width as i32 - 12 || sy >= height as i32 - 12 {
+                continue;
+            }
+            let mut red = 0u32;
+            let mut blue = 0u32;
+            let mut samples = 0u32;
+            for dy in -7..=7 {
+                for dx in -7..=7 {
+                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                    if !(4.0..=7.0).contains(&dist) {
+                        continue;
+                    }
+                    let px = star_img
+                        .get_pixel((sx + dx) as u32, (sy + dy) as u32)
+                        .0;
+                    red += u32::from(px[0]);
+                    blue += u32::from(px[2]);
+                    samples += 1;
+                }
+            }
+            let (cpu_star, _) = composer.render(width, height, night_jd, &site, aimed, &comets);
+            let mut cpu_red = 0u32;
+            let mut cpu_blue = 0u32;
+            for dy in -7..=7 {
+                for dx in -7..=7 {
+                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                    if !(4.0..=7.0).contains(&dist) {
+                        continue;
+                    }
+                    let px = cpu_star.get_pixel((sx + dx) as u32, (sy + dy) as u32).0;
+                    cpu_red += u32::from(px[0]);
+                    cpu_blue += u32::from(px[2]);
+                }
+            }
+            let mut gpu_spike = 0i32;
+            let mut cpu_spike = 0i32;
+            for dx in 1..80 {
+                let gx = (sx + dx) as u32;
+                if gx >= width {
+                    break;
+                }
+                let gp = star_img.get_pixel(gx, sy as u32).0;
+                let cp = cpu_star.get_pixel(gx, sy as u32).0;
+                if u16::from(gp[0]) + u16::from(gp[1]) + u16::from(gp[2]) > 40 {
+                    gpu_spike = dx;
+                }
+                if u16::from(cp[0]) + u16::from(cp[1]) + u16::from(cp[2]) > 40 {
+                    cpu_spike = dx;
+                }
+            }
+            let gpu_side = star_img.get_pixel((sx + 6) as u32, (sy + 6) as u32).0;
+            let cpu_side = cpu_star.get_pixel((sx + 6) as u32, (sy + 6) as u32).0;
+            eprintln!(
+                "étoile {} B−V {bv} halo GPU R {red} B {blue} ; CPU R {cpu_red} B {cpu_blue} ; croix GPU {gpu_spike} CPU {cpu_spike} ; pixel GPU {gpu_side:?} CPU {cpu_side:?}",
+                star.display_name()
+            );
+            assert!(samples > 0, "halo échantillonné");
+            assert!(
+                gpu_side[0] > gpu_side[2].saturating_add(12) && gpu_side[0] > gpu_side[1],
+                "halo GPU d'une étoile froide orangé, obtenu {gpu_side:?}"
+            );
+            assert!(
+                cpu_side[0] > cpu_side[2],
+                "référence CPU : halo froid plus rouge que bleu, obtenu {cpu_side:?}"
+            );
+            let gpu_gap = i16::from(gpu_side[0]) - i16::from(gpu_side[2]);
+            let cpu_gap = i16::from(cpu_side[0]) - i16::from(cpu_side[2]);
+            assert!(
+                gpu_gap + 8 >= cpu_gap,
+                "teinte GPU trop pâle : écart GPU {gpu_gap}, CPU {cpu_gap}, pixels {gpu_side:?} / {cpu_side:?}"
+            );
+            assert!(
+                gpu_spike <= cpu_spike + 6,
+                "croix GPU trop longue : GPU {gpu_spike}px, CPU {cpu_spike}px"
+            );
+            checked = true;
+            break;
+        }
+        assert!(checked, "aucune étoile froide brillante dans le champ de nuit");
     }
 }
