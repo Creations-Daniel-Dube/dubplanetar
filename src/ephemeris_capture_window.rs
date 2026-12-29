@@ -12,7 +12,7 @@ use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, Timelike, Ut
 use image::RgbaImage;
 
 use crate::bodies::Body;
-use crate::capture_sky::{SkyCamera, SkyComposer, SkyHit, ZOOM_MAX, ZOOM_MIN};
+use crate::capture_sky::{fov_deg, safe_zoom, SkyCamera, SkyComposer, SkyHit, SkyTarget, ZOOM_BASE};
 use crate::capture_video::Mp4Recorder;
 use crate::comet_catalog::{CometElements, CometStore};
 use crate::ephemerides_event_window::SelectedEvent;
@@ -197,6 +197,17 @@ pub struct CaptureWindow {
     frames_written: u64,
     last_video: Option<RgbaImage>,
     aimed: bool,
+    track: Option<SkyTarget>,
+    info: Option<SkyInfo>,
+    selected: Option<SkyTarget>,
+}
+
+#[derive(Clone)]
+struct SkyInfo {
+    title: String,
+    lines: Vec<String>,
+    anchor: egui::Pos2,
+    bv: Option<f32>,
 }
 
 impl CaptureWindow {
@@ -225,6 +236,9 @@ impl CaptureWindow {
             frames_written: 0,
             last_video: None,
             aimed: false,
+            track: None,
+            info: None,
+            selected: None,
         }
     }
 
@@ -236,13 +250,16 @@ impl CaptureWindow {
         self.when = launch.start_when();
         self.step_unit = StepUnit::Seconds;
         self.step_amount = 1;
-        self.camera.zoom = 1.0;
+        self.camera.zoom = ZOOM_BASE;
         self.preview = None;
         self.preview_key = None;
         self.hits.clear();
         self.status.clear();
         self.stop_recording();
         self.aimed = false;
+        self.track = Some(target_from_aim(&launch.aim));
+        self.info = None;
+        self.selected = None;
         if let Some(site) = site {
             self.aim_at(&launch.aim, site);
             self.aimed = true;
@@ -308,6 +325,7 @@ impl CaptureWindow {
         if !self.aimed {
             if let (Some(site), Some(launch)) = (site, self.launch.as_ref()) {
                 let aim = launch.aim.clone();
+                self.track = Some(target_from_aim(&aim));
                 self.aim_at(&aim, site);
                 self.aimed = true;
                 self.preview_key = None;
@@ -315,6 +333,8 @@ impl CaptureWindow {
                     self.status.clear();
                 }
             }
+        } else if let Some(site) = site {
+            self.follow_track(site, comets);
         }
         if self.recording {
             self.pump_record(site, comets);
@@ -338,12 +358,25 @@ impl CaptureWindow {
 
     fn paint_sky(&mut self, ui: &mut egui::Ui, site: Option<&ObserverSite>, comets: &CometStore) {
         let rect = ui.max_rect();
-        let response = ui.allocate_rect(rect, egui::Sense::click());
+        let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.1 {
                 let factor = (1.0 + f64::from(scroll) * 0.0015).clamp(0.85, 1.18);
-                self.camera.zoom = (self.camera.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+                self.camera.zoom = safe_zoom(self.camera.zoom * factor);
+                self.preview_key = None;
+            }
+        }
+        if response.dragged() {
+            let delta = response.drag_delta();
+            if delta != egui::Vec2::ZERO {
+                let deg_per_px = fov_deg(self.camera.zoom) / f64::from(rect.width().max(1.0));
+                self.camera.look_az_deg =
+                    (self.camera.look_az_deg - f64::from(delta.x) * deg_per_px).rem_euclid(360.0);
+                self.camera.look_alt_deg = (self.camera.look_alt_deg + f64::from(delta.y) * deg_per_px)
+                    .clamp(-89.0, 89.0);
+                // Le pan libère le suivi : sinon la visée reviendrait sur l'objet.
+                self.track = None;
                 self.preview_key = None;
             }
         }
@@ -369,6 +402,7 @@ impl CaptureWindow {
                 self.upload_preview(ui, &image);
             }
         } else {
+            self.follow_track(site, comets);
             let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
             let key = (
                 self.when.timestamp_millis(),
@@ -390,18 +424,28 @@ impl CaptureWindow {
         }
 
         if response.double_clicked() {
+            if let Some(hit) = self.hit_at(&response, rect).cloned() {
+                self.track = Some(hit.target.clone());
+                self.camera.look_az_deg = hit.az_deg;
+                self.camera.look_alt_deg = hit.alt_deg.clamp(-8.0, 89.0);
+                self.preview_key = None;
+                self.follow_track(site, comets);
+            }
+        } else if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let (hw, hh) = self.hit_size;
-                if hw > 0 && hh > 0 {
-                    let px = (pos.x - rect.left()) * (hw as f32 / rect.width().max(1.0));
-                    let py = (pos.y - rect.top()) * (hh as f32 / rect.height().max(1.0));
-                    if let Some(hit) = nearest_hit(&self.hits, px, py) {
-                        self.camera.look_az_deg = hit.az_deg;
-                        self.camera.look_alt_deg = hit.alt_deg.clamp(-8.0, 89.0);
-                        self.preview_key = None;
-                    }
+                if let Some(hit) = self.hit_at(&response, rect).cloned() {
+                    self.selected = Some(hit.target.clone());
+                    self.info = Some(SkyInfo::from_hit(&hit, pos));
+                } else {
+                    self.info = None;
+                    self.selected = None;
                 }
             }
+        }
+
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.info = None;
+            self.selected = None;
         }
 
         if let Some(tex) = &self.preview {
@@ -411,6 +455,115 @@ impl CaptureWindow {
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
+        }
+        self.paint_selection(ui, rect);
+        self.show_info(ui);
+    }
+
+    fn paint_selection(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(selected) = &self.selected else {
+            return;
+        };
+        let (hw, hh) = self.hit_size;
+        if hw == 0 || hh == 0 {
+            return;
+        }
+        let Some(hit) = self.hits.iter().find(|hit| hit.target == *selected) else {
+            return;
+        };
+        let sx = rect.left() + hit.x * rect.width() / hw as f32;
+        let sy = rect.top() + hit.y * rect.height() / hh as f32;
+        let scale = rect.width() / hw as f32;
+        let radius = (hit.radius_px * scale).max(11.0) + 5.0;
+        ui.painter().circle_stroke(
+            egui::pos2(sx, sy),
+            radius,
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(230, 40, 40)),
+        );
+    }
+
+    fn hit_at(&self, response: &egui::Response, rect: egui::Rect) -> Option<&SkyHit> {
+        let pos = response.interact_pointer_pos()?;
+        let (hw, hh) = self.hit_size;
+        if hw == 0 || hh == 0 {
+            return None;
+        }
+        let px = (pos.x - rect.left()) * (hw as f32 / rect.width().max(1.0));
+        let py = (pos.y - rect.top()) * (hh as f32 / rect.height().max(1.0));
+        nearest_hit(&self.hits, px, py)
+    }
+
+    fn follow_track(&mut self, site: &ObserverSite, comets: &CometStore) {
+        let Some(target) = self.track.clone() else {
+            return;
+        };
+        let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
+        if let Some((az, alt)) = crate::capture_sky::target_horizontal(&target, jd, site, comets) {
+            let alt = alt.clamp(-8.0, 89.0);
+            if (self.camera.look_az_deg - az).abs() > 1e-6
+                || (self.camera.look_alt_deg - alt).abs() > 1e-6
+            {
+                self.camera.look_az_deg = az;
+                self.camera.look_alt_deg = alt;
+                self.preview_key = None;
+            }
+        }
+    }
+
+    fn show_info(&mut self, ui: &mut egui::Ui) {
+        let Some(info) = self.info.clone() else {
+            return;
+        };
+        let mut close = false;
+        egui::Area::new(ui.make_persistent_id("capture-sky-info"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(info.anchor + egui::vec2(12.0, -8.0))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(egui::Color32::from_rgb(18, 22, 32))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(70, 190, 110)))
+                    .corner_radius(8.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(160.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&info.title)
+                                    .size(15.0)
+                                    .color(LABEL)
+                                    .strong(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(egui::RichText::new("×").color(DIM))
+                                            .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    close = true;
+                                }
+                            });
+                        });
+                        for line in &info.lines {
+                            ui.label(egui::RichText::new(line).size(13.0).color(LABEL));
+                        }
+                        if info.lines.iter().any(|l| l.starts_with("Magnitude")) && info.bv.is_some()
+                        {
+                            let bv = info.bv.unwrap();
+                            ui.label(
+                                egui::RichText::new(format!("B−V = {bv:.2}"))
+                                    .size(13.0)
+                                    .color(DIM),
+                            );
+                        }
+                    });
+            });
+        if close {
+            self.info = None;
+            self.selected = None;
         }
     }
 
@@ -482,10 +635,14 @@ impl CaptureWindow {
                     .size(14.0),
             );
             ui.label(
-                egui::RichText::new(format!("  {:.1}×", self.camera.zoom))
+                egui::RichText::new(format!("  {:.2}×", self.camera.zoom))
                     .color(DIM)
                     .size(13.0),
             );
+            if ui.button("Grossissement de base").clicked() {
+                self.camera.zoom = ZOOM_BASE;
+                self.preview_key = None;
+            }
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -526,7 +683,7 @@ impl CaptureWindow {
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new(
-                    "Molette : zoom 1× à 300×. Double-clic : centrer un objet. Photo et vidéo, sans l'interface, dans le dossier captures.",
+                    "Clic : infos. Double-clic : centrer et suivre. Glisser : déplacer la vue. Molette : zoom. Grossissement de base revient à 1×.",
                 )
                 .color(DIM)
                 .size(12.0),
@@ -624,6 +781,7 @@ impl CaptureWindow {
         let tick = Instant::now();
         while self.frames_written <= target {
             self.when = sky_when_for_frame(start, self.frames_written);
+            self.follow_track(site, comets);
             let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
             let (w, h) = SkyComposer::video_size();
             let (image, hits) = self.composer.render(w, h, jd, site, self.camera, comets);
@@ -663,6 +821,33 @@ impl CaptureWindow {
         self.record_start = None;
         self.record_wall = None;
         self.preview_key = None;
+    }
+}
+
+impl SkyInfo {
+    fn from_hit(hit: &SkyHit, anchor: egui::Pos2) -> Self {
+        let mut lines = vec![format!("Magnitude  {:.1}", hit.mag)];
+        if matches!(hit.target, SkyTarget::Star { .. }) && hit.bv.is_none() {
+            lines.push("B−V = —".into());
+        }
+        Self {
+            title: hit.name.clone(),
+            lines,
+            anchor,
+            bv: hit.bv,
+        }
+    }
+}
+
+fn target_from_aim(aim: &CaptureAim) -> SkyTarget {
+    match aim {
+        CaptureAim::Sun => SkyTarget::Sun,
+        CaptureAim::Moon => SkyTarget::Body(Body::Moon),
+        CaptureAim::Body(body) => SkyTarget::Body(*body),
+        CaptureAim::Pair(a, b) => SkyTarget::Pair(*a, *b),
+        CaptureAim::Comet(comet) => SkyTarget::Comet {
+            designation: comet.designation.clone(),
+        },
     }
 }
 

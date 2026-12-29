@@ -236,16 +236,20 @@ pub fn stars() -> &'static [Star] {
 }
 
 /// Parcourt HYG jusqu'à `mag_limit`, puis la couche faible si la limite dépasse 8.
-pub fn visit_stars(mag_limit: f32, mut visit: impl FnMut(f64, f64, f32, Option<f32>)) {
+/// Le dernier argument est le nom d'affichage.
+pub fn visit_named_stars(
+    mag_limit: f32,
+    mut visit: impl FnMut(f64, f64, f32, Option<f32>, String),
+) {
     for star in stars() {
         if star.mag <= mag_limit {
-            visit(star.ra, star.dec, star.mag, star.bv);
+            visit(star.ra, star.dec, star.mag, star.bv, star.display_name());
         }
     }
     if mag_limit > MAG_LIMIT_DEFAULT {
         for star in &FAINT.stars {
             if star.mag <= mag_limit {
-                visit(star.ra, star.dec, star.mag, star.bv);
+                visit(star.ra, star.dec, star.mag, star.bv, star.display_name());
             }
         }
     }

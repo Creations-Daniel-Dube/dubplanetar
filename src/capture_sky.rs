@@ -26,21 +26,31 @@ use crate::vision;
 
 /// Champ horizontal à 1×, comme l'ancien paysage œil nu.
 pub const FOV_1X_DEG: f64 = 55.0;
-pub const ZOOM_MIN: f64 = 1.0;
-pub const ZOOM_MAX: f64 = 300.0;
+pub const ZOOM_BASE: f64 = 1.0;
 pub const MAG_NAKED: f32 = 5.0;
 pub const MAG_ZOOM_FULL: f64 = 80.0;
 pub const MAG_CATALOG: f32 = 12.0;
+/// Au-delà, la projection gnomonique ne tient plus : le champ s'arrête avant l'hémisphère.
+const FOV_MAX_DEG: f64 = 160.0;
 const VIDEO_W: u32 = 1920;
 const VIDEO_H: u32 = 1080;
 
-/// Limite de magnitude, linéaire de 5 à 1× jusqu'à 12 à 80×.
+/// Zoom utilisable par la projection. Pas de plafond vers le haut.
+pub fn safe_zoom(zoom: f64) -> f64 {
+    zoom.max(FOV_1X_DEG / FOV_MAX_DEG)
+}
+
+pub fn fov_deg(zoom: f64) -> f64 {
+    FOV_1X_DEG / safe_zoom(zoom)
+}
+
+/// Limite de magnitude : 5 sous 1×, linéaire jusqu'à 12 à 80×, puis 12.
 pub fn mag_limit_for_zoom(zoom: f64) -> f32 {
-    let z = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+    let z = zoom.max(ZOOM_BASE);
     if z >= MAG_ZOOM_FULL {
         return MAG_CATALOG;
     }
-    let t = ((z - ZOOM_MIN) / (MAG_ZOOM_FULL - ZOOM_MIN)) as f32;
+    let t = ((z - ZOOM_BASE) / (MAG_ZOOM_FULL - ZOOM_BASE)) as f32;
     MAG_NAKED + (MAG_CATALOG - MAG_NAKED) * t
 }
 
@@ -51,12 +61,28 @@ pub struct SkyCamera {
     pub zoom: f64,
 }
 
+#[derive(Clone)]
 pub struct SkyHit {
     pub x: f32,
     pub y: f32,
     pub az_deg: f64,
     pub alt_deg: f64,
     pub radius_px: f32,
+    pub target: SkyTarget,
+    pub name: String,
+    pub mag: f32,
+    pub bv: Option<f32>,
+}
+
+/// Objet que la visée peut garder au centre quand l'heure change.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SkyTarget {
+    Star { ra: f64, dec: f64 },
+    Sun,
+    Body(Body),
+    MoonOf { planet: Body, name: String },
+    Comet { designation: String },
+    Pair(Body, Body),
 }
 
 struct Decor {
@@ -125,7 +151,7 @@ impl SkyComposer {
         let star_fade = star_visibility(sun_alt);
         let optics = telescope_optics::naked_eye(f64::from(mag_limit));
 
-        star_catalog::visit_stars(mag_limit, |ra, dec, mag, bv| {
+        star_catalog::visit_named_stars(mag_limit, |ra, dec, mag, bv, name| {
             let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
             if alt < HORIZON_DEG {
                 return;
@@ -147,6 +173,10 @@ impl SkyComposer {
                 az_deg: az,
                 alt_deg: alt,
                 radius_px: 10.0,
+                target: SkyTarget::Star { ra, dec },
+                name,
+                mag,
+                bv,
             });
         });
 
@@ -250,7 +280,7 @@ impl SkyComposer {
     ) {
         let width = image.width();
         let height = image.height();
-        let px_per_deg = f64::from(width) / (FOV_1X_DEG / camera.zoom.max(ZOOM_MIN));
+        let px_per_deg = f64::from(width) / fov_deg(camera.zoom);
 
         // Soleil
         let (sun_ra, sun_dec, _sun_dist) = ephemerides_gen::sun_equatorial_at(jd);
@@ -278,6 +308,10 @@ impl SkyComposer {
                     az_deg: sun_az,
                     alt_deg: sun_alt_pos,
                     radius_px: (diam * 0.5).max(12.0),
+                    target: SkyTarget::Sun,
+                    name: "Soleil".into(),
+                    mag: -26.7,
+                    bv: None,
                 });
             }
         }
@@ -337,6 +371,10 @@ impl SkyComposer {
                 az_deg: *az,
                 alt_deg: *alt,
                 radius_px: (diam * 0.5).max(10.0),
+                target: SkyTarget::Body(*body),
+                name: body.name_fr().into(),
+                mag,
+                bv: None,
             });
             let _ = dist_km;
         }
@@ -367,12 +405,17 @@ impl SkyComposer {
                             1.0,
                         );
                     }
+                    let moon_app = ephemeris::appearance(Body::Moon, jd);
                     hits.push(SkyHit {
                         x,
                         y,
                         az_deg: az,
                         alt_deg: alt,
                         radius_px: (diam * 0.5).max(12.0),
+                        target: SkyTarget::Body(Body::Moon),
+                        name: "Lune".into(),
+                        mag: vision::body_magnitude(Body::Moon, jd, &moon_app) as f32,
+                        bv: None,
                     });
                 }
             }
@@ -443,6 +486,7 @@ impl SkyComposer {
                 width,
                 height,
                 disk_angle,
+                body,
             );
         }
     }
@@ -506,6 +550,12 @@ impl SkyComposer {
                 az_deg: az,
                 alt_deg: alt,
                 radius_px: 12.0,
+                target: SkyTarget::Comet {
+                    designation: comet.designation.clone(),
+                },
+                name: comet.label().to_string(),
+                mag: mag as f32,
+                bv: None,
             });
         }
     }
@@ -587,6 +637,7 @@ fn paint_one_moon(
     width: u32,
     height: u32,
     disk_angle: f32,
+    planet: Body,
 ) {
     if moon.hidden {
         return;
@@ -647,6 +698,13 @@ fn paint_one_moon(
         az_deg,
         alt_deg,
         radius_px: diam.max(8.0),
+        target: SkyTarget::MoonOf {
+            planet,
+            name: moon.name.to_string(),
+        },
+        name: format!("{} ({})", moon.name, planet.name_fr()),
+        mag: moon.magnitude as f32,
+        bv: None,
     });
 }
 
@@ -727,17 +785,76 @@ pub fn project(
     if z <= 0.02 {
         return None;
     }
-    let fov = (FOV_1X_DEG / camera.zoom.clamp(ZOOM_MIN, ZOOM_MAX)).to_radians();
+    let fov = fov_deg(camera.zoom).to_radians();
     let focal = (f64::from(width) * 0.5) / (fov * 0.5).tan();
     let x = f64::from(width) * 0.5 + v.dot(right) / z * focal;
     let y = f64::from(height) * 0.5 - v.dot(up) / z * focal;
     Some((x as f32, y as f32))
 }
 
+/// Azimut et hauteur actuels d'un objet suivi.
+pub fn target_horizontal(
+    target: &SkyTarget,
+    jd: f64,
+    site: &ObserverSite,
+    comets: &CometStore,
+) -> Option<(f64, f64)> {
+    match target {
+        SkyTarget::Star { ra, dec } => {
+            Some(ephemerides_gen::horizontal_coords(*ra, *dec, jd, site))
+        }
+        SkyTarget::Sun => {
+            let (ra, dec, _) = ephemerides_gen::sun_equatorial_at(jd);
+            Some(ephemerides_gen::horizontal_coords(ra, dec, jd, site))
+        }
+        SkyTarget::Body(body) => {
+            let (ra, dec, _) = ephemerides_gen::body_topocentric(jd, site, *body)?;
+            Some(ephemerides_gen::horizontal_coords(ra, dec, jd, site))
+        }
+        SkyTarget::Pair(a, b) => {
+            let (ra_a, dec_a, _) = ephemerides_gen::body_topocentric(jd, site, *a)?;
+            let (ra_b, dec_b, _) = ephemerides_gen::body_topocentric(jd, site, *b)?;
+            let va = radec_unit(ra_a, dec_a);
+            let vb = radec_unit(ra_b, dec_b);
+            let mid = (va + vb).normalized();
+            let ra = mid.y.atan2(mid.x);
+            let dec = mid.z.atan2(mid.x.hypot(mid.y));
+            Some(ephemerides_gen::horizontal_coords(ra, dec, jd, site))
+        }
+        SkyTarget::MoonOf { planet, name } => {
+            let (pra, pdec, _) = ephemerides_gen::body_topocentric(jd, site, *planet)?;
+            let system = satellites::system(*planet, jd)?;
+            let moon = system.moons.iter().find(|m| m.name == name)?;
+            let east = moon.east_arcsec / 206_264.806;
+            let north = moon.north_arcsec / 206_264.806;
+            let dec = (pdec + north).clamp(-1.55, 1.55);
+            let ra = pra + east / pdec.cos().max(1e-6);
+            Some(ephemerides_gen::horizontal_coords(ra, dec, jd, site))
+        }
+        SkyTarget::Comet { designation } => {
+            let guard = comets.lock().ok()?;
+            let CatalogStatus::Ready(list) = &*guard else {
+                return None;
+            };
+            let comet = list.iter().find(|c| c.designation == *designation)?;
+            let geo = comet_ephemeris::heliocentric_ecliptic(comet, jd)
+                - ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+            let eq = ephemeris::ecliptic_to_equatorial(geo);
+            let ra = eq.y.atan2(eq.x);
+            let dec = eq.z.atan2(eq.x.hypot(eq.y));
+            Some(ephemerides_gen::horizontal_coords(ra, dec, jd, site))
+        }
+    }
+}
+
+fn radec_unit(ra: f64, dec: f64) -> Vec3 {
+    Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin())
+}
+
 /// Azimut et hauteur du point d'écran `(x, y)`.
 pub fn unproject(camera: SkyCamera, width: u32, height: u32, x: f32, y: f32) -> Option<(f64, f64)> {
     let (look, right, up) = camera_basis(camera);
-    let fov = (FOV_1X_DEG / camera.zoom.clamp(ZOOM_MIN, ZOOM_MAX)).to_radians();
+    let fov = fov_deg(camera.zoom).to_radians();
     let focal = (f64::from(width) * 0.5) / (fov * 0.5).tan();
     if focal.abs() < 1e-6 {
         return None;
@@ -1160,9 +1277,10 @@ mod tests {
 
     #[test]
     fn magnitude_limit_is_linear_until_eighty() {
+        assert!((mag_limit_for_zoom(0.5) - 5.0).abs() < 1e-4);
         assert!((mag_limit_for_zoom(1.0) - 5.0).abs() < 1e-4);
         assert!((mag_limit_for_zoom(80.0) - 12.0).abs() < 1e-4);
-        assert!((mag_limit_for_zoom(300.0) - 12.0).abs() < 1e-4);
+        assert!((mag_limit_for_zoom(3000.0) - 12.0).abs() < 1e-4);
         let mid = mag_limit_for_zoom(40.5);
         assert!(mid > 8.0 && mid < 9.0, "milieu {mid}");
     }
@@ -1184,6 +1302,26 @@ mod tests {
             (right - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
             "nord à droite, angle {right}"
         );
+    }
+
+    #[test]
+    fn tracked_star_moves_with_time() {
+        let site = ObserverSite {
+            lat_deg: 46.8,
+            lon_deg: -71.2,
+            city: String::new(),
+            country: String::new(),
+            source: String::new(),
+        };
+        let target = SkyTarget::Star {
+            ra: 1.2,
+            dec: 0.4,
+        };
+        let store = crate::comet_catalog::new_store();
+        let a = target_horizontal(&target, 2_460_000.5, &site, &store).unwrap();
+        let b = target_horizontal(&target, 2_460_000.5 + 1.0 / 24.0, &site, &store).unwrap();
+        let moved = (a.0 - b.0).abs() + (a.1 - b.1).abs();
+        assert!(moved > 1.0, "une étoile doit changer d'azimut ou de hauteur, écart {moved}");
     }
 
     #[test]
