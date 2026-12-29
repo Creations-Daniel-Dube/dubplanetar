@@ -27,7 +27,7 @@ use crate::vision;
 /// Champ horizontal à 1×, comme l'ancien paysage œil nu.
 pub const FOV_1X_DEG: f64 = 55.0;
 pub const ZOOM_BASE: f64 = 1.0;
-pub const MAG_NAKED: f32 = 5.0;
+pub const MAG_NAKED: f32 = 6.0;
 pub const MAG_ZOOM_FULL: f64 = 80.0;
 pub const MAG_CATALOG: f32 = 12.0;
 /// Au-delà, la projection gnomonique ne tient plus : le champ s'arrête avant l'hémisphère.
@@ -44,7 +44,7 @@ pub fn fov_deg(zoom: f64) -> f64 {
     FOV_1X_DEG / safe_zoom(zoom)
 }
 
-/// Limite de magnitude : 5 sous 1×, linéaire jusqu'à 12 à 80×, puis 12.
+/// Limite de magnitude : 6 sous 1×, linéaire jusqu'à 12 à 80×, puis 12.
 pub fn mag_limit_for_zoom(zoom: f64) -> f32 {
     let z = zoom.max(ZOOM_BASE);
     if z >= MAG_ZOOM_FULL {
@@ -1037,10 +1037,10 @@ pub fn sky_object_opacity(mag: f32, sun_alt: f64, night_limit: f32) -> f32 {
     // Plus faible que la limite du ciel : invisible. Un peu plus brillant : encore plein.
     if over >= 0.0 {
         0.0
-    } else if over <= -0.45 {
+    } else if over <= -0.30 {
         1.0
     } else {
-        (-over / 0.45).clamp(0.0, 1.0)
+        (-over / 0.30).clamp(0.0, 1.0)
     }
 }
 
@@ -1057,8 +1057,8 @@ fn paint_planet_point(
         return;
     }
     let bright = ((1.0 - mag) / 6.0).clamp(0.18, 1.0);
-    let core = 1.15 + 1.25 * bright;
-    let halo = core * 2.3;
+    let core = (1.35 + 1.35 * bright).max(1.8);
+    let halo = core * 2.4;
     let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
     let x0 = (x - halo - 1.0).floor() as i32;
     let y0 = (y - halo - 1.0).floor() as i32;
@@ -1453,12 +1453,12 @@ mod tests {
 
     #[test]
     fn magnitude_limit_is_linear_until_eighty() {
-        assert!((mag_limit_for_zoom(0.5) - 5.0).abs() < 1e-4);
-        assert!((mag_limit_for_zoom(1.0) - 5.0).abs() < 1e-4);
+        assert!((mag_limit_for_zoom(0.5) - 6.0).abs() < 1e-4);
+        assert!((mag_limit_for_zoom(1.0) - 6.0).abs() < 1e-4);
         assert!((mag_limit_for_zoom(80.0) - 12.0).abs() < 1e-4);
         assert!((mag_limit_for_zoom(3000.0) - 12.0).abs() < 1e-4);
         let mid = mag_limit_for_zoom(40.5);
-        assert!(mid > 8.0 && mid < 9.0, "milieu {mid}");
+        assert!(mid > 8.5 && mid < 9.5, "milieu {mid}");
     }
 
     #[test]
@@ -1647,6 +1647,25 @@ mod tests {
             (right - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
             "nord à droite, angle {right}"
         );
+    }
+
+    #[test]
+    fn uranus_stays_visible_at_night_and_zoom_one() {
+        let dt = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2027, 10, 19, 2, 3, 0).unwrap();
+        let jd = ephemeris::julian_day_utc(dt);
+        let app = ephemeris::appearance(Body::Uranus, jd);
+        let mag = vision::body_magnitude(Body::Uranus, jd, &app) as f32;
+        assert!(
+            mag < mag_limit_for_zoom(1.0),
+            "Uranus {mag} doit tenir dans la limite de nuit à 1×"
+        );
+        let night = sky_object_opacity(mag, -20.0, mag_limit_for_zoom(1.0));
+        assert!(
+            night > 0.9,
+            "Uranus magnitude {mag} doit rester visible la nuit à 1×, opacité {night}"
+        );
+        let day = sky_object_opacity(mag, 40.0, mag_limit_for_zoom(1.0));
+        assert!(day < 0.01, "Uranus doit disparaître de jour, opacité {day}");
     }
 
     #[test]
