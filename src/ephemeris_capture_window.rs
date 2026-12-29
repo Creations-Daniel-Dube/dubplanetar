@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-28        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 //! Fenêtre secondaire d'enregistrement photo / vidéo des éphémérides.
 
@@ -12,7 +12,11 @@ use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, Timelike, Ut
 use image::RgbaImage;
 
 use crate::bodies::Body;
-use crate::capture_sky::{fov_deg, safe_zoom, SkyCamera, SkyComposer, SkyHit, SkyTarget, ZOOM_BASE};
+use crate::capture_gpu::CaptureGpu;
+use crate::capture_sky::{
+    fov_deg, pick_star, project_star, safe_zoom, SkyCamera, SkyComposer, SkyHit, SkyTarget,
+    ZOOM_BASE,
+};
 use crate::capture_video::Mp4Recorder;
 use crate::comet_catalog::{CometElements, CometStore};
 use crate::ephemerides_event_window::SelectedEvent;
@@ -185,6 +189,10 @@ pub struct CaptureWindow {
     step_amount: i32,
     camera: SkyCamera,
     composer: SkyComposer,
+    render_state: Option<egui_wgpu::RenderState>,
+    gpu: Option<CaptureGpu>,
+    gpu_error: Option<String>,
+    gpu_preview: Option<egui::TextureId>,
     preview: Option<egui::TextureHandle>,
     preview_key: Option<(i64, u32, u32, i32, i32, i32)>,
     hits: Vec<SkyHit>,
@@ -211,7 +219,7 @@ struct SkyInfo {
 }
 
 impl CaptureWindow {
-    pub fn new() -> Self {
+    pub fn new(render_state: Option<egui_wgpu::RenderState>) -> Self {
         Self {
             open: false,
             launch: None,
@@ -224,6 +232,10 @@ impl CaptureWindow {
                 zoom: 1.0,
             },
             composer: SkyComposer::new(),
+            render_state,
+            gpu: None,
+            gpu_error: None,
+            gpu_preview: None,
             preview: None,
             preview_key: None,
             hits: Vec::new(),
@@ -318,7 +330,56 @@ impl CaptureWindow {
         self.open = false;
         self.launch = None;
         self.preview = None;
+        self.gpu_preview = None;
         self.last_video = None;
+    }
+
+    fn ensure_gpu(&mut self) {
+        if self.gpu.is_some() || self.gpu_error.is_some() {
+            return;
+        }
+        let Some(state) = self.render_state.clone() else {
+            self.gpu_error = Some("Rendu GPU indisponible.".into());
+            return;
+        };
+        match CaptureGpu::new(state) {
+            Ok(gpu) => self.gpu = Some(gpu),
+            Err(err) => self.gpu_error = Some(err),
+        }
+    }
+
+    fn render_gpu(
+        &mut self,
+        width: u32,
+        height: u32,
+        jd: f64,
+        site: &ObserverSite,
+        comets: &CometStore,
+        readable: bool,
+    ) -> Result<egui::TextureId, String> {
+        self.ensure_gpu();
+        let gpu = self
+            .gpu
+            .as_mut()
+            .ok_or_else(|| self.gpu_error.clone().unwrap_or_else(|| "Rendu GPU indisponible.".into()))?;
+        let (id, scene) = gpu.render(
+            &mut self.composer,
+            width,
+            height,
+            jd,
+            site,
+            self.camera,
+            comets,
+            readable,
+        )?;
+        self.hits = scene.hits;
+        self.hit_size = (width, height);
+        if let Some(SkyTarget::Star { ra, dec }) = self.selected.clone() {
+            if let Some(hit) = project_star(self.camera, width, height, ra, dec, jd, site) {
+                self.hits.push(hit);
+            }
+        }
+        Ok(id)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, site: Option<&ObserverSite>, comets: &CometStore) {
@@ -398,8 +459,10 @@ impl CaptureWindow {
         let height = (rect.height() * ppp).round().max(2.0) as u32;
 
         if self.recording {
-            if let Some(image) = self.last_video.clone() {
-                self.upload_preview(ui, &image);
+            if self.gpu_preview.is_none() {
+                if let Some(image) = self.last_video.clone() {
+                    self.upload_preview(ui, &image);
+                }
             }
         } else {
             self.follow_track(site, comets);
@@ -412,19 +475,34 @@ impl CaptureWindow {
                 (self.camera.look_az_deg * 100.0) as i32,
                 (self.camera.look_alt_deg * 100.0) as i32,
             );
-            if self.preview_key != Some(key) || self.preview.is_none() {
-                let (image, hits) = self
-                    .composer
-                    .render(width, height, jd, site, self.camera, comets);
-                self.hits = hits;
-                self.hit_size = (width, height);
-                self.upload_preview(ui, &image);
+            if self.preview_key != Some(key) || (self.preview.is_none() && self.gpu_preview.is_none())
+            {
+                match self.render_gpu(width, height, jd, site, comets, false) {
+                    Ok(id) => {
+                        self.gpu_preview = Some(id);
+                        self.preview = None;
+                    }
+                    Err(_) => {
+                        let (image, hits) = self
+                            .composer
+                            .render(width, height, jd, site, self.camera, comets);
+                        self.hits = hits;
+                        self.hit_size = (width, height);
+                        self.upload_preview(ui, &image);
+                        self.gpu_preview = None;
+                        if self.status.is_empty() {
+                            if let Some(err) = &self.gpu_error {
+                                self.status = format!("{err} Compositeur processeur.");
+                            }
+                        }
+                    }
+                }
                 self.preview_key = Some(key);
             }
         }
 
         if response.double_clicked() {
-            if let Some(hit) = self.hit_at(&response, rect).cloned() {
+            if let Some(hit) = self.hit_or_star(&response, rect, site) {
                 self.track = Some(hit.target.clone());
                 self.camera.look_az_deg = hit.az_deg;
                 self.camera.look_alt_deg = hit.alt_deg.clamp(-8.0, 89.0);
@@ -433,7 +511,7 @@ impl CaptureWindow {
             }
         } else if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
-                if let Some(hit) = self.hit_at(&response, rect).cloned() {
+                if let Some(hit) = self.hit_or_star(&response, rect, site) {
                     self.selected = Some(hit.target.clone());
                     let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
                     self.info = Some(SkyInfo::from_hit(&hit, pos, jd));
@@ -449,7 +527,14 @@ impl CaptureWindow {
             self.selected = None;
         }
 
-        if let Some(tex) = &self.preview {
+        if let Some(id) = self.gpu_preview {
+            ui.painter().image(
+                id,
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        } else if let Some(tex) = &self.preview {
             ui.painter().image(
                 tex.id(),
                 rect,
@@ -506,6 +591,31 @@ impl CaptureWindow {
         let px = (pos.x - rect.left()) * (hw as f32 / rect.width().max(1.0));
         let py = (pos.y - rect.top()) * (hh as f32 / rect.height().max(1.0));
         nearest_hit(&self.hits, px, py)
+    }
+
+    fn hit_or_star(
+        &mut self,
+        response: &egui::Response,
+        rect: egui::Rect,
+        site: &ObserverSite,
+    ) -> Option<SkyHit> {
+        if let Some(hit) = self.hit_at(response, rect).cloned() {
+            return Some(hit);
+        }
+        if self.gpu.is_none() {
+            return None;
+        }
+        let pos = response.interact_pointer_pos()?;
+        let (hw, hh) = self.hit_size;
+        if hw == 0 || hh == 0 {
+            return None;
+        }
+        let px = (pos.x - rect.left()) * (hw as f32 / rect.width().max(1.0));
+        let py = (pos.y - rect.top()) * (hh as f32 / rect.height().max(1.0));
+        let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
+        let hit = pick_star(self.camera, hw, hh, px, py, jd, site, 14.0)?;
+        self.hits.push(hit.clone());
+        Some(hit)
     }
 
     fn follow_track(&mut self, site: &ObserverSite, comets: &CometStore) {
@@ -741,9 +851,26 @@ impl CaptureWindow {
             height = ((height as f32) * scale).round().max(2.0) as u32;
         }
         let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
-        let (image, _) = self
-            .composer
-            .render(width, height, jd, site, self.camera, comets);
+        let image = match self.render_gpu(width, height, jd, site, comets, true) {
+            Ok(_) => match self.gpu.as_ref().map(|gpu| gpu.read_pixels()) {
+                Some(Ok(image)) => image,
+                Some(Err(err)) => {
+                    self.status = err;
+                    return;
+                }
+                None => {
+                    self.status = "Rendu GPU indisponible.".into();
+                    return;
+                }
+            },
+            Err(_) => {
+                let (image, _) = self
+                    .composer
+                    .render(width, height, jd, site, self.camera, comets);
+                image
+            }
+        };
+        self.preview_key = None;
         let dir = captures_dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.status = format!("Dossier captures : {e}");
@@ -775,6 +902,7 @@ impl CaptureWindow {
                 self.record_wall = Some(Instant::now());
                 self.frames_written = 0;
                 self.last_video = None;
+                self.gpu_preview = None;
                 self.preview_key = None;
                 self.status = format!("Vidéo : {}", path.display());
             }
@@ -799,9 +927,31 @@ impl CaptureWindow {
             self.follow_track(site, comets);
             let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
             let (w, h) = SkyComposer::video_size();
-            let (image, hits) = self.composer.render(w, h, jd, site, self.camera, comets);
-            self.hits = hits;
-            self.hit_size = (w, h);
+            let image = match self.render_gpu(w, h, jd, site, comets, true) {
+                Ok(id) => {
+                    self.gpu_preview = Some(id);
+                    match self.gpu.as_ref().map(|gpu| gpu.read_pixels()) {
+                        Some(Ok(image)) => image,
+                        Some(Err(err)) => {
+                            self.status = err;
+                            self.stop_recording();
+                            break;
+                        }
+                        None => {
+                            self.status = "Rendu GPU indisponible.".into();
+                            self.stop_recording();
+                            break;
+                        }
+                    }
+                }
+                Err(_) => {
+                    let (image, hits) = self.composer.render(w, h, jd, site, self.camera, comets);
+                    self.hits = hits;
+                    self.hit_size = (w, h);
+                    self.gpu_preview = None;
+                    image
+                }
+            };
             let Some(rec) = self.recorder.as_mut() else {
                 break;
             };

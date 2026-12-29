@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 //! Génération des tables d'éphémérides (365 jours) hors fil UI.
 
@@ -1352,7 +1352,7 @@ fn altitude_deg(ra: f64, dec: f64, jd: f64, site: &ObserverSite) -> f64 {
     sin_alt.clamp(-1.0, 1.0).asin().to_degrees()
 }
 
-fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
+pub fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
     let t = (jd - 2_451_545.0) / 36_525.0;
     let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0) + 0.000_387_933 * t * t
         - t * t * t / 38_710_000.0;

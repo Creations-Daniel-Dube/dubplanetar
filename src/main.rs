@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-23        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -17,6 +17,7 @@ mod comet_view_window;
 mod disk;
 mod earth_moon_gpu;
 mod earth_moon_panel;
+mod capture_gpu;
 mod capture_sky;
 mod capture_video;
 mod ephemerides_event_window;
@@ -168,7 +169,7 @@ impl DubPlanetar {
             current: 0,
             geo,
             comet_store,
-            capture: CaptureWindow::new(),
+            capture: CaptureWindow::new(cc.wgpu_render_state.clone()),
             location_window_open: false,
             manual_open_failed: false,
             awaiting_ip: false,

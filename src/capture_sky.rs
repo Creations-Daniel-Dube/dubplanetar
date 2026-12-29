@@ -100,9 +100,70 @@ struct DiskKey {
 pub struct SkyComposer {
     sprites: Vec<RgbaImage>,
     maps: HashMap<Body, Option<Arc<RgbaImage>>>,
+    moon_maps: HashMap<String, Option<Arc<RgbaImage>>>,
     moon_bump: Option<Arc<HeightMap>>,
     moon_bump_loaded: bool,
     disks: Vec<DiskCache>,
+}
+
+/// Disque ou sprite à poser sur le ciel GPU. L'image CPU n'est fournie que si la clé change.
+#[derive(Clone)]
+pub struct GpuBillboard {
+    pub key: String,
+    pub image: Option<RgbaImage>,
+    pub x: f32,
+    pub y: f32,
+    pub half_w: f32,
+    pub half_h: f32,
+    pub angle: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct GpuSun {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub moon: Option<(f32, f32, f32)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct GpuPoint {
+    pub x: f32,
+    pub y: f32,
+    pub mag: f32,
+    pub color: [u8; 3],
+    pub opacity: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct GpuFill {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub color: [u8; 4],
+}
+
+#[derive(Clone)]
+pub struct GpuStarLike {
+    pub x: f32,
+    pub y: f32,
+    pub mag: f32,
+    pub color: [u8; 3],
+    pub opacity: f32,
+}
+
+/// Objets hors catalogue d'étoiles, déjà projetés pour une image.
+pub struct GpuSkyScene {
+    pub sun_az: f64,
+    pub sun_alt: f64,
+    pub mag_limit: f32,
+    pub hits: Vec<SkyHit>,
+    pub disks: Vec<GpuBillboard>,
+    pub comets: Vec<GpuBillboard>,
+    pub sun: Option<GpuSun>,
+    pub points: Vec<GpuPoint>,
+    pub fills: Vec<GpuFill>,
+    pub star_likes: Vec<GpuStarLike>,
 }
 
 impl SkyComposer {
@@ -110,6 +171,7 @@ impl SkyComposer {
         Self {
             sprites: star_sprite::sprite_rgba(),
             maps: HashMap::new(),
+            moon_maps: HashMap::new(),
             moon_bump: None,
             moon_bump_loaded: false,
             disks: Vec::new(),
@@ -180,6 +242,47 @@ impl SkyComposer {
         );
         paint_ground(&mut image, camera, sun_az, sun_alt);
         (image, hits)
+    }
+
+    /// Prépare disques, points et hits d'objets, sans peindre le ciel ni les étoiles.
+    pub fn collect_gpu_scene(
+        &mut self,
+        width: u32,
+        height: u32,
+        jd: f64,
+        site: &ObserverSite,
+        camera: SkyCamera,
+        comets: &CometStore,
+        uploaded: &std::collections::HashSet<String>,
+    ) -> GpuSkyScene {
+        self.ensure_assets();
+        let (sun_ra, sun_dec, _) = ephemerides_gen::sun_equatorial_at(jd);
+        let (sun_az, sun_alt) = ephemerides_gen::horizontal_coords(sun_ra, sun_dec, jd, site);
+        let mag_limit = mag_limit_for_zoom(camera.zoom);
+        let mut scene = GpuSkyScene {
+            sun_az,
+            sun_alt,
+            mag_limit,
+            hits: Vec::new(),
+            disks: Vec::new(),
+            comets: Vec::new(),
+            sun: None,
+            points: Vec::new(),
+            fills: Vec::new(),
+            star_likes: Vec::new(),
+        };
+        self.collect_solar_system(
+            &mut scene,
+            width,
+            height,
+            jd,
+            site,
+            camera,
+            sun_alt,
+            comets,
+            uploaded,
+        );
+        scene
     }
 
     fn ensure_assets(&mut self) {
@@ -427,6 +530,469 @@ impl SkyComposer {
         }
 
         self.paint_comets(image, hits, jd, site, camera, optics, sun_alt, comets);
+    }
+
+    fn collect_solar_system(
+        &mut self,
+        scene: &mut GpuSkyScene,
+        width: u32,
+        height: u32,
+        jd: f64,
+        site: &ObserverSite,
+        camera: SkyCamera,
+        sun_alt: f64,
+        comets: &CometStore,
+        uploaded: &std::collections::HashSet<String>,
+    ) {
+        let px_per_deg = f64::from(width) / fov_deg(camera.zoom);
+        let minute = (jd * 1440.0).round() as i64;
+        let (sun_ra, sun_dec, _) = ephemerides_gen::sun_equatorial_at(jd);
+        let (sun_az, sun_alt_pos) = ephemerides_gen::horizontal_coords(sun_ra, sun_dec, jd, site);
+        let sun_diam =
+            ephemeris::sun_apparent_from(jd, crate::state::Viewpoint::Earth).eq_diameter_arcsec;
+        if sun_alt_pos >= HORIZON_DEG {
+            if let Some((x, y)) = project(camera, width, height, sun_az, sun_alt_pos) {
+                let diam = (sun_diam / 3600.0 * px_per_deg) as f32;
+                if diam >= telescope_optics::DISK_VISIBLE_PTS {
+                    scene.sun = Some(GpuSun {
+                        x,
+                        y,
+                        radius: diam * 0.5,
+                        moon: None,
+                    });
+                } else {
+                    scene.star_likes.push(GpuStarLike {
+                        x,
+                        y,
+                        mag: -26.7,
+                        color: [255, 236, 170],
+                        opacity: 1.0,
+                    });
+                }
+                scene.hits.push(SkyHit {
+                    x,
+                    y,
+                    az_deg: sun_az,
+                    alt_deg: sun_alt_pos,
+                    radius_px: (diam * 0.5).max(12.0),
+                    target: SkyTarget::Sun,
+                    name: "Soleil".into(),
+                    mag: -26.7,
+                    bv: None,
+                });
+            }
+        }
+
+        let mut planets: Vec<(Body, f64, f64, f64, f64, f64)> = Vec::new();
+        for body in [
+            Body::Mercury,
+            Body::Venus,
+            Body::Mars,
+            Body::Jupiter,
+            Body::Saturn,
+            Body::Uranus,
+            Body::Neptune,
+        ] {
+            let Some((ra, dec, dist_km)) = ephemerides_gen::body_topocentric(jd, site, body) else {
+                continue;
+            };
+            let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+            if alt < HORIZON_DEG {
+                continue;
+            }
+            let app = ephemeris::appearance(body, jd);
+            planets.push((body, az, alt, dist_km, app.eq_diameter_arcsec, ra));
+            let _ = dec;
+        }
+        planets.sort_by(|a, b| b.3.total_cmp(&a.3));
+
+        for (body, az, alt, dist_km, diam_as, ra) in &planets {
+            let Some((x, y)) = project(camera, width, height, *az, *alt) else {
+                continue;
+            };
+            let diam = (*diam_as / 3600.0 * px_per_deg) as f32;
+            let app = ephemeris::appearance(*body, jd);
+            let mag = vision::body_magnitude(*body, jd, &app) as f32;
+            let fade = sky_object_opacity(mag, sun_alt, mag_limit_for_zoom(camera.zoom));
+            if fade < 0.12 {
+                continue;
+            }
+            if diam >= telescope_optics::DISK_VISIBLE_PTS {
+                let radius = (diam * 0.5).round().max(2.0) as i32;
+                let key = format!("disk:{}:{minute}:{radius}", body_id(*body));
+                let image = if uploaded.contains(&key) {
+                    None
+                } else {
+                    Some(self.disk_image(*body, jd, radius))
+                };
+                let disk_img = image.clone().unwrap_or_else(|| RgbaImage::new(1, 1));
+                let (half_w, half_h) = if image.is_some() {
+                    (
+                        disk_img.width() as f32 * 0.5,
+                        disk_img.height() as f32 * 0.5,
+                    )
+                } else {
+                    (radius as f32, radius as f32)
+                };
+                let north = north_screen_angle(
+                    camera,
+                    width,
+                    height,
+                    *ra,
+                    app_dec(jd, site, *body),
+                    jd,
+                    site,
+                );
+                scene.disks.push(GpuBillboard {
+                    key,
+                    image,
+                    x,
+                    y,
+                    half_w,
+                    half_h,
+                    angle: north,
+                });
+                if matches!(
+                    body,
+                    Body::Jupiter | Body::Saturn | Body::Mars | Body::Uranus | Body::Neptune
+                ) {
+                    self.collect_moons(
+                        scene, width, height, jd, site, camera, *body, *az, *alt, px_per_deg,
+                        uploaded, minute,
+                    );
+                }
+            } else {
+                let [r, g, b] = body.albedo();
+                scene.points.push(GpuPoint {
+                    x,
+                    y,
+                    mag,
+                    color: [r, g, b],
+                    opacity: fade,
+                });
+            }
+            scene.hits.push(SkyHit {
+                x,
+                y,
+                az_deg: *az,
+                alt_deg: *alt,
+                radius_px: (diam * 0.5).max(10.0),
+                target: SkyTarget::Body(*body),
+                name: body.name_fr().into(),
+                mag,
+                bv: None,
+            });
+            let _ = dist_km;
+        }
+
+        if let Some((ra, dec, dist_km)) = ephemerides_gen::body_topocentric(jd, site, Body::Moon) {
+            let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+            if alt >= HORIZON_DEG {
+                if let Some((x, y)) = project(camera, width, height, az, alt) {
+                    let diam_as = 2.0 * 1737.4 / dist_km * 206_264.806;
+                    let diam = (diam_as / 3600.0 * px_per_deg) as f32;
+                    if diam >= telescope_optics::DISK_VISIBLE_PTS {
+                        let radius = (diam * 0.5).round().max(2.0) as i32;
+                        let key = format!("disk:{}:{minute}:{radius}", body_id(Body::Moon));
+                        let image = if uploaded.contains(&key) {
+                            None
+                        } else {
+                            let mut moon = self.disk_image(Body::Moon, jd, radius);
+                            if let Some(shadow) = ephemerides_gen::lunar_shadow_at(jd) {
+                                paint_lunar_shadow(&mut moon, &shadow, radius);
+                            }
+                            Some(moon)
+                        };
+                        let (half_w, half_h) = image
+                            .as_ref()
+                            .map(|img| (img.width() as f32 * 0.5, img.height() as f32 * 0.5))
+                            .unwrap_or((radius as f32, radius as f32));
+                        let north = north_screen_angle(camera, width, height, ra, dec, jd, site);
+                        scene.disks.push(GpuBillboard {
+                            key,
+                            image,
+                            x,
+                            y,
+                            half_w,
+                            half_h,
+                            angle: north,
+                        });
+                    } else {
+                        scene.star_likes.push(GpuStarLike {
+                            x,
+                            y,
+                            mag: -12.0,
+                            color: [230, 230, 220],
+                            opacity: 1.0,
+                        });
+                    }
+                    let moon_app = ephemeris::appearance(Body::Moon, jd);
+                    scene.hits.push(SkyHit {
+                        x,
+                        y,
+                        az_deg: az,
+                        alt_deg: alt,
+                        radius_px: (diam * 0.5).max(12.0),
+                        target: SkyTarget::Body(Body::Moon),
+                        name: "Lune".into(),
+                        mag: vision::body_magnitude(Body::Moon, jd, &moon_app) as f32,
+                        bv: None,
+                    });
+                }
+            }
+        }
+
+        if sun_alt_pos >= HORIZON_DEG {
+            if let (Some((mra, mdec, mdist)), Some((sx, sy))) = (
+                ephemerides_gen::body_topocentric(jd, site, Body::Moon),
+                project(camera, width, height, sun_az, sun_alt_pos),
+            ) {
+                let (maz, malt) = ephemerides_gen::horizontal_coords(mra, mdec, jd, site);
+                if let Some((mx, my)) = project(camera, width, height, maz, malt) {
+                    let sep = (mx - sx).hypot(my - sy) as f64;
+                    let sun_r = sun_diam / 3600.0 * px_per_deg * 0.5;
+                    let moon_r = (1737.4 / mdist * 206_264.806) / 3600.0 * px_per_deg;
+                    if sep < sun_r + moon_r + 2.0 {
+                        let radius = moon_r.round().max(2.0) as i32;
+                        let key = format!("disk:moon-occult:{minute}:{radius}");
+                        let image = if uploaded.contains(&key) {
+                            None
+                        } else {
+                            Some(self.disk_image(Body::Moon, jd, radius))
+                        };
+                        let (half_w, half_h) = image
+                            .as_ref()
+                            .map(|img| (img.width() as f32 * 0.5, img.height() as f32 * 0.5))
+                            .unwrap_or((radius as f32, radius as f32));
+                        let north = north_screen_angle(camera, width, height, mra, mdec, jd, site);
+                        scene.disks.push(GpuBillboard {
+                            key,
+                            image,
+                            x: mx,
+                            y: my,
+                            half_w,
+                            half_h,
+                            angle: north,
+                        });
+                        scene.sun = Some(GpuSun {
+                            x: sx,
+                            y: sy,
+                            radius: sun_r as f32,
+                            moon: Some((mx, my, moon_r as f32)),
+                        });
+                    }
+                }
+            }
+        }
+
+        self.collect_comets(scene, width, height, jd, site, camera, sun_alt, comets);
+    }
+
+    fn collect_moons(
+        &mut self,
+        scene: &mut GpuSkyScene,
+        width: u32,
+        height: u32,
+        jd: f64,
+        site: &ObserverSite,
+        camera: SkyCamera,
+        body: Body,
+        az: f64,
+        alt: f64,
+        px_per_deg: f64,
+        uploaded: &std::collections::HashSet<String>,
+        minute: i64,
+    ) {
+        let Some(system) = satellites::system(body, jd) else {
+            return;
+        };
+        let Some((pra, pdec, _)) = ephemerides_gen::body_topocentric(jd, site, body) else {
+            return;
+        };
+        let Some((cx, cy)) = project(camera, width, height, az, alt) else {
+            return;
+        };
+        let north = north_basis(camera, width, height, pra, pdec, jd, site);
+        let disk_angle = north_screen_angle(camera, width, height, pra, pdec, jd, site);
+        for moon in &system.moons {
+            if moon.hidden {
+                continue;
+            }
+            let (nx, ny, ex, ey) = north;
+            let scale = (px_per_deg / 3600.0) as f32;
+            let x = cx + (moon.east_arcsec as f32) * scale * ex + (moon.north_arcsec as f32) * scale * nx;
+            let y = cy + (moon.east_arcsec as f32) * scale * ey + (moon.north_arcsec as f32) * scale * ny;
+            let diam = (moon.diameter_arcsec * px_per_deg / 3600.0) as f32;
+            if diam >= telescope_optics::DISK_VISIBLE_PTS {
+                if let Some(stem) = moon.texture_stem {
+                    if let Some(map) = self.moon_map_for(stem) {
+                        let radius = (diam * 0.5).round().max(2.0) as i32;
+                        let key = format!("moon:{}:{}:{minute}:{radius}", body_id(body), moon.name);
+                        let image = if uploaded.contains(&key) {
+                            None
+                        } else {
+                            let input = DiskInput {
+                                orientation: &moon.orientation,
+                                flattening: 0.0,
+                                albedo: moon.color,
+                                texture: Some(map.as_ref()),
+                                lon_offset_turns: 0.5,
+                                bump: None,
+                                rings: &[],
+                                draw_axis: false,
+                                look: disk::look_airless(),
+                            };
+                            Some(disk::render_disk(&input, f64::from(radius), 512))
+                        };
+                        let (half_w, half_h) = image
+                            .as_ref()
+                            .map(|img| (img.width() as f32 * 0.5, img.height() as f32 * 0.5))
+                            .unwrap_or((radius as f32, radius as f32));
+                        scene.disks.push(GpuBillboard {
+                            key,
+                            image,
+                            x,
+                            y,
+                            half_w,
+                            half_h,
+                            angle: disk_angle,
+                        });
+                    }
+                } else {
+                    scene.fills.push(GpuFill {
+                        x,
+                        y,
+                        radius: (diam * 0.5).max(1.5),
+                        color: [moon.color[0], moon.color[1], moon.color[2], 255],
+                    });
+                }
+            } else {
+                scene.star_likes.push(GpuStarLike {
+                    x,
+                    y,
+                    mag: moon.magnitude as f32,
+                    color: moon.color,
+                    opacity: 1.0,
+                });
+            }
+            if let Some(shadow) = moon.shadow {
+                let sx = cx
+                    + shadow.east_arcsec as f32 * scale * ex
+                    + shadow.north_arcsec as f32 * scale * nx;
+                let sy = cy
+                    + shadow.east_arcsec as f32 * scale * ey
+                    + shadow.north_arcsec as f32 * scale * ny;
+                let r = (shadow.diameter_arcsec * px_per_deg / 3600.0 * 0.5) as f32;
+                scene.fills.push(GpuFill {
+                    x: sx,
+                    y: sy,
+                    radius: r.max(1.0),
+                    color: [0, 0, 0, 170],
+                });
+            }
+            let (az_deg, alt_deg) = unproject(camera, width, height, x, y).unwrap_or((0.0, 0.0));
+            scene.hits.push(SkyHit {
+                x,
+                y,
+                az_deg,
+                alt_deg,
+                radius_px: diam.max(8.0),
+                target: SkyTarget::MoonOf {
+                    planet: body,
+                    name: moon.name.to_string(),
+                },
+                name: format!("{} ({})", moon.name, body.name_fr()),
+                mag: moon.magnitude as f32,
+                bv: None,
+            });
+        }
+    }
+
+    fn collect_comets(
+        &mut self,
+        scene: &mut GpuSkyScene,
+        width: u32,
+        height: u32,
+        jd: f64,
+        site: &ObserverSite,
+        camera: SkyCamera,
+        sun_alt: f64,
+        store: &CometStore,
+    ) {
+        let Ok(guard) = store.lock() else {
+            return;
+        };
+        let CatalogStatus::Ready(list) = &*guard else {
+            return;
+        };
+        for comet in list {
+            let Some(mag) = comet_ephemeris::predicted_magnitude(comet, jd) else {
+                continue;
+            };
+            if mag > 8.0 {
+                continue;
+            }
+            let fade = sky_object_opacity(mag as f32, sun_alt, mag_limit_for_zoom(camera.zoom));
+            if fade < 0.12 {
+                continue;
+            }
+            let geo = comet_ephemeris::heliocentric_ecliptic(comet, jd)
+                - ephemeris::heliocentric_ecliptic(Body::Earth, jd);
+            let eq = ephemeris::ecliptic_to_equatorial(geo);
+            let ra = eq.y.atan2(eq.x);
+            let dec = eq.z.atan2(eq.x.hypot(eq.y));
+            let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+            if alt < HORIZON_DEG {
+                continue;
+            }
+            let Some((x, y)) = project(camera, width, height, az, alt) else {
+                continue;
+            };
+            let style = comet_render::style_from_magnitude(Some(mag), 1.0);
+            if let Some(tier) = comet_render::sprite_tier_of(style) {
+                let variant = comet_render::variant_for(&comet.designation);
+                let side = style.size_px.max(8.0);
+                scene.comets.push(GpuBillboard {
+                    key: format!("comet:{tier}:{variant}"),
+                    image: None,
+                    x,
+                    y,
+                    half_w: side * 0.5,
+                    half_h: side * 0.5,
+                    angle: 0.0,
+                });
+            } else {
+                scene.star_likes.push(GpuStarLike {
+                    x,
+                    y,
+                    mag: mag as f32,
+                    color: [180, 220, 255],
+                    opacity: fade,
+                });
+            }
+            scene.hits.push(SkyHit {
+                x,
+                y,
+                az_deg: az,
+                alt_deg: alt,
+                radius_px: 12.0,
+                target: SkyTarget::Comet {
+                    designation: comet.designation.clone(),
+                },
+                name: comet.label().to_string(),
+                mag: mag as f32,
+                bv: None,
+            });
+        }
+    }
+
+    fn moon_map_for(&mut self, stem: &str) -> Option<Arc<RgbaImage>> {
+        if let Some(cached) = self.moon_maps.get(stem) {
+            return cached.clone();
+        }
+        let loaded = bodies::load_texture_stem(stem).map(Arc::new);
+        self.moon_maps.insert(stem.to_string(), loaded.clone());
+        loaded
     }
 
     fn paint_moons(
@@ -701,7 +1267,7 @@ fn altaz_vec(az_deg: f64, alt_deg: f64) -> Vec3 {
     Vec3::new(alt.cos() * az.sin(), alt.cos() * az.cos(), alt.sin())
 }
 
-fn camera_basis(camera: SkyCamera) -> (Vec3, Vec3, Vec3) {
+pub fn camera_basis(camera: SkyCamera) -> (Vec3, Vec3, Vec3) {
     let look = altaz_vec(camera.look_az_deg, camera.look_alt_deg).normalized();
     let world_up = Vec3::new(0.0, 0.0, 1.0);
     let mut right = look.cross(world_up);
@@ -1150,6 +1716,92 @@ fn egui_rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
 
 fn on_canvas(width: u32, height: u32, x: f32, y: f32, pad: f32) -> bool {
     x >= -pad && y >= -pad && x <= width as f32 + pad && y <= height as f32 + pad
+}
+
+/// Étoile la plus proche du pixel, pour le clic GPU. Le nom n'est lu qu'ici.
+pub fn pick_star(
+    camera: SkyCamera,
+    width: u32,
+    height: u32,
+    px: f32,
+    py: f32,
+    jd: f64,
+    site: &ObserverSite,
+    reach_px: f32,
+) -> Option<SkyHit> {
+    let mag_limit = mag_limit_for_zoom(camera.zoom);
+    let (sun_ra, sun_dec, _) = ephemerides_gen::sun_equatorial_at(jd);
+    let (_, sun_alt) = ephemerides_gen::horizontal_coords(sun_ra, sun_dec, jd, site);
+    let mut best: Option<(f32, SkyHit)> = None;
+    let mut consider = |ra: f64, dec: f64, mag: f32, bv: Option<f32>| {
+        if mag > mag_limit {
+            return;
+        }
+        let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+        if alt < HORIZON_DEG {
+            return;
+        }
+        let Some((x, y)) = project(camera, width, height, az, alt) else {
+            return;
+        };
+        let fade = sky_object_opacity(mag, sun_alt, mag_limit);
+        if fade < 0.12 {
+            return;
+        }
+        let d = (x - px).hypot(y - py);
+        if d <= reach_px && best.as_ref().is_none_or(|(best_d, _)| d < *best_d) {
+            best = Some((
+                d,
+                SkyHit {
+                    x,
+                    y,
+                    az_deg: az,
+                    alt_deg: alt,
+                    radius_px: 10.0,
+                    target: SkyTarget::Star { ra, dec },
+                    name: String::new(),
+                    mag,
+                    bv,
+                },
+            ));
+        }
+    };
+    star_catalog::visit_hyg(|ra, dec, mag, bv| consider(ra, dec, mag, bv));
+    if mag_limit > 8.0 {
+        star_catalog::visit_faint(|ra, dec, mag, bv| consider(ra, dec, mag, bv));
+    }
+    best.map(|(_, mut hit)| {
+        if let SkyTarget::Star { ra, dec } = hit.target {
+            hit.name = star_catalog::name_at(ra, dec);
+        }
+        hit
+    })
+}
+
+/// Reprojette une étoile déjà sélectionnée, pour le cercle rouge pendant le pan.
+pub fn project_star(
+    camera: SkyCamera,
+    width: u32,
+    height: u32,
+    ra: f64,
+    dec: f64,
+    jd: f64,
+    site: &ObserverSite,
+) -> Option<SkyHit> {
+    let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+    let (x, y) = project(camera, width, height, az, alt)?;
+    let (mag, bv) = star_catalog::props_at(ra, dec).unwrap_or((0.0, None));
+    Some(SkyHit {
+        x,
+        y,
+        az_deg: az,
+        alt_deg: alt,
+        radius_px: 10.0,
+        target: SkyTarget::Star { ra, dec },
+        name: star_catalog::name_at(ra, dec),
+        mag,
+        bv,
+    })
 }
 
 fn paint_sun(image: &mut RgbaImage, cx: f32, cy: f32, radius: f32) {
