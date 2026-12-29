@@ -236,9 +236,6 @@ impl SkyComposer {
         };
         let mut image = image;
         scale_rgba(&mut image, light * parametres_visuels::lumiere_planete(1.0));
-        if body == Body::Moon {
-            lift_moon_night(&mut image);
-        }
         if self.disks.len() > 24 {
             self.disks.remove(0);
         }
@@ -333,6 +330,10 @@ impl SkyComposer {
             let diam = (*diam_as / 3600.0 * px_per_deg) as f32;
             let app = ephemeris::appearance(*body, jd);
             let mag = vision::body_magnitude(*body, jd, &app) as f32;
+            let fade = sky_object_opacity(mag, sun_alt, mag_limit_for_zoom(camera.zoom));
+            if fade < 0.12 {
+                continue;
+            }
             if diam >= telescope_optics::DISK_VISIBLE_PTS {
                 let radius = (diam * 0.5).round().max(2.0) as i32;
                 let disk_img = self.disk_image(*body, jd, radius);
@@ -343,9 +344,8 @@ impl SkyComposer {
                     self.paint_moons(image, hits, jd, site, camera, *body, *az, *alt, px_per_deg, optics);
                 }
             } else {
-                let fade = sky_object_opacity(mag, sun_alt, mag_limit_for_zoom(camera.zoom)).max(0.55);
                 let [r, g, b] = body.albedo();
-                self.paint_star(image, x, y, mag, egui_rgb(r, g, b), optics, fade);
+                paint_planet_point(image, x, y, mag, [r, g, b], fade);
             }
             hits.push(SkyHit {
                 x,
@@ -426,7 +426,7 @@ impl SkyComposer {
             }
         }
 
-        self.paint_comets(image, hits, jd, site, camera, optics, comets);
+        self.paint_comets(image, hits, jd, site, camera, optics, sun_alt, comets);
     }
 
     fn paint_moons(
@@ -483,6 +483,7 @@ impl SkyComposer {
         site: &ObserverSite,
         camera: SkyCamera,
         optics: OpticsResult,
+        sun_alt: f64,
         store: &CometStore,
     ) {
         let Ok(guard) = store.lock() else {
@@ -498,6 +499,10 @@ impl SkyComposer {
                 continue;
             };
             if mag > 8.0 {
+                continue;
+            }
+            let fade = sky_object_opacity(mag as f32, sun_alt, mag_limit_for_zoom(camera.zoom));
+            if fade < 0.12 {
                 continue;
             }
             let geo = comet_ephemeris::heliocentric_ecliptic(comet, jd)
@@ -525,7 +530,7 @@ impl SkyComposer {
                     mag as f32,
                     egui_rgb(180, 220, 255),
                     optics,
-                    1.0,
+                    fade,
                 );
             }
             hits.push(SkyHit {
@@ -1025,24 +1030,67 @@ pub fn sky_limiting_magnitude(sun_alt: f64, night_limit: f32) -> f32 {
 }
 
 /// Opacité d'un astre selon sa magnitude et la luminosité du ciel.
-/// Sur cet écran, une étoile du champ reste assez claire pour se lire sur le bleu du jour.
+/// De jour, un astre plus faible que la limite n'est pas dessiné.
 pub fn sky_object_opacity(mag: f32, sun_alt: f64, night_limit: f32) -> f32 {
     let sky_limit = sky_limiting_magnitude(sun_alt, night_limit);
     let over = mag - sky_limit;
-    let physical = if over <= -0.35 {
-        1.0
-    } else if over >= 1.7 {
+    // Plus faible que la limite du ciel : invisible. Un peu plus brillant : encore plein.
+    if over >= 0.0 {
         0.0
+    } else if over <= -0.45 {
+        1.0
     } else {
-        (1.0 - (over + 0.35) / 2.05).clamp(0.0, 1.0)
-    };
-    if mag > night_limit {
-        return physical;
+        (-over / 0.45).clamp(0.0, 1.0)
     }
-    let reach = ((night_limit - mag) / (night_limit + 4.0).max(1.0)).clamp(0.0, 1.0);
-    let readable = 0.64 + 0.30 * reach;
-    let twilight = 1.0 - 0.08 * day_amount(sun_alt);
-    physical.max(readable * twilight).clamp(0.0, 1.0)
+}
+
+/// Planète trop petite pour un disque : point d'œil nu, sans le portrait d'étoile brillante.
+fn paint_planet_point(
+    image: &mut RgbaImage,
+    x: f32,
+    y: f32,
+    mag: f32,
+    color: [u8; 3],
+    opacity: f32,
+) {
+    if opacity < 0.12 {
+        return;
+    }
+    let bright = ((1.0 - mag) / 6.0).clamp(0.18, 1.0);
+    let core = 1.15 + 1.25 * bright;
+    let halo = core * 2.3;
+    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+    let x0 = (x - halo - 1.0).floor() as i32;
+    let y0 = (y - halo - 1.0).floor() as i32;
+    let x1 = (x + halo + 1.0).ceil() as i32;
+    let y1 = (y + halo + 1.0).ceil() as i32;
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let d = (px as f32 + 0.5 - x).hypot(py as f32 + 0.5 - y);
+            if d > halo {
+                continue;
+            }
+            if d <= core {
+                blend(
+                    image,
+                    px,
+                    py,
+                    [
+                        color[0].max(220),
+                        color[1].max(220),
+                        color[2].max(210),
+                        alpha,
+                    ],
+                );
+            } else {
+                let t = 1.0 - (d - core) / (halo - core).max(0.2);
+                let a = (f32::from(alpha) * t * t * 0.55).round() as u8;
+                if a > 2 {
+                    blend(image, px, py, [color[0], color[1], color[2], a]);
+                }
+            }
+        }
+    }
 }
 
 /// Nom de phase et fraction éclairée de la Lune.
@@ -1079,22 +1127,6 @@ fn moon_is_waxing(jd: f64) -> bool {
     let moon_ra = moon.y.atan2(moon.x);
     let sun_ra = (-earth.y).atan2(-earth.x);
     (moon_ra - sun_ra).rem_euclid(std::f64::consts::TAU) < std::f64::consts::PI
-}
-
-fn lift_moon_night(image: &mut RgbaImage) {
-    for px in image.pixels_mut() {
-        if px.0[3] < 8 {
-            continue;
-        }
-        let peak = px.0[0].max(px.0[1]).max(px.0[2]);
-        if peak >= 42 {
-            continue;
-        }
-        // Côté nuit : assez de lumière cendrée pour que le disque ne soit pas un rond noir.
-        px.0[0] = px.0[0].max(46);
-        px.0[1] = px.0[1].max(46);
-        px.0[2] = px.0[2].max(42);
-    }
 }
 
 #[cfg(test)]
@@ -1514,12 +1546,17 @@ mod tests {
     }
 
     #[test]
-    fn daytime_stars_stay_readable_and_venus_stays_full() {
+    fn daytime_hides_faint_stars_and_keeps_venus() {
         let night_limit = mag_limit_for_zoom(1.0);
         let star = sky_object_opacity(4.5, 40.0, night_limit);
         assert!(
-            star > 0.45,
-            "une étoile du champ doit rester lisible de jour, opacité {star}"
+            star < 0.01,
+            "de jour, une étoile de magnitude 4,5 doit disparaître, opacité {star}"
+        );
+        let jupiter = sky_object_opacity(-2.4, 40.0, night_limit);
+        assert!(
+            jupiter < 0.12,
+            "de jour, Jupiter vers −2,4 doit disparaître, opacité {jupiter}"
         );
         let venus = sky_object_opacity(-4.2, 40.0, night_limit);
         assert!(
@@ -1527,7 +1564,7 @@ mod tests {
             "Vénus reste pleine de jour, opacité {venus}"
         );
         let night = sky_object_opacity(4.5, -20.0, night_limit);
-        assert!(night > star, "la nuit, l'étoile est plus présente qu'au jour");
+        assert!(night > 0.9, "la nuit, l'étoile revient, opacité {night}");
         let twilight_faint = sky_object_opacity(4.5, -8.0, night_limit);
         let twilight_bright = sky_object_opacity(0.2, -8.0, night_limit);
         assert!(
@@ -1548,16 +1585,41 @@ mod tests {
         let mut composer = SkyComposer::new();
         let img = composer.disk_image(Body::Moon, jd, 36);
         let mut max = 0_u8;
-        let mut darkest = 255_u8;
         for px in img.pixels() {
             if px.0[3] < 200 {
                 continue;
             }
             max = max.max(px.0[0]).max(px.0[1]).max(px.0[2]);
-            darkest = darkest.min(px.0[0].max(px.0[1]).max(px.0[2]));
         }
         assert!(max > 180, "pleine lune trop sombre, max {max}");
-        assert!(darkest >= 42, "le disque ne doit pas rester noir, min {darkest}");
+    }
+
+    #[test]
+    fn moon_night_side_stays_dark() {
+        let dt = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2012, 5, 13, 4, 0, 0).unwrap();
+        let jd = ephemeris::julian_day_utc(dt);
+        let illuminated = ephemeris::appearance(Body::Moon, jd).illuminated;
+        assert!(
+            illuminated < 0.75,
+            "cette date doit montrer un côté nuit, éclairée {illuminated}"
+        );
+        let mut composer = SkyComposer::new();
+        let img = composer.disk_image(Body::Moon, jd, 36);
+        let mut darkest = 255_u8;
+        let mut bright = 0_u8;
+        for px in img.pixels() {
+            if px.0[3] < 200 {
+                continue;
+            }
+            let peak = px.0[0].max(px.0[1]).max(px.0[2]);
+            darkest = darkest.min(peak);
+            bright = bright.max(peak);
+        }
+        assert!(bright > 120, "le côté jour reste clair, max {bright}");
+        assert!(
+            darkest < 28,
+            "le côté nuit doit rester sombre, min {darkest}"
+        );
     }
 
     #[test]
