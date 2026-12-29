@@ -235,6 +235,22 @@ pub fn stars() -> &'static [Star] {
     &CATALOG
 }
 
+/// Parcourt HYG jusqu'à `mag_limit`, puis la couche faible si la limite dépasse 8.
+pub fn visit_stars(mag_limit: f32, mut visit: impl FnMut(f64, f64, f32, Option<f32>)) {
+    for star in stars() {
+        if star.mag <= mag_limit {
+            visit(star.ra, star.dec, star.mag, star.bv);
+        }
+    }
+    if mag_limit > MAG_LIMIT_DEFAULT {
+        for star in &FAINT.stars {
+            if star.mag <= mag_limit {
+                visit(star.ra, star.dec, star.mag, star.bv);
+            }
+        }
+    }
+}
+
 /// Étoiles du catalogue embarqué jusqu'à `mag_limit` inclus (ex. occultations mag ≤ 4).
 pub fn stars_brighter_than(mag_limit: f32) -> impl Iterator<Item = &'static Star> {
     stars().iter().filter(move |s| s.mag <= mag_limit)

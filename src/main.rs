@@ -17,9 +17,12 @@ mod comet_view_window;
 mod disk;
 mod earth_moon_gpu;
 mod earth_moon_panel;
+mod capture_sky;
+mod capture_video;
 mod ephemerides_event_window;
 mod ephemerides_gen;
 mod ephemerides_panel;
+mod ephemeris_capture_window;
 mod ephemeris;
 mod geolocation;
 mod gpu;
@@ -52,7 +55,9 @@ mod vision;
 use aurora_panel::AuroraPanel;
 use earth_moon_panel::EarthMoonPanel;
 use egui::Color32;
+use comet_catalog::CometStore;
 use ephemerides_panel::EphemeridesPanel;
+use ephemeris_capture_window::CaptureWindow;
 use geolocation::{GeoStatus, GeoStore};
 use moon_panel::MoonPanel;
 use panel::Panel;
@@ -122,6 +127,8 @@ struct DubPlanetar {
     map_pan: egui::Vec2,
     map_texture: Option<egui::TextureHandle>,
     map_load: MapLoadStore,
+    comet_store: CometStore,
+    capture: CaptureWindow,
 }
 
 impl DubPlanetar {
@@ -152,11 +159,16 @@ impl DubPlanetar {
                 Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
                 Box::new(TelescopePanel::new(Arc::clone(&geo))),
-                Box::new(EphemeridesPanel::new(comet_store, Arc::clone(&geo))),
+                Box::new(EphemeridesPanel::new(
+                    Arc::clone(&comet_store),
+                    Arc::clone(&geo),
+                )),
                 Box::new(AuroraPanel::new(Arc::clone(&geo))),
             ],
             current: 0,
             geo,
+            comet_store,
+            capture: CaptureWindow::new(),
             location_window_open: false,
             manual_open_failed: false,
             awaiting_ip: false,
@@ -548,6 +560,21 @@ impl eframe::App for DubPlanetar {
         }
         self.show_location_window(ui.ctx());
         animation::tick(ui.ctx(), &mut self.observation);
+        if let Some(launch) = ephemeris_capture_window::take_launch() {
+            let site = match self.geo.lock().ok().as_deref() {
+                Some(GeoStatus::Ready(site)) => Some(site.clone()),
+                _ => None,
+            };
+            self.capture.open(launch, site.as_ref());
+        }
+        if self.capture.is_open() {
+            let site = match self.geo.lock().ok().as_deref() {
+                Some(GeoStatus::Ready(site)) => Some(site.clone()),
+                _ => None,
+            };
+            self.capture
+                .show(ui.ctx(), site.as_ref(), &self.comet_store);
+        }
 
         if matches!(self.geo.lock().ok().as_deref(), Some(GeoStatus::Loading)) {
             ui.ctx()

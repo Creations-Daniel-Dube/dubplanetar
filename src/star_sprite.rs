@@ -233,7 +233,19 @@ pub(crate) fn saturate_halo_rgb(color: egui::Color32) -> [u8; 3] {
     [push(r), push(g), push(b)]
 }
 
-fn sprite_pair(mag: f32) -> (usize, usize, f32) {
+/// Portraits décodés, de la magnitude −1 à la case 10–12.
+pub(crate) fn sprite_rgba() -> Vec<image::RgbaImage> {
+    SPRITE_BYTES
+        .iter()
+        .map(|bytes| {
+            image::load_from_memory(bytes)
+                .expect("sprite d'étoile illisible")
+                .to_rgba8()
+        })
+        .collect()
+}
+
+pub(crate) fn sprite_pair(mag: f32) -> (usize, usize, f32) {
     if mag <= -1.0 {
         return (0, 0, 0.0);
     }

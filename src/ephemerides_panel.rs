@@ -12,6 +12,9 @@ use crate::animation;
 use crate::bodies::Body;
 use crate::comet_catalog::CometStore;
 use crate::ephemerides_event_window::{EphemeridesEventWindow, SelectedEvent};
+use crate::ephemeris_capture_window::{
+    self, launch_from_event, launch_from_lunar_star, launch_jupiter, CaptureLaunch,
+};
 use crate::ephemerides_gen::{
     self, CONJ_SEP_STORE_MAX_DEG, ConjunctionEvent, GenStatus, GenStore, LunarStarOccultationEvent,
     OccultationEvent,
@@ -137,6 +140,11 @@ impl Panel for EphemeridesPanel {
                 .to_string(),
         };
         ui.label(egui::RichText::new(window_hint).color(DIM).size(13.0));
+        ui.label(
+            egui::RichText::new("Clic droit sur une date : Enr.Vidéo/Photo.")
+                .color(DIM)
+                .size(13.0),
+        );
         ui.add_space(8.0);
 
         show_geo(ui, &self.geo);
@@ -207,9 +215,10 @@ impl Panel for EphemeridesPanel {
                                         header_cell(ui, "Infos");
                                         ui.end_row();
                                         for ev in &tables.lunar {
-                                            if date_cell(
+                                            if event_date(
                                                 ui,
                                                 &state::format_local(ev.max_local),
+                                                launch_from_event(&SelectedEvent::Lunar(ev.clone())),
                                             ) {
                                                 open_event =
                                                     Some(SelectedEvent::Lunar(ev.clone()));
@@ -263,9 +272,10 @@ impl Panel for EphemeridesPanel {
                                         header_cell(ui, "Infos");
                                         ui.end_row();
                                         for ev in &tables.solar {
-                                            if date_cell(
+                                            if event_date(
                                                 ui,
                                                 &state::format_local(ev.max_local),
+                                                launch_from_event(&SelectedEvent::Solar(ev.clone())),
                                             ) {
                                                 open_event =
                                                     Some(SelectedEvent::Solar(ev.clone()));
@@ -372,9 +382,12 @@ impl Panel for EphemeridesPanel {
                                             header_cell(ui, "Ciel");
                                             ui.end_row();
                                             for ev in &tables.comets {
-                                                if date_cell(
+                                                if event_date(
                                                     ui,
                                                     &state::format_local(ev.perihelion_local),
+                                                    launch_from_event(&SelectedEvent::Comet(
+                                                        ev.clone(),
+                                                    )),
                                                 ) {
                                                     open_event =
                                                         Some(SelectedEvent::Comet(ev.clone()));
@@ -473,17 +486,19 @@ impl Panel for EphemeridesPanel {
                                             header_cell(ui, "Satellite");
                                             ui.end_row();
                                             for ev in &tables.jupiter {
-                                                if date_cell(
+                                                if event_date(
                                                     ui,
                                                     &state::format_local(ev.start_local),
+                                                    launch_jupiter(ev.moon_name, ev.start_local),
                                                 ) {
                                                     open_event = Some(SelectedEvent::Jupiter(
                                                         ev.clone(),
                                                     ));
                                                 }
-                                                if date_cell(
+                                                if event_date(
                                                     ui,
                                                     &state::format_local(ev.end_local),
+                                                    launch_jupiter(ev.moon_name, ev.end_local),
                                                 ) {
                                                     open_event = Some(SelectedEvent::Jupiter(
                                                         ev.clone(),
@@ -617,13 +632,24 @@ fn empty_row(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).color(DIM).size(13.0));
 }
 
-fn date_cell(ui: &mut egui::Ui, text: &str) -> bool {
+fn date_cell(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Label::new(egui::RichText::new(text).color(LINK).size(13.0).underline())
             .sense(egui::Sense::click()),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
+}
+
+fn event_date(ui: &mut egui::Ui, text: &str, launch: CaptureLaunch) -> bool {
+    let response = date_cell(ui, text);
+    let clicked = response.clicked();
+    response.context_menu(|ui| {
+        if ui.button("Enr.Vidéo/Photo").clicked() {
+            ephemeris_capture_window::request_launch(launch);
+            ui.close();
+        }
+    });
+    clicked
 }
 
 fn sep_threshold_row(ui: &mut egui::Ui, id_salt: &str, max_deg: &mut f64) {
@@ -685,7 +711,11 @@ fn show_conjunction_table(
             header_cell(ui, "Alt. B");
             ui.end_row();
             for ev in filtered {
-                if date_cell(ui, &state::format_local(ev.max_local)) {
+                if event_date(
+                    ui,
+                    &state::format_local(ev.max_local),
+                    launch_from_event(&SelectedEvent::Conjunction(ev.clone())),
+                ) {
                     *open_event = Some(SelectedEvent::Conjunction(ev.clone()));
                 }
                 ui.label(
@@ -728,7 +758,11 @@ fn show_occultation_table(
             header_cell(ui, "Altitudes");
             ui.end_row();
             for ev in events {
-                if date_cell(ui, &state::format_local(ev.max_local)) {
+                if event_date(
+                    ui,
+                    &state::format_local(ev.max_local),
+                    launch_from_event(&SelectedEvent::Occultation(ev.clone())),
+                ) {
                     *open_event = Some(SelectedEvent::Occultation(ev.clone()));
                 }
                 ui.label(egui::RichText::new(ev.kind).color(LABEL));
@@ -786,7 +820,11 @@ fn show_lunar_star_occultation_table(
                         Some(hip) => format!("HIP {hip}"),
                         None => "—".to_string(),
                     });
-                if date_cell(ui, &state::format_local(ev.immersion_local)) {
+                if event_date(
+                    ui,
+                    &state::format_local(ev.immersion_local),
+                    launch_from_lunar_star(ev, &star_label),
+                ) {
                     observation.playback = state::Playback::Stopped;
                     observation.next_step = None;
                     observation.step_unit = StepUnit::Seconds;
