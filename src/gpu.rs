@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-12        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 //! Noyau GPU commun : cible hors écran, upload de cartes, sphère UV.
 
@@ -12,9 +12,11 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub struct Offscreen {
     pub width: u32,
     pub height: u32,
+    pub color: wgpu::Texture,
     pub color_view: wgpu::TextureView,
     pub depth_view: wgpu::TextureView,
     pub texture_id: egui::TextureId,
+    readable: bool,
 }
 
 impl Offscreen {
@@ -25,15 +27,40 @@ impl Offscreen {
         height: u32,
         label: &str,
     ) -> Result<(), String> {
+        Self::ensure_with(slot, render_state, width, height, label, false)
+    }
+
+    /// Cible lisible : photo et vidéo relisent les pixels après le dessin.
+    pub fn ensure_readable(
+        slot: &mut Option<Self>,
+        render_state: &egui_wgpu::RenderState,
+        width: u32,
+        height: u32,
+        label: &str,
+    ) -> Result<(), String> {
+        Self::ensure_with(slot, render_state, width, height, label, true)
+    }
+
+    fn ensure_with(
+        slot: &mut Option<Self>,
+        render_state: &egui_wgpu::RenderState,
+        width: u32,
+        height: u32,
+        label: &str,
+        readable: bool,
+    ) -> Result<(), String> {
         let width = width.max(1);
         let height = height.max(1);
-        if slot
-            .as_ref()
-            .is_some_and(|target| target.width == width && target.height == height)
-        {
+        if slot.as_ref().is_some_and(|target| {
+            target.width == width && target.height == height && target.readable == readable
+        }) {
             return Ok(());
         }
         let device = &render_state.device;
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        if readable {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(&format!("{label}-color")),
             size: wgpu::Extent3d {
@@ -45,7 +72,7 @@ impl Offscreen {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: COLOR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage,
             view_formats: &[],
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
@@ -81,12 +108,83 @@ impl Offscreen {
         *slot = Some(Self {
             width,
             height,
+            color,
             color_view,
             depth_view,
             texture_id,
+            readable,
         });
         Ok(())
     }
+}
+
+/// Relit une cible `Rgba8Unorm` déjà dessinée. La largeur de ligne GPU est alignée.
+pub fn read_rgba(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage, String> {
+    let width = width.max(1);
+    let height = height.max(1);
+    let unpadded = width * 4;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded = unpadded.div_ceil(align) * align;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu-readback"),
+        size: u64::from(padded) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("gpu-readback-encoder"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("Lecture GPU : {e}"))?;
+    rx.recv()
+        .map_err(|_| "Lecture GPU interrompue.".to_string())?
+        .map_err(|e| format!("Lecture GPU : {e}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| format!("Lecture GPU : {e}"))?;
+    let mut pixels = vec![0u8; (unpadded * height) as usize];
+    for y in 0..height {
+        let src = (y * padded) as usize;
+        let dst = (y * unpadded) as usize;
+        pixels[dst..dst + unpadded as usize].copy_from_slice(&mapped[src..src + unpadded as usize]);
+    }
+    drop(mapped);
+    buffer.unmap();
+    RgbaImage::from_raw(width, height, pixels).ok_or_else(|| "Image GPU illisible.".to_string())
 }
 
 pub fn color32_rgba(color: egui::Color32) -> [f32; 4] {

@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-21        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 //! Catalogues d'étoiles embarqués : HYG (mag ≤ 8) et couche faible (8 < mag ≤ 12).
 
@@ -233,6 +233,72 @@ fn parse_faint(bytes: &[u8]) -> Result<FaintCatalog, String> {
 
 pub fn stars() -> &'static [Star] {
     &CATALOG
+}
+
+/// Parcourt HYG jusqu'à `mag_limit`, puis la couche faible si la limite dépasse 8.
+/// Le dernier argument est le nom d'affichage.
+pub fn visit_named_stars(
+    mag_limit: f32,
+    mut visit: impl FnMut(f64, f64, f32, Option<f32>, String),
+) {
+    for star in stars() {
+        if star.mag <= mag_limit {
+            visit(star.ra, star.dec, star.mag, star.bv, star.display_name());
+        }
+    }
+    if mag_limit > MAG_LIMIT_DEFAULT {
+        for star in &FAINT.stars {
+            if star.mag <= mag_limit {
+                visit(star.ra, star.dec, star.mag, star.bv, star.display_name());
+            }
+        }
+    }
+}
+
+/// Positions HYG, sans nom : buffer GPU du ciel d'enregistrement.
+pub fn visit_hyg(mut visit: impl FnMut(f64, f64, f32, Option<f32>)) {
+    for star in stars() {
+        visit(star.ra, star.dec, star.mag, star.bv);
+    }
+}
+
+/// Positions de la couche faible (mag > 8), sans nom.
+pub fn visit_faint(mut visit: impl FnMut(f64, f64, f32, Option<f32>)) {
+    for star in &FAINT.stars {
+        visit(star.ra, star.dec, star.mag, star.bv);
+    }
+}
+
+/// Magnitude et B−V d'une étoile déjà repérée par RA / Dec.
+pub fn props_at(ra: f64, dec: f64) -> Option<(f32, Option<f32>)> {
+    const EPS: f64 = 1.0e-6;
+    for star in stars() {
+        if (star.ra - ra).abs() < EPS && (star.dec - dec).abs() < EPS {
+            return Some((star.mag, star.bv));
+        }
+    }
+    for star in &FAINT.stars {
+        if (star.ra - ra).abs() < EPS && (star.dec - dec).abs() < EPS {
+            return Some((star.mag, star.bv));
+        }
+    }
+    None
+}
+
+/// Nom d'une étoile déjà repérée par RA / Dec.
+pub fn name_at(ra: f64, dec: f64) -> String {
+    const EPS: f64 = 1.0e-6;
+    for star in stars() {
+        if (star.ra - ra).abs() < EPS && (star.dec - dec).abs() < EPS {
+            return star.display_name();
+        }
+    }
+    for star in &FAINT.stars {
+        if (star.ra - ra).abs() < EPS && (star.dec - dec).abs() < EPS {
+            return star.display_name();
+        }
+    }
+    "Étoile".into()
 }
 
 /// Étoiles du catalogue embarqué jusqu'à `mag_limit` inclus (ex. occultations mag ≤ 4).

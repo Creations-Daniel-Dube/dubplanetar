@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-29        *
 // ***************************************************
 //! Génération des tables d'éphémérides (365 jours) hors fil UI.
 
@@ -19,7 +19,7 @@ use crate::star_catalog::{self, Star};
 
 const EARTH_RADIUS_KM: f64 = 6_378.1;
 const MOON_RADIUS_KM: f64 = 1_737.4;
-const HORIZON_DEG: f64 = -0.5667;
+pub(crate) const HORIZON_DEG: f64 = -0.5667;
 /// Temps de lumière (jours) par UA — aligné sur `ephemeris`.
 const LIGHT_DAYS_PER_AU: f64 = 499.004_783_836 / 86_400.0;
 /// Séparation max stockée pour filtrage UI (préréglés + valeur libre).
@@ -1257,6 +1257,30 @@ pub fn topocentric_moon_dir(jd: f64, site: &ObserverSite) -> Option<Vec3> {
     Some(ra_dec_unit(ra, dec))
 }
 
+/// RA/Dec topocentriques et distance (km) d'un corps vu du site.
+pub fn body_topocentric(jd: f64, site: &ObserverSite, body: Body) -> Option<(f64, f64, f64)> {
+    topocentric_body(jd, site, body)
+}
+
+/// RA/Dec géocentriques du Soleil et distance Terre–Soleil (UA).
+pub fn sun_equatorial_at(jd: f64) -> (f64, f64, f64) {
+    sun_equatorial(jd)
+}
+
+/// Azimut (0° nord, 90° est) et hauteur, en degrés.
+pub fn horizontal_coords(ra: f64, dec: f64, jd: f64, site: &ObserverSite) -> (f64, f64) {
+    let lst = local_sidereal_rad(jd, site.lon_deg);
+    let ha = lst - ra;
+    let lat = site.lat_deg.to_radians();
+    let sin_alt = lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos();
+    let alt = sin_alt.clamp(-1.0, 1.0).asin();
+    let cos_alt = alt.cos().max(1e-12);
+    let sin_az = -dec.cos() * ha.sin() / cos_alt;
+    let cos_az = (dec.sin() - sin_alt * lat.sin()) / (cos_alt * lat.cos().max(1e-12));
+    let az = sin_az.atan2(cos_az).to_degrees().rem_euclid(360.0);
+    (az, alt.to_degrees())
+}
+
 /// RA/Dec topocentriques J2000 et distance (km).
 fn topocentric_body(jd: f64, site: &ObserverSite, body: Body) -> Option<(f64, f64, f64)> {
     let (ra, dec, dist_km) = geocentric_equatorial(jd, body)?;
@@ -1328,7 +1352,7 @@ fn altitude_deg(ra: f64, dec: f64, jd: f64, site: &ObserverSite) -> f64 {
     sin_alt.clamp(-1.0, 1.0).asin().to_degrees()
 }
 
-fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
+pub fn local_sidereal_rad(jd: f64, lon_deg: f64) -> f64 {
     let t = (jd - 2_451_545.0) / 36_525.0;
     let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0) + 0.000_387_933 * t * t
         - t * t * t / 38_710_000.0;

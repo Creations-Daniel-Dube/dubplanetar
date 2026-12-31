@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.5.11**
+**Version 3.7.4**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -13,6 +13,7 @@ On peut en outre :
 - regarder les planètes et le Soleil **depuis une autre planète** que la Terre (la Lune reste vue de la Terre) ;
 - ouvrir, par un double-clic, la vue **planète et satellites** de Mercure à Neptune depuis la Terre, ou la Terre et la Lune depuis une autre planète ;
 - consulter les **Éphémérides** (365 jours, visibles depuis vos coordonnées) : éclipses, conjonctions, occultations, comètes brillantes, ombres sur Jupiter ;
+- enregistrer une **photo PNG** ou une **vidéo MP4** HD d'un événement d'éphémérides, ciel et sol, sans l'interface ;
 - suivre les **aurores boréales** (Kp, vent solaire, prévisions NOAA / GFZ) pour la position IP de l'ordinateur ;
 - régler la **position de l'observateur** (géolocalisation IP, carte, ou coordonnées saisies) ;
 - **grossir** la Lune et le Soleil à la molette (et les déplacer en glissant), puis revenir à la taille d'ouverture avec **Grossissement par défaut** ;
@@ -316,6 +317,12 @@ Les deux tables de conjonctions ont un seuil **Séparation max** : boutons 1° /
 
 Un clic sur une **occultation Lune – étoile** n'ouvre pas la popup : il bascule vers l'onglet **Lune**, 5 minutes avant l'immersion, avec l'étoile étiquetée.
 
+**Clic droit** sur la date d'un événement (y compris le début ou la fin d'une ombre sur Jupiter, et une occultation Lune–étoile) : menu **Enr.Vidéo/Photo**. Une fenêtre séparée s'ouvre, maximisée, fermable par le **X**. Elle ne déplace pas l'horloge commune : les autres écrans restent utilisables. L'instant d'ouverture est **une minute avant** l'heure de la date cliquée, et la visée est centrée sur l'événement (Lune, Soleil, milieu des deux corps, Jupiter ou comète).
+
+Le haut de cette fenêtre montre le ciel local et un sol en perspective, dans la même caméra que les astres. Le ciel, le sol et les étoiles sont dessinés par le GPU, sur carte Intel, AMD ou NVIDIA. Si le GPU est indisponible, le compositeur processeur reprend l'aperçu, la photo et la vidéo. Le paysage PNG est remplacé temporairement : le sol est vert le jour et noir la nuit, avec un léger relief éclairé depuis la direction du Soleil. À l'aube et au crépuscule, cette lumière suit le passage jour-nuit. La couleur du ciel suit la hauteur du Soleil : nuit noire, jour bleu, aube et crépuscule en dégradé. La visibilité suit cette luminosité : de jour, le ciel cache les astres trop faibles, Vénus reste visible, et au crépuscule les étoiles faibles s'effacent avant les brillantes. Une planète trop petite pour un disque garde l'éclat et le halo d'une étoile de même magnitude, avec la couleur de la planète, sans aigrette de diffraction : Jupiter, vers la magnitude −2,5, paraît plus brillante qu'une étoile de magnitude 2. Dès que le disque atteint 7 points, seul le disque est dessiné. Le Soleil est un disque clair entouré d'une lueur. La Lune montre sa phase ; le côté nuit est noir et, de nuit, se confond avec le ciel. Les objets visibles sont dessinés comme en mode réel : étoiles, Soleil, Lune, planètes, satellites, comètes. Le nord de la Lune et des planètes suit le même nord céleste que le champ d'étoiles. À **1×**, le champ est de 55° et les étoiles vont jusqu'à la magnitude 6. La nuit, cette même limite laisse voir Uranus. La molette grossit le ciel et le sol ensemble, sans plafond. **Grossissement de base** ramène à **1×**. Glisser avec le bouton gauche déplace la vue dans toutes les directions ; ce déplacement arrête le suivi de l'objet centré. La limite de magnitude descend linéairement jusqu'à 12 à 80×, puis reste à 12. Un **clic** sur un objet l'entoure en rouge et ouvre une bulle : nom, magnitude, B−V pour une étoile, et pour la Lune sa phase ainsi que la fraction éclairée. Un **double-clic** centre un objet. L'objet centré le reste quand l'heure change, et aussi pendant l'enregistrement. À l'ouverture, c'est l'objet de l'événement qui est suivi. Sous l'horizon, ou derrière le sol opaque, un objet n'est pas dessiné. Sans coordonnées observateur, la fenêtre le signale.
+
+Le bandeau du bas règle le temps en **secondes**, **minutes** ou **heures**, sans suivre le pas pendant l'enregistrement. **Photo** enregistre un PNG du ciel seul : taille de la vue, réduite à 2048 pixels de large si elle est plus large. **Lancer** enregistre un MP4 H.264 **1920×1080** à **24 images/s**. Pendant l'enregistrement, le ciel avance en temps réel : une seconde de vidéo est une seconde du ciel. Si le calcul d'une image dépasse 1/24 s, le fichier reste à 24 i/s et l'enregistrement peut durer plus longtemps que la vidéo. **Arrêter** ferme le fichier. Les fichiers vont dans le dossier **`captures`** à côté du programme, nommés `AAAA-MM-JJ_HHMMSS_Nom_N.mp4` ou `.png`. Si ce nom existe déjà, **N** augmente. Photo et vidéo ne contiennent pas les boutons.
+
 ### Aurores Boréales
 
 Fond rouge nuit. Cet onglet suit l'**heure actuelle** et la **position IP de l'ordinateur uniquement** (une position manuelle du menu n'est pas utilisée). Pas de bandeau d'animation.
@@ -358,7 +365,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 - Les comètes viennent du catalogue MPC courant (éléments képlériens deux-corps, sans forces non-gravitationnelles). Pas d'astéroïdes. Les satellites planétaires montrés sont les plus lumineux de chaque planète ; Neptune n'affiche que Triton.
 - Les satellites artificiels utilisent SGP4 et des éléments CelesTrak ; l'erreur croît loin de l'époque. Ce n'est pas un suivi d'observation au dixième de seconde près.
 - Leur place est celle d'un atlas amateur (environ une minute d'arc), pas une éphéméride de sonde.
-- Les tables d'éphémérides sont des prévisions amateurs pour un site, pas un almanach professionnel. Une position IP n'est pas un GPS d'observatoire.
+- Les tables d'éphémérides sont des prévisions amateurs pour un site, pas un almanach professionnel. Une position IP n'est pas un GPS d'observatoire. L'écran d'enregistrement dessine le ciel sur le GPU, avec repli sur le processeur si le GPU manque. Une vidéo 1920×1080 peut encore avancer moins vite que le temps réel si l'encodage ou la lecture des pixels limite le débit, tout en restant à 24 images/s.
 - Les photos des planètes et de la Lune sont des cartes fixes, sans météo. Sur Jupiter, la Grande Tache rouge suit sa longitude Système II (service JGRS de l'IMCCE) ; le reste de la photo ne change pas. Sans réseau, la dernière longitude enregistrée sert, sinon une dérive de secours.
 - L'image du Soleil est le dernier cliché du filtre choisi disponible au moment du téléchargement (souvent différé de quelques minutes), pas une reconstitution pour une date passée. Depuis une autre planète, cette photo ne tourne pas pour montrer l'hémisphère solaire qui lui fait face.
 - Les prévisions d'aurores dépendent des flux NOAA / GFZ du moment ; une coupure réseau laisse les dernières valeurs, ou un écran d'attente.
@@ -377,7 +384,7 @@ Après avoir ajouté ou remplacé une image, **changez de minute ou cliquez dans
 6. Ouvrez **Lune** pour le détail lunaire et le fond d'étoiles.
 7. Ouvrez **Soleil** pour le disque du moment ; choisissez un **Filtre** si besoin.
 8. Sous **Soleil**, ouvrez **Vues Télescopes** : choisissez l'objet et les réglages, déplacez le cercle avec **W** / **S** / **A** / **D**, et la vue dans le cercle avec le glisser.
-9. Ouvrez **Éphémérides** et cliquez une date pour animer l'événement.
+9. Ouvrez **Éphémérides** et cliquez une date pour animer l'événement. Un clic droit ouvre **Enr.Vidéo/Photo**.
 10. Ouvrez **Aurores Boréales** pour Kp, vent solaire et prévisions du site IP.
 11. Cochez ou décochez **Nord vers le bas** et **Axe du pôle** selon votre habitude.
 12. Dans **Animation**, choisissez le saut, puis **Lecture**, **Reculer**, **+ 1 fois** ou **− 1 fois**.
@@ -394,7 +401,7 @@ Open **dubPlanetar**. The window has a left-hand menu and a main sky view. On fi
 
 **Position observateur** (*observer site*) sits at the bottom of the menu. At launch the app tries IP geolocation (cached under `%LOCALAPPDATA%/dubPlanetar/`, valid 7 days). That site is used for **Éphémérides** tables, the topocentric star field on **Lune**, and other site-based calculations. **Aurores Boréales** always uses the computer's IP location, even if you typed coordinates by hand.
 
-You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, or Earth and the Moon when the view is from another planet, read **365-day ephemerides**, follow **auroras**, **magnify** and pan the Moon or the Sun, pick a **solar filter** on the Soleil tab, and open **Vues Télescopes** for an eyepiece view of a planet or the Moon. **Grossissement par défaut** restores the opening framing.
+You can browse the **Solar System** in 3D, follow the satellites on **Suivi Satellites (Terre)**, view the planets and the Sun **from another planet** (the Moon stays as seen from Earth), open a planet's **moons** with a double-click when the view is from Earth, or Earth and the Moon when the view is from another planet, read **365-day ephemerides**, record an HD photo or video of an ephemeris event, follow **auroras**, **magnify** and pan the Moon or the Sun, pick a **solar filter** on the Soleil tab, and open **Vues Télescopes** for an eyepiece view of a planet or the Moon. **Grossissement par défaut** restores the opening framing.
 
 ### Left menu
 
@@ -656,6 +663,12 @@ Both conjunction tables have a **Séparation max** threshold: 1° / 5° / 10° b
 
 A click on a **Moon–star occultation** does not open the popup: it switches to the **Lune** tab, 5 minutes before immersion, with the star labelled.
 
+**Right-click** the date of an event (including the start or end of a shadow on Jupiter, and a Moon–star occultation): menu **Enr.Vidéo/Photo**. A separate window opens, maximized, and closes with **X**. It does not move the shared clock, so the other screens stay usable. Opening time is **one minute before** the clicked date, and the view is centred on the event (Moon, Sun, midpoint of the two bodies, Jupiter, or the comet).
+
+The top of that window shows the local sky and a perspective ground, in the same camera as the objects. The sky, ground, and stars are drawn by the GPU, on Intel, AMD, or NVIDIA. If the GPU is unavailable, the CPU composer takes over the preview, the photo, and the video. The PNG landscape is replaced for now: the ground is green by day and black by night, with a slight relief lit from the Sun's direction. At dawn and dusk, that light follows the day-night passage. Sky colour follows the Sun's altitude: black night, blue day, dawn and twilight gradients. Visibility follows that brightness: by day the sky hides objects that are not bright enough, Venus stays visible, and at twilight the fainter stars fade before the brighter ones. A planet too small for a disk keeps the brightness and halo of a star of the same magnitude, with the planet's colour and no diffraction spikes: Jupiter, around magnitude −2.5, looks brighter than a magnitude 2 star. Once the disk reaches 7 points, only the disk is drawn. The Sun is a bright disk with a glow around it. The Moon shows its phase; the night side is black and, at night, blends into the sky. Visible objects use the real-mode drawing: stars, Sun, Moon, planets, moons, comets. The Moon and the planets keep the same celestial north as the star field. At **1×**, the field is 55° and stars go down to magnitude 6. At night, that same limit keeps Uranus visible. The wheel zooms sky and ground together, with no upper cap. **Grossissement de base** returns to **1×**. Dragging with the left button pans in every direction; that pan stops tracking the centred object. The magnitude limit falls linearly to 12 at 80×, then stays at 12. A **click** on an object rings it in red and opens a bubble: name, magnitude, B−V for a star, and for the Moon its phase and illuminated fraction. A **double-click** centres an object. The centred object stays centred when the time changes, including while recording. On opening, the event object is the one tracked. Below the horizon, or behind the opaque ground, an object is not drawn. With no observer site, the window says so.
+
+The bottom bar steps time in **seconds**, **minutes**, or **hours**, and that step is ignored while recording. **Photo** saves a PNG of the sky alone: the view size, reduced to 2048 pixels wide if it is wider. **Lancer** records an H.264 MP4 at **1920×1080** and **24 frames/s**. While recording, the sky advances in real time: one video second is one sky second. If one frame takes longer than 1/24 s, the file stays at 24 fps and the recording can last longer than the video. **Arrêter** closes the file. Files go to the **`captures`** folder next to the program, named `AAAA-MM-JJ_HHMMSS_Nom_N.mp4` or `.png`. If that name already exists, **N** increases. Photos and videos do not include the buttons.
+
 ### Aurora borealis
 
 Night-red background. This tab follows **current time** and the **computer IP location only** (a manual menu site is not used). There is no animation bar.
@@ -697,7 +710,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 - Comets use the current MPC catalog (two-body Kepler elements; no non-gravitational forces). No asteroids. The planetary moons shown are the brightest of each planet; Neptune shows only Triton.
 - Artificial satellites use SGP4 and CelesTrak elements; error grows away from the epoch. This is not tenth-of-a-second tracking for an observing run.
 - Their places are amateur-atlas accuracy (about one arcminute), not a spacecraft ephemeris.
-- Ephemeris tables are amateur forecasts for a site, not a professional almanac. An IP location is not observatory GPS.
+- Ephemeris tables are amateur forecasts for a site, not a professional almanac. An IP location is not observatory GPS. The recording screen draws the sky on the GPU, and falls back to the CPU if the GPU is missing. A 1920×1080 video may still run slower than real time if encoding or pixel readback limits the rate, while the file stays at 24 frames/s.
 - Planet and Moon textures are static, with no weather. On Jupiter the Great Red Spot follows its System II longitude (IMCCE JGRS service); the rest of the photo does not change. Offline, the last saved longitude is used, or a fallback drift.
 - The Sun picture is the latest frame for the chosen filter at download time (often a few minutes behind), not a reconstruction for a past date. From another planet, that photo does not rotate to the solar hemisphere facing that planet.
 - Aurora forecasts depend on the current NOAA / GFZ feeds; a network drop keeps the last values, or a waiting screen.
@@ -716,7 +729,7 @@ After adding or changing a file, **change the time by one minute or click the vi
 6. Open **Lune** for the Moon and the star field.
 7. Open **Soleil** for the Sun as it is now; pick a **Filtre** if you like.
 8. Under **Soleil**, open **Vues Télescopes**: pick the object and the optics, move the circle with **W** / **S** / **A** / **D**, and move the view inside the circle by dragging.
-9. Open **Éphémérides** and click a date to animate the event.
+9. Open **Éphémérides** and click a date to animate the event. A right-click opens **Enr.Vidéo/Photo**.
 10. Open **Aurores Boréales** for Kp, solar wind, and IP-site forecasts.
 11. Toggle **Nord vers le bas** and **Axe du pôle** to match your habit.
 12. In **Animation**, set the step, then press **Lecture**, **Reculer**, **+ 1 fois**, or **− 1 fois**.
