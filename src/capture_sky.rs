@@ -17,11 +17,11 @@ use crate::disk::{self, DiskInput};
 use crate::ephemerides_gen::{self, HORIZON_DEG};
 use crate::ephemeris::{self, Vec3};
 use crate::geolocation::ObserverSite;
-use crate::parametres_visuels::{self, FACTEUR_TAILLE_COEUR_ETOILES};
+use crate::parametres_visuels;
 use crate::satellites::{self, Satellite};
 use crate::star_catalog;
-use crate::star_sprite;
-use crate::telescope_optics::{self, OpticsResult};
+use crate::star_draw;
+use crate::telescope_optics;
 use crate::vision;
 
 /// Champ horizontal à 1×, comme l'ancien paysage œil nu.
@@ -98,7 +98,6 @@ struct DiskKey {
 }
 
 pub struct SkyComposer {
-    sprites: Vec<RgbaImage>,
     maps: HashMap<Body, Option<Arc<RgbaImage>>>,
     moon_maps: HashMap<String, Option<Arc<RgbaImage>>>,
     moon_bump: Option<Arc<HeightMap>>,
@@ -141,8 +140,6 @@ pub struct GpuStarLike {
     pub mag: f32,
     pub color: [u8; 3],
     pub opacity: f32,
-    /// Les planètes gardent le halo de leur magnitude, sans aigrette de diffraction.
-    pub spikes: bool,
 }
 
 /// Objets hors catalogue d'étoiles, déjà projetés pour une image.
@@ -161,7 +158,6 @@ pub struct GpuSkyScene {
 impl SkyComposer {
     pub fn new() -> Self {
         Self {
-            sprites: star_sprite::sprite_rgba(),
             maps: HashMap::new(),
             moon_maps: HashMap::new(),
             moon_bump: None,
@@ -191,7 +187,7 @@ impl SkyComposer {
 
         let mut hits = Vec::new();
         let mag_limit = mag_limit_for_zoom(camera.zoom);
-        let optics = telescope_optics::naked_eye(f64::from(mag_limit));
+        let fov = star_draw::capture_fov_deg(fov_deg(camera.zoom), width, height);
 
         star_catalog::visit_named_stars(mag_limit, |ra, dec, mag, bv, name| {
             let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
@@ -201,7 +197,7 @@ impl SkyComposer {
             let Some((x, y)) = project(camera, width, height, az, alt) else {
                 return;
             };
-            if !on_canvas(width, height, x, y, 40.0) {
+            if !on_canvas(width, height, x, y, star_pad(mag, fov)) {
                 return;
             }
             let fade = sky_object_opacity(mag, sun_alt, mag_limit);
@@ -214,9 +210,8 @@ impl SkyComposer {
                 y,
                 mag,
                 star_catalog::color_for_bv(bv),
-                optics,
+                fov,
                 fade,
-                true,
             );
             hits.push(SkyHit {
                 x,
@@ -238,7 +233,7 @@ impl SkyComposer {
             site,
             camera,
             sun_alt,
-            optics,
+            fov,
             comets,
         );
         paint_ground(&mut image, camera, sun_az, sun_alt);
@@ -361,7 +356,7 @@ impl SkyComposer {
         site: &ObserverSite,
         camera: SkyCamera,
         sun_alt: f64,
-        optics: OpticsResult,
+        fov: f32,
         comets: &CometStore,
     ) {
         let width = image.width();
@@ -384,9 +379,8 @@ impl SkyComposer {
                         y,
                         -26.7,
                         egui_rgb(255, 236, 170),
-                        optics,
+                        fov,
                         1.0,
-                        true,
                     );
                 }
                 hits.push(SkyHit {
@@ -445,11 +439,11 @@ impl SkyComposer {
                 blit_rotated(image, &disk_img, x, y, north);
                 if matches!(body, Body::Jupiter | Body::Saturn | Body::Mars | Body::Uranus | Body::Neptune)
                 {
-                    self.paint_moons(image, hits, jd, site, camera, *body, *az, *alt, px_per_deg, optics);
+                    self.paint_moons(image, hits, jd, site, camera, *body, *az, *alt, px_per_deg, fov);
                 }
             } else {
                 let [r, g, b] = body.albedo();
-                self.paint_star(image, x, y, mag, egui_rgb(r, g, b), optics, fade, false);
+                self.paint_star(image, x, y, mag, egui_rgb(r, g, b), fov, fade);
             }
             hits.push(SkyHit {
                 x,
@@ -487,9 +481,8 @@ impl SkyComposer {
                             y,
                             -12.0,
                             egui_rgb(230, 230, 220),
-                            optics,
+                            fov,
                             1.0,
-                            true,
                         );
                     }
                     let moon_app = ephemeris::appearance(Body::Moon, jd);
@@ -531,7 +524,7 @@ impl SkyComposer {
             }
         }
 
-        self.paint_comets(image, hits, jd, site, camera, optics, sun_alt, comets);
+        self.paint_comets(image, hits, jd, site, camera, fov, sun_alt, comets);
     }
 
     fn collect_solar_system(
@@ -569,7 +562,6 @@ impl SkyComposer {
                         mag: -26.7,
                         color: [255, 236, 170],
                         opacity: 1.0,
-                        spikes: true,
                     });
                 }
                 scene.hits.push(SkyHit {
@@ -672,7 +664,6 @@ impl SkyComposer {
                     mag,
                     color: [r, g, b],
                     opacity: fade,
-                    spikes: false,
                 });
             }
             scene.hits.push(SkyHit {
@@ -728,7 +719,6 @@ impl SkyComposer {
                             mag: -12.0,
                             color: [230, 230, 220],
                             opacity: 1.0,
-                            spikes: true,
                         });
                     }
                     let moon_app = ephemeris::appearance(Body::Moon, jd);
@@ -878,7 +868,6 @@ impl SkyComposer {
                     mag: moon.magnitude as f32,
                     color: moon.color,
                     opacity: 1.0,
-                    spikes: true,
                 });
             }
             if let Some(shadow) = moon.shadow {
@@ -974,7 +963,6 @@ impl SkyComposer {
                     mag: mag as f32,
                     color: [180, 220, 255],
                     opacity: fade,
-                    spikes: true,
                 });
             }
             scene.hits.push(SkyHit {
@@ -1013,7 +1001,7 @@ impl SkyComposer {
         az: f64,
         alt: f64,
         px_per_deg: f64,
-        optics: OpticsResult,
+        fov: f32,
     ) {
         let Some(system) = satellites::system(body, jd) else {
             return;
@@ -1038,7 +1026,7 @@ impl SkyComposer {
                 cy,
                 north,
                 px_per_deg,
-                optics,
+                fov,
                 camera,
                 width,
                 height,
@@ -1055,7 +1043,7 @@ impl SkyComposer {
         jd: f64,
         site: &ObserverSite,
         camera: SkyCamera,
-        optics: OpticsResult,
+        fov: f32,
         sun_alt: f64,
         store: &CometStore,
     ) {
@@ -1102,9 +1090,8 @@ impl SkyComposer {
                     y,
                     mag as f32,
                     egui_rgb(180, 220, 255),
-                    optics,
+                    fov,
                     fade,
-                    true,
                 );
             }
             hits.push(SkyHit {
@@ -1130,41 +1117,10 @@ impl SkyComposer {
         y: f32,
         mag: f32,
         color: egui::Color32,
-        optics: OpticsResult,
+        fov: f32,
         opacity: f32,
-        spikes: bool,
     ) {
-        if opacity <= 0.01 {
-            return;
-        }
-        let Some(halo) =
-            telescope_optics::sprite_alpha(mag, optics.light_gain, optics.limiting_mag, 1.0)
-        else {
-            return;
-        };
-        let Some(core) =
-            telescope_optics::core_alpha(mag, optics.light_gain, optics.limiting_mag, 1.0)
-        else {
-            return;
-        };
-        let halo = ((f32::from(halo) * opacity).round().clamp(0.0, 255.0) as u8).max(1);
-        let core = ((f32::from(core) * opacity).round().clamp(0.0, 255.0) as u8).max(1);
-        let radius = telescope_optics::core_diameter_pts(mag, 1.0) * 0.5 * FACTEUR_TAILLE_COEUR_ETOILES;
-        if mag < 12.0 {
-            let tint = star_sprite::saturate_halo_rgb(color);
-            let side = parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(mag));
-            if spikes {
-                let (lo, hi, t) = star_sprite::sprite_pair(mag);
-                blit_sprite(image, &self.sprites[lo], x, y, side, tint, halo, 1.0 - t);
-                if t > 0.01 && hi != lo {
-                    blit_sprite(image, &self.sprites[hi], x, y, side, tint, halo, t);
-                }
-                paint_spikes(image, x, y, mag, optics.light_gain, halo);
-            } else {
-                paint_round_halo(image, x, y, side * 0.5, tint, halo);
-            }
-        }
-        fill_circle(image, x, y, radius.max(0.6), [255, 255, 255, core]);
+        star_draw::blit_star(image, x, y, mag, color, fov, opacity);
     }
 }
 
@@ -1177,7 +1133,7 @@ fn paint_one_moon(
     cy: f32,
     north: (f32, f32, f32, f32),
     px_per_deg: f64,
-    optics: OpticsResult,
+    fov: f32,
     camera: SkyCamera,
     width: u32,
     height: u32,
@@ -1226,9 +1182,8 @@ fn paint_one_moon(
             y,
             moon.magnitude as f32,
             egui_rgb(moon.color[0], moon.color[1], moon.color[2]),
-            optics,
+            fov,
             1.0,
-            true,
         );
     }
     if let Some(shadow) = moon.shadow {
@@ -1679,6 +1634,15 @@ fn egui_rgb(r: u8, g: u8, b: u8) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
 
+fn star_pad(mag: f32, fov: f32) -> f32 {
+    let radius = star_draw::display_radius(mag, fov);
+    if radius > star_draw::BIG_HALO_RADIUS {
+        160.0
+    } else {
+        (radius * 2.0).max(12.0)
+    }
+}
+
 fn on_canvas(width: u32, height: u32, x: f32, y: f32, pad: f32) -> bool {
     x >= -pad && y >= -pad && x <= width as f32 + pad && y <= height as f32 + pad
 }
@@ -1920,49 +1884,6 @@ fn blit_rotated(dst: &mut RgbaImage, src: &RgbaImage, cx: f32, cy: f32, angle: f
     }
 }
 
-fn blit_sprite(
-    dst: &mut RgbaImage,
-    src: &RgbaImage,
-    cx: f32,
-    cy: f32,
-    side: f32,
-    tint: [u8; 3],
-    alpha: u8,
-    weight: f32,
-) {
-    if weight <= 0.01 || side < 0.5 {
-        return;
-    }
-    let half = side * 0.5;
-    let x0 = (cx - half).floor() as i32;
-    let y0 = (cy - half).floor() as i32;
-    let x1 = (cx + half).ceil() as i32;
-    let y1 = (cy + half).ceil() as i32;
-    let a_scale = f32::from(alpha) / 255.0 * weight;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let u = (x as f32 + 0.5 - (cx - half)) / side * src.width() as f32;
-            let v = (y as f32 + 0.5 - (cy - half)) / side * src.height() as f32;
-            let s = sample_rgba(src, u, v);
-            let a = (f32::from(s[3]) * a_scale).round().clamp(0.0, 255.0) as u8;
-            if a < 2 {
-                continue;
-            }
-            blend(
-                dst,
-                x,
-                y,
-                [
-                    ((u16::from(s[0]) * u16::from(tint[0])) / 255) as u8,
-                    ((u16::from(s[1]) * u16::from(tint[1])) / 255) as u8,
-                    ((u16::from(s[2]) * u16::from(tint[2])) / 255) as u8,
-                    a,
-                ],
-            );
-        }
-    }
-}
-
 fn blit_color_image(dst: &mut RgbaImage, src: &egui::ColorImage, cx: f32, cy: f32, side: f32) {
     let half = side * 0.5;
     let x0 = (cx - half).floor() as i32;
@@ -1980,52 +1901,6 @@ fn blit_color_image(dst: &mut RgbaImage, src: &egui::ColorImage, cx: f32, cy: f3
                 continue;
             }
             blend(dst, x, y, [px.r(), px.g(), px.b(), px.a()]);
-        }
-    }
-}
-
-fn paint_spikes(image: &mut RgbaImage, cx: f32, cy: f32, mag: f32, light_gain: f64, alpha: u8) {
-    let length = telescope_optics::spike_length_pts(mag) * telescope_optics::spike_gain(light_gain);
-    if length < 3.0 {
-        return;
-    }
-    let steps = 18;
-    for i in 0..steps {
-        let t = i as f32 / steps as f32;
-        let fade = (1.0 - t).powf(1.35);
-        let a = ((f32::from(alpha) * fade).round() as u8).max(1);
-        let d = length * t;
-        for (dx, dy) in [(d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)] {
-            blend(image, (cx + dx) as i32, (cy + dy) as i32, [255, 255, 255, a]);
-        }
-    }
-}
-
-fn paint_round_halo(
-    image: &mut RgbaImage,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    tint: [u8; 3],
-    alpha: u8,
-) {
-    let r = radius.max(1.0);
-    let x0 = (cx - r - 1.0).floor() as i32;
-    let y0 = (cy - r - 1.0).floor() as i32;
-    let x1 = (cx + r + 1.0).ceil() as i32;
-    let y1 = (cy + r + 1.0).ceil() as i32;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
-            if d > r {
-                continue;
-            }
-            let t = 1.0 - d / r;
-            let a = (f32::from(alpha) * t * t).round().clamp(0.0, 255.0) as u8;
-            if a < 2 {
-                continue;
-            }
-            blend(image, x, y, [tint[0], tint[1], tint[2], a]);
         }
     }
 }

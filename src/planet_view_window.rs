@@ -14,6 +14,7 @@ use crate::ephemeris::{self, Appearance};
 use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
+use crate::star_draw::{self, StarSprites};
 use crate::state::{self, Observation, Viewpoint};
 use crate::vision;
 
@@ -28,6 +29,7 @@ pub struct PlanetViewWindow {
     map: Option<StoredMap>,
     close_request: bool,
     shown: Option<Body>,
+    sprites: StarSprites,
 }
 
 struct StoredMap {
@@ -64,6 +66,7 @@ impl PlanetViewWindow {
             map: None,
             close_request: false,
             shown: None,
+            sprites: StarSprites::new(),
         }
     }
 
@@ -184,7 +187,19 @@ impl PlanetViewWindow {
         let los = -app.orientation.to_observer;
         let field_stars =
             star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
-        star_catalog::paint_stars(&painter, center, sign, sign, px_per_as, &field_stars, 1.0);
+        self.sprites.ensure(ui.ctx());
+        let fov = star_draw::fov_for_magnification(1.0);
+        star_draw::paint_projected(
+            &self.sprites,
+            &painter,
+            center,
+            sign,
+            sign,
+            px_per_as,
+            &field_stars,
+            star_draw::catalog_limit(observation.show_faint_stars),
+            fov,
+        );
         crate::star_info::handle_field_click(
             observation,
             &response,
@@ -193,6 +208,7 @@ impl PlanetViewWindow {
             sign,
             sign,
             px_per_as,
+            fov,
         );
         crate::star_info::show_bubble(ui, observation);
         if let Some(cached) = &self.cache {

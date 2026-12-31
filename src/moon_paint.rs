@@ -12,7 +12,7 @@ use crate::bodies::{self, Body};
 use crate::disk::{self, DiskInput};
 use crate::parametres_visuels;
 use crate::satellites::{MAG_LIMIT, Satellite};
-use crate::star_sprite::StarSprites;
+use crate::star_draw::{self, StarSprites};
 use crate::telescope_optics;
 use crate::vision;
 
@@ -117,6 +117,7 @@ impl MoonPainter {
         label_color: egui::Color32,
         sight: Option<TelescopeSight>,
         sprites: Option<&StarSprites>,
+        fov_deg: f32,
     ) {
         if moon.hidden {
             return;
@@ -157,22 +158,18 @@ impl MoonPainter {
             } else if let Some(sprites) = sprites {
                 let [r, g, b] = moon.color;
                 // Même portrait qu'une étoile de même magnitude.
-                sprites.paint(
+                let aperture_mm = (telescope_optics::EYE_PUPIL_MM
+                    * sight.light_gain.max(1.0).sqrt()) as f32;
+                star_draw::paint_point_eyepiece(
+                    sprites,
                     painter,
                     at,
                     moon.magnitude as f32,
                     egui::Color32::from_rgb(r, g, b),
-                    telescope_optics::OpticsResult {
-                        f_ratio: 0.0,
-                        dawes_arcsec: 0.0,
-                        light_gain: sight.light_gain,
-                        magnification: 0.0,
-                        true_fov_deg: 0.0,
-                        limiting_mag: sight.limiting_mag,
-                        exit_pupil_mm: sight.exit_pupil_mm,
-                    },
-                    sight.brightness,
+                    sight.limiting_mag,
+                    fov_deg,
                     opacite_corps(moon),
+                    aperture_mm,
                 );
             }
         } else {
@@ -202,13 +199,14 @@ impl MoonPainter {
                 );
             } else if let Some(sprites) = sprites {
                 let [r, g, b] = moon.color;
-                crate::star_sprite::paint_point(
+                crate::star_draw::paint_point(
                     sprites,
                     painter,
                     at,
                     moon.magnitude as f32,
                     egui::Color32::from_rgb(r, g, b),
                     MAG_LIMIT,
+                    fov_deg,
                     opacite_corps(moon),
                 );
             }
@@ -220,9 +218,7 @@ impl MoonPainter {
         let radius = if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
             diameter_pts * 0.5
         } else {
-            parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(
-                moon.magnitude as f32,
-            )) * 0.5
+            star_draw::display_radius(moon.magnitude as f32, fov_deg).max(1.2)
         };
         painter.text(
             egui::pos2(at.x, at.y + radius + 3.0),

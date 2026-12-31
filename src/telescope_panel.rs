@@ -3,7 +3,10 @@
 // * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, cercle WASD, glisser du ciel.
+//! Les étoiles gardent la taille de leur magnitude ; l'ouverture éclaircit surtout le cœur.
+//! Le champ montre aussi les autres planètes et la Lune qui s'y trouvent.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +24,7 @@ use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem};
 use crate::star_catalog;
-use crate::star_sprite::StarSprites;
+use crate::star_draw::{self, StarSprites};
 use crate::state::{self, Observation};
 use crate::telescope_optics::{
     self, AFOV_DEG, APERTURES_MM, Barlow, EYEPIECES_MM, FOCALS_MM, Optics, STAR_LIGHT_DEFAULT,
@@ -67,6 +70,7 @@ pub struct TelescopePanel {
     bump: Option<Arc<HeightMap>>,
     moons: MoonPainter,
     sprites: StarSprites,
+    guests: GuestDisks,
     /// Masque opaque hors du cercle, recalculé quand le rayon en pixels change.
     mask: Option<(i32, egui::TextureHandle)>,
 }
@@ -91,9 +95,324 @@ impl TelescopePanel {
             bump: None,
             moons: MoonPainter::new(),
             sprites: StarSprites::new(),
+            guests: GuestDisks::new(),
             mask: None,
         }
     }
+}
+
+const SKY_BODIES: [Body; 8] = [
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+    Body::Moon,
+];
+
+#[derive(Clone, Copy)]
+struct GuestBody {
+    body: Body,
+    east_arcsec: f64,
+    north_arcsec: f64,
+    diameter_arcsec: f64,
+    distance_au: f64,
+    magnitude: f64,
+}
+
+struct GuestDisks {
+    pump: RasterPump,
+    maps: HashMap<Body, (Option<(u64, u64)>, Option<Arc<RgbaImage>>)>,
+    cache: HashMap<Body, GuestCached>,
+    requested: Option<(u64, HashMap<Body, GuestKey>)>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct GuestKey {
+    minute: i64,
+    radius_px: i32,
+    stamp: Option<(u64, u64)>,
+}
+
+struct GuestCached {
+    key: GuestKey,
+    north_up: RgbaImage,
+    rings_up: Option<RgbaImage>,
+    north_down: bool,
+    light_q: i32,
+    texture: egui::TextureHandle,
+}
+
+impl GuestDisks {
+    fn new() -> Self {
+        Self {
+            pump: RasterPump::new(),
+            maps: HashMap::new(),
+            cache: HashMap::new(),
+            requested: None,
+        }
+    }
+
+    fn map_for(&mut self, body: Body, stamp: Option<(u64, u64)>) -> Option<Arc<RgbaImage>> {
+        if let Some((stored, image)) = self.maps.get(&body) {
+            if *stored == stamp {
+                return image.clone();
+            }
+        }
+        let image = stamp.and_then(|_| bodies::load_texture(body)).map(Arc::new);
+        self.maps.insert(body, (stamp, image.clone()));
+        image
+    }
+
+    fn guest_light(guest: &GuestBody, exit_pupil_mm: f64) -> f32 {
+        if guest.body == Body::Moon {
+            parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
+        } else {
+            parametres_visuels::lumiere_planete(telescope_optics::planet_layer_gain(
+                guest.magnitude,
+                exit_pupil_mm,
+            ))
+        }
+    }
+
+    fn sync(
+        &mut self,
+        ctx: &egui::Context,
+        guests: &[GuestBody],
+        jd: f64,
+        minute: i64,
+        scale: f64,
+        ppp: f64,
+        north_down: bool,
+        exit_pupil_mm: f64,
+    ) -> bool {
+        for done in self.pump.poll() {
+            let Some((token, keys)) = self.requested.clone() else {
+                continue;
+            };
+            if done.token != token {
+                continue;
+            }
+            let Some((body, key)) = keys
+                .iter()
+                .find(|(body, _)| guest_body_id(**body) == done.id)
+            else {
+                continue;
+            };
+            let guest = guests.iter().find(|guest| guest.body == *body);
+            let light = guest
+                .map(|guest| Self::guest_light(guest, exit_pupil_mm))
+                .unwrap_or(vision::NORMAL_PLANET_LIGHT);
+            let color = compose_disk(
+                *body,
+                &done.image,
+                done.rings.as_ref(),
+                north_down,
+                light,
+                key.radius_px,
+            );
+            let light_q = light_quant(light);
+            if let Some(cached) = self.cache.get_mut(body) {
+                cached.texture.set(color, egui::TextureOptions::LINEAR);
+                cached.key = key.clone();
+                cached.north_up = done.image;
+                cached.rings_up = done.rings;
+                cached.north_down = north_down;
+                cached.light_q = light_q;
+            } else {
+                let texture = ctx.load_texture(
+                    format!("telescope-guest-{}", body.file_stem()),
+                    color,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.cache.insert(
+                    *body,
+                    GuestCached {
+                        key: key.clone(),
+                        north_up: done.image,
+                        rings_up: done.rings,
+                        north_down,
+                        light_q,
+                        texture,
+                    },
+                );
+            }
+        }
+
+        for guest in guests {
+            let light = Self::guest_light(guest, exit_pupil_mm);
+            let light_q = light_quant(light);
+            if let Some(cached) = self.cache.get_mut(&guest.body) {
+                if cached.north_down != north_down || cached.light_q != light_q {
+                    let color = compose_disk(
+                        guest.body,
+                        &cached.north_up,
+                        cached.rings_up.as_ref(),
+                        north_down,
+                        light,
+                        cached.key.radius_px,
+                    );
+                    cached.texture.set(color, egui::TextureOptions::LINEAR);
+                    cached.north_down = north_down;
+                    cached.light_q = light_q;
+                }
+            }
+        }
+
+        let mut missing = Vec::new();
+        for guest in guests {
+            let diam_pts = (guest.diameter_arcsec * scale) as f32;
+            if diam_pts < telescope_optics::DISK_VISIBLE_PTS {
+                continue;
+            }
+            let max_side = if guest.body == Body::Moon {
+                MOON_MAX_SIDE
+            } else {
+                PLANET_MAX_SIDE
+            };
+            let want = guest.diameter_arcsec * 0.5 * scale * ppp;
+            let radius_px = capped_radius(guest.body, want, max_side);
+            let key = GuestKey {
+                minute,
+                radius_px,
+                stamp: bodies::texture_stamp(guest.body),
+            };
+            if self
+                .cache
+                .get(&guest.body)
+                .is_some_and(|cached| cached.key == key)
+            {
+                continue;
+            }
+            missing.push((guest.body, key));
+        }
+        if missing.is_empty() {
+            return false;
+        }
+        let already = self.requested.as_ref().is_some_and(|(_, keys)| {
+            missing
+                .iter()
+                .all(|(body, key)| keys.get(body) == Some(key))
+        });
+        if !already {
+            let token = self.pump.bump_token();
+            let mut keys = HashMap::new();
+            for (body, key) in &missing {
+                let app = ephemeris::appearance(*body, jd);
+                let texture = self.map_for(*body, key.stamp);
+                let texture_path = if texture.is_some() {
+                    None
+                } else {
+                    bodies::texture_file(*body)
+                };
+                keys.insert(*body, key.clone());
+                self.pump.submit(DiskJob {
+                    token,
+                    id: guest_body_id(*body),
+                    orientation: app.orientation,
+                    flattening: app.flattening,
+                    albedo: body.albedo(),
+                    texture,
+                    texture_path,
+                    lon_offset_turns: body.texture_lon_offset(),
+                    bump: None,
+                    bump_path: if *body == Body::Moon {
+                        bodies::bump_file(Body::Moon)
+                    } else {
+                        None
+                    },
+                    rings: telescope_rings(*body),
+                    draw_axis: false,
+                    look: if *body == Body::Moon {
+                        crate::disk::look_for(*body, jd, app.illuminated)
+                    } else {
+                        crate::disk::look_for_telescope(*body, jd, app.illuminated)
+                    },
+                    radius_px: f64::from(key.radius_px),
+                    max_side: if *body == Body::Moon {
+                        MOON_MAX_SIDE
+                    } else {
+                        PLANET_MAX_SIDE
+                    },
+                    split_rings: *body == Body::Saturn,
+                });
+            }
+            self.requested = Some((token, keys));
+        }
+        true
+    }
+}
+
+fn guest_body_id(body: Body) -> u64 {
+    match body {
+        Body::Mercury => 0,
+        Body::Venus => 1,
+        Body::Mars => 2,
+        Body::Jupiter => 3,
+        Body::Saturn => 4,
+        Body::Uranus => 5,
+        Body::Neptune => 6,
+        Body::Moon => 7,
+        Body::Earth => 8,
+    }
+}
+
+fn guests_in_field(
+    target: Body,
+    los: Vec3,
+    jd: f64,
+    site: Option<&crate::geolocation::ObserverSite>,
+    half_field_arcsec: f64,
+) -> Vec<GuestBody> {
+    let mut out = Vec::new();
+    for body in SKY_BODIES {
+        if body == target {
+            continue;
+        }
+        let app = ephemeris::appearance(body, jd);
+        let dir = guest_direction(body, jd, site, &app);
+        let Some((east, north)) = project_dir(los, dir) else {
+            continue;
+        };
+        let reach = half_field_arcsec + app.eq_diameter_arcsec;
+        if east.hypot(north) > reach {
+            continue;
+        }
+        out.push(GuestBody {
+            body,
+            east_arcsec: east,
+            north_arcsec: north,
+            diameter_arcsec: app.eq_diameter_arcsec,
+            distance_au: app.distance_au,
+            magnitude: target_magnitude(body, jd, &app),
+        });
+    }
+    out
+}
+
+fn guest_direction(
+    body: Body,
+    jd: f64,
+    site: Option<&crate::geolocation::ObserverSite>,
+    app: &Appearance,
+) -> Vec3 {
+    if body == Body::Moon {
+        if let Some(site) = site {
+            if let Some(dir) = ephemerides_gen::topocentric_moon_dir(jd, site) {
+                return dir;
+            }
+        }
+    }
+    -app.orientation.to_observer
+}
+
+fn project_dir(los: Vec3, dir: Vec3) -> Option<(f64, f64)> {
+    let dir = dir.normalized();
+    let ra = dir.y.atan2(dir.x);
+    let dec = dir.z.clamp(-1.0, 1.0).asin();
+    star_catalog::project_star(los, ra, dec)
 }
 
 #[derive(Clone, PartialEq)]
@@ -225,6 +544,29 @@ impl Panel for TelescopePanel {
                 (sign_f * self.pan_east_arcsec * scale) as f32,
                 (sign_f * self.pan_north_arcsec * scale) as f32,
             );
+        let los = self.star_los(jd, &app);
+        let half_field = star_catalog::half_field_from_rect(
+            circle.square,
+            scale,
+            self.pan_east_arcsec,
+            self.pan_north_arcsec,
+        );
+        let site = self.observer_site();
+        let guests = guests_in_field(self.target, los, jd, site.as_ref(), half_field);
+        let guests_busy = self.guests.sync(
+            ui.ctx(),
+            &guests,
+            jd,
+            minute,
+            scale,
+            ppp,
+            observation.north_down,
+            result.exit_pupil_mm,
+        );
+        if guests_busy {
+            observation.waiting_for_image = true;
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
         let system = satellites::system(self.target, jd);
         self.paint_ocular(
             ui,
@@ -241,6 +583,8 @@ impl Panel for TelescopePanel {
             observation,
             system.as_ref(),
             &hover,
+            los,
+            &guests,
         );
         paint_labels(&painter, content, self.target, &app, &result, magnitude);
         if busy && self.cache.is_none() {
@@ -495,6 +839,8 @@ impl TelescopePanel {
         observation: &mut Observation,
         system: Option<&MoonSystem>,
         field_response: &egui::Response,
+        los: Vec3,
+        guests: &[GuestBody],
     ) {
         ui.painter()
             .with_clip_rect(room)
@@ -504,7 +850,6 @@ impl TelescopePanel {
         painter.rect_filled(visible, 0.0, egui::Color32::BLACK);
         self.sprites.ensure(ui.ctx());
 
-        let los = self.star_los(jd, app);
         let half_field = star_catalog::half_field_from_rect(
             circle.square,
             scale,
@@ -516,6 +861,7 @@ impl TelescopePanel {
         let optics = self.optics.compute();
         stars.retain(|star| f64::from(star.mag) <= optics.limiting_mag);
         stars.sort_by(|a, b| b.mag.total_cmp(&a.mag));
+        let star_fov = star_draw::telescope_fov_for_stars(optics.magnification as f32);
         paint_telescope_stars(
             &painter,
             &self.sprites,
@@ -523,8 +869,9 @@ impl TelescopePanel {
             sign,
             scale,
             &stars,
-            optics,
-            STAR_LIGHT_DEFAULT,
+            optics.limiting_mag,
+            star_fov,
+            self.optics.aperture_mm as f32,
         );
         crate::star_info::handle_field_click(
             observation,
@@ -534,7 +881,33 @@ impl TelescopePanel {
             sign,
             sign,
             scale,
+            star_fov,
         );
+
+        let sight = TelescopeSight {
+            limiting_mag: optics.limiting_mag,
+            light_gain: optics.light_gain,
+            brightness: STAR_LIGHT_DEFAULT,
+            exit_pupil_mm: optics.exit_pupil_mm,
+        };
+        let mut ordered: Vec<&GuestBody> = guests.iter().collect();
+        ordered.sort_by(|a, b| b.distance_au.total_cmp(&a.distance_au));
+        for guest in ordered.iter().copied().filter(|guest| guest.distance_au >= app.distance_au) {
+            self.paint_guest(
+                ui,
+                &painter,
+                object_center,
+                sign,
+                scale,
+                ppp,
+                minute,
+                jd,
+                guest,
+                &optics,
+                star_fov,
+                sight,
+            );
+        }
 
         let disk_diam_pts = (app.eq_diameter_arcsec * scale) as f32;
         let point_weight = if self.target == Body::Moon {
@@ -542,9 +915,7 @@ impl TelescopePanel {
         } else {
             telescope_optics::point_source_weight(
                 disk_diam_pts,
-                parametres_visuels::cote_halo_etoile(telescope_optics::sprite_side_pts(
-                    magnitude as f32,
-                )),
+                star_draw::display_radius(magnitude as f32, star_fov) * 2.0,
             )
         };
 
@@ -572,65 +943,158 @@ impl TelescopePanel {
 
         if !show_disk && magnitude <= optics.limiting_mag && self.target != Body::Moon {
             let [r, g, b] = self.target.albedo();
-            self.sprites.paint(
+            star_draw::paint_point_eyepiece(
+                &self.sprites,
                 &painter,
                 object_center,
                 magnitude as f32,
                 egui::Color32::from_rgb(r, g, b),
-                optics,
-                STAR_LIGHT_DEFAULT,
+                optics.limiting_mag,
+                star_fov,
                 parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
+                self.optics.aperture_mm as f32,
             );
         }
 
         if let Some(system) = system {
-            let sight = TelescopeSight {
-                limiting_mag: optics.limiting_mag,
-                light_gain: optics.light_gain,
-                brightness: STAR_LIGHT_DEFAULT,
-                exit_pupil_mm: optics.exit_pupil_mm,
-            };
-            for moon in &system.moons {
-                if moon.magnitude > optics.limiting_mag {
-                    continue;
-                }
-                if let Some(shadow) = moon.shadow {
-                    MoonPainter::paint_shadow(&painter, object_center, sign, scale, &shadow);
-                }
-            }
-            let moons = system.moons.clone();
-            for moon in &moons {
-                self.moons.paint_moon(
-                    &painter,
-                    ui.ctx(),
-                    object_center,
-                    sign,
-                    scale,
-                    ppp,
-                    minute,
-                    moon,
-                    false,
-                    LABEL,
-                    Some(sight),
-                    Some(&self.sprites),
-                );
-            }
+            paint_system_moons(
+                &mut self.moons,
+                ui,
+                &painter,
+                object_center,
+                sign,
+                scale,
+                ppp,
+                minute,
+                system,
+                sight,
+                &self.sprites,
+                star_fov,
+            );
+        }
+
+        for guest in ordered.iter().copied().filter(|guest| guest.distance_au < app.distance_au) {
+            self.paint_guest(
+                ui,
+                &painter,
+                object_center,
+                sign,
+                scale,
+                ppp,
+                minute,
+                jd,
+                guest,
+                &optics,
+                star_fov,
+                sight,
+            );
         }
 
         paint_circle_mask(ui.painter(), ui.ctx(), room, circle, &mut self.mask);
+    }
+
+    fn paint_guest(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        object_center: egui::Pos2,
+        sign: f32,
+        scale: f64,
+        ppp: f64,
+        minute: i64,
+        jd: f64,
+        guest: &GuestBody,
+        optics: &telescope_optics::OpticsResult,
+        star_fov: f32,
+        sight: TelescopeSight,
+    ) {
+        if guest.magnitude > optics.limiting_mag {
+            return;
+        }
+        let at = object_center
+            + egui::vec2(
+                sign * guest.east_arcsec as f32 * scale as f32,
+                sign * guest.north_arcsec as f32 * scale as f32,
+            );
+        let diam_pts = (guest.diameter_arcsec * scale) as f32;
+        let show_disk = diam_pts >= telescope_optics::DISK_VISIBLE_PTS
+            && self.guests.cache.get(&guest.body).is_some_and(|cached| {
+                cached.texture.size()[0] > 0
+            });
+        if show_disk {
+            if let Some(cached) = self.guests.cache.get(&guest.body) {
+                let [w, h] = cached.texture.size();
+                let cached_radius = f64::from(cached.key.radius_px).max(1.0);
+                let want = guest.diameter_arcsec * 0.5 * scale * ppp;
+                let factor = (want / cached_radius) as f32;
+                let ppp_f = ui.ctx().pixels_per_point();
+                let display = egui::vec2(w as f32 / ppp_f * factor, h as f32 / ppp_f * factor);
+                painter.image(
+                    cached.texture.id(),
+                    egui::Rect::from_center_size(at, display),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        } else if guest.body != Body::Moon {
+            let [r, g, b] = guest.body.albedo();
+            star_draw::paint_point_eyepiece(
+                &self.sprites,
+                painter,
+                at,
+                guest.magnitude as f32,
+                egui::Color32::from_rgb(r, g, b),
+                optics.limiting_mag,
+                star_fov,
+                parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
+                self.optics.aperture_mm as f32,
+            );
+        } else {
+            star_draw::paint_point_eyepiece(
+                &self.sprites,
+                painter,
+                at,
+                guest.magnitude as f32,
+                egui::Color32::from_rgb(220, 220, 210),
+                optics.limiting_mag,
+                star_fov,
+                1.0,
+                self.optics.aperture_mm as f32,
+            );
+        }
+        if let Some(system) = satellites::system(guest.body, jd) {
+            paint_system_moons(
+                &mut self.moons,
+                ui,
+                painter,
+                at,
+                sign,
+                scale,
+                ppp,
+                minute,
+                &system,
+                sight,
+                &self.sprites,
+                star_fov,
+            );
+        }
     }
 
     fn star_los(&self, jd: f64, app: &Appearance) -> Vec3 {
         if self.target != Body::Moon {
             return -app.orientation.to_observer;
         }
-        let site = self.geo.lock().ok().and_then(|geo| match &*geo {
-            GeoStatus::Ready(site) => Some(site.clone()),
-            _ => None,
-        });
-        site.as_ref()
+        self.observer_site()
+            .as_ref()
             .and_then(|site| ephemerides_gen::topocentric_moon_dir(jd, site))
             .unwrap_or_else(|| -app.orientation.to_observer)
+    }
+
+    fn observer_site(&self) -> Option<crate::geolocation::ObserverSite> {
+        self.geo.lock().ok().and_then(|geo| match &*geo {
+            GeoStatus::Ready(site) => Some(site.clone()),
+            _ => None,
+        })
     }
 }
 
@@ -1019,6 +1483,47 @@ fn combo_target(ui: &mut egui::Ui, x: f32, y: f32, value: &mut Body) {
     });
 }
 
+fn paint_system_moons(
+    moons: &mut MoonPainter,
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    sign: f32,
+    scale: f64,
+    ppp: f64,
+    minute: i64,
+    system: &MoonSystem,
+    sight: TelescopeSight,
+    sprites: &StarSprites,
+    star_fov: f32,
+) {
+    for moon in &system.moons {
+        if moon.magnitude > sight.limiting_mag {
+            continue;
+        }
+        if let Some(shadow) = moon.shadow {
+            MoonPainter::paint_shadow(painter, center, sign, scale, &shadow);
+        }
+    }
+    for moon in &system.moons {
+        moons.paint_moon(
+            painter,
+            ui.ctx(),
+            center,
+            sign,
+            scale,
+            ppp,
+            minute,
+            moon,
+            false,
+            LABEL,
+            Some(sight),
+            Some(sprites),
+            star_fov,
+        );
+    }
+}
+
 fn paint_telescope_stars(
     painter: &egui::Painter,
     sprites: &StarSprites,
@@ -1026,8 +1531,9 @@ fn paint_telescope_stars(
     sign: f32,
     scale: f64,
     stars: &[star_catalog::ProjectedStar],
-    optics: telescope_optics::OpticsResult,
-    star_light: f32,
+    limiting_mag: f64,
+    fov_deg: f32,
+    aperture_mm: f32,
 ) {
     if scale <= 0.0 || stars.is_empty() {
         return;
@@ -1040,7 +1546,17 @@ fn paint_telescope_stars(
                 sign * star.east_arcsec as f32 * scale,
                 sign * star.north_arcsec as f32 * scale,
             );
-        sprites.paint(painter, pos, star.mag, color, optics, star_light, 1.0);
+        star_draw::paint_point_eyepiece(
+            sprites,
+            painter,
+            pos,
+            star.mag,
+            color,
+            limiting_mag,
+            fov_deg,
+            1.0,
+            aperture_mm,
+        );
     }
 }
 
@@ -1162,6 +1678,30 @@ mod tests {
         let circle = ocular_circle(room, radius_100, egui::Vec2::ZERO);
         assert!((circle.center.x - 450.0).abs() < 0.1);
         assert!((circle.center.y - 250.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn mars_jupiter_conjunction_puts_jupiter_in_the_mars_field() {
+        let when = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2027, 3, 31, 8, 8, 0)
+            .single()
+            .expect("date");
+        let jd = ephemeris::julian_day_utc(when);
+        let mars = ephemeris::appearance(Body::Mars, jd);
+        let los = -mars.orientation.to_observer;
+        let guests = guests_in_field(Body::Mars, los, jd, None, 5.0 * 3600.0);
+        let jupiter = guests
+            .iter()
+            .find(|guest| guest.body == Body::Jupiter)
+            .expect("Jupiter dans un champ de 10° autour de Mars");
+        let sep = jupiter.east_arcsec.hypot(jupiter.north_arcsec);
+        assert!(
+            sep < 5.0 * 3600.0,
+            "séparation Mars-Jupiter {sep}″ hors du champ"
+        );
+        assert!(
+            guests.iter().all(|guest| guest.body != Body::Mars),
+            "la cible ne doit pas être redessinée comme invitée"
+        );
     }
 
     #[test]

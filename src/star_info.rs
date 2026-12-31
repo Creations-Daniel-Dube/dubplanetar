@@ -92,6 +92,7 @@ pub fn handle_field_click(
     east_sign: f32,
     north_sign: f32,
     px_per_arcsec: f64,
+    fov_deg: f32,
 ) -> bool {
     if !response.clicked() {
         return false;
@@ -100,6 +101,10 @@ pub fn handle_field_click(
         observation.star_info = None;
         return false;
     };
+    let hit_radius = stars
+        .iter()
+        .map(|star| crate::star_draw::display_radius(star.mag, fov_deg))
+        .fold(HIT_RADIUS_PX, f32::max);
     if let Some((idx, pos)) = pick_star(
         pointer,
         stars,
@@ -107,7 +112,7 @@ pub fn handle_field_click(
         east_sign,
         north_sign,
         px_per_arcsec,
-        HIT_RADIUS_PX,
+        hit_radius,
     ) {
         observation.star_info = Some(StarInfoBubble::from_projected(&stars[idx], pos));
         true
@@ -171,10 +176,7 @@ pub fn show_bubble(ui: &mut egui::Ui, observation: &mut Observation) {
                     );
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Couleur").size(13.0).color(LABEL));
-                        let tint = crate::star_sprite::saturate_halo_rgb(
-                            star_catalog::color_for_bv(info.bv),
-                        );
-                        let color = egui::Color32::from_rgb(tint[0], tint[1], tint[2]);
+                        let color = star_catalog::color_for_bv(info.bv);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                         ui.painter().rect_filled(rect, 3.0, color);

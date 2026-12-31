@@ -14,6 +14,8 @@ struct Sky {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> sky: Sky;
+@group(1) @binding(1) var star_halo: texture_2d<f32>;
+@group(1) @binding(2) var star_samp: sampler;
 
 struct VsIn {
     @location(0) corner: vec2<f32>,
@@ -26,6 +28,7 @@ struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) corner: vec2<f32>,
+    @location(2) uv: vec2<f32>,
 }
 
 @vertex
@@ -34,6 +37,7 @@ fn vs_main(input: VsIn) -> VsOut {
     var out: VsOut;
     out.color = input.color;
     out.corner = input.corner;
+    out.uv = input.corner * 0.5 + vec2<f32>(0.5);
     if depth <= 1.0e-5 {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
@@ -42,7 +46,7 @@ fn vs_main(input: VsIn) -> VsOut {
     let y = dot(input.dir, sky.up.xyz) / depth;
     let px = x * sky.lens.x;
     let py = y * sky.lens.x;
-    if abs(px) > sky.lens.y + 8.0 || abs(py) > sky.lens.z + 8.0 {
+    if abs(px) > sky.lens.y + input.size_px || abs(py) > sky.lens.z + input.size_px {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
@@ -57,8 +61,10 @@ fn vs_main(input: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    if dot(input.corner, input.corner) > 1.0 {
+    let sample = textureSample(star_halo, star_samp, input.uv);
+    let alpha = sample.a * input.color.a;
+    if alpha < 0.01 {
         discard;
     }
-    return input.color;
+    return vec4<f32>(input.color.rgb * alpha, alpha);
 }

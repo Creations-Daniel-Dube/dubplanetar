@@ -10,13 +10,10 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 use crate::ephemeris::Vec3;
-use crate::parametres_visuels::{FACTEUR_SATURATION_HALO_ETOILES, FACTEUR_TAILLE_COEUR_ETOILES};
 
 const ARCSEC_PER_RAD: f64 = 206_264.806_247_096_36;
 const MAG_LIMIT_DEFAULT: f32 = 8.0;
 const MAG_LIMIT_FAINT: f32 = 12.0;
-/// Gain relatif de luminosité des étoiles de champ (1 = formule de base).
-const STAR_BRIGHTNESS: f32 = 1.5;
 const FAINT_MAGIC: &[u8; 4] = b"FG12";
 const FAINT_VERSION: u32 = 2;
 const FAINT_STAR_LEN: usize = 26;
@@ -530,70 +527,6 @@ pub fn color_for_bv(bv: Option<f32>) -> egui::Color32 {
     let g = (c0[1] + (c1[1] - c0[1]) * u).round().clamp(0.0, 255.0) as u8;
     let b = (c0[2] + (c1[2] - c0[2]) * u).round().clamp(0.0, 255.0) as u8;
     egui::Color32::from_rgb(r, g, b)
-}
-
-/// Rayon et alpha selon la magnitude (points discrets egui), × `STAR_BRIGHTNESS`.
-/// Jusqu'à mag 8 : formule d'origine. Au-delà, la couche faible reste plus discrète.
-pub fn style_for_mag(mag: f32) -> (f32, u8) {
-    if mag <= MAG_LIMIT_DEFAULT {
-        let m = mag.clamp(-1.5, MAG_LIMIT_DEFAULT);
-        let bright = ((MAG_LIMIT_DEFAULT - m) / 9.5).clamp(0.0, 1.0);
-        let radius = (0.45 + bright * bright * 2.2) * STAR_BRIGHTNESS.sqrt();
-        let alpha = ((70.0 + bright * 185.0) * STAR_BRIGHTNESS).clamp(0.0, 255.0) as u8;
-        return (radius, alpha);
-    }
-    let m = mag.clamp(MAG_LIMIT_DEFAULT, MAG_LIMIT_FAINT);
-    let t = ((MAG_LIMIT_FAINT - m) / (MAG_LIMIT_FAINT - MAG_LIMIT_DEFAULT)).clamp(0.0, 1.0);
-    let radius = (0.32 + t * 0.13) * STAR_BRIGHTNESS.sqrt();
-    let alpha = ((45.0 + t * 25.0) * STAR_BRIGHTNESS).clamp(0.0, 255.0) as u8;
-    (radius, alpha)
-}
-
-/// Dessine les étoiles projetées (derrière les disques).
-///
-/// `east_sign` / `north_sign` : même convention que la vue hôte
-/// (satellites / pair : `sign` pour les deux ; éclipse solaire : +1 / −1).
-/// `size_scale` : grossissement des points (1 = style catalogue).
-pub fn paint_stars(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    east_sign: f32,
-    north_sign: f32,
-    px_per_arcsec: f64,
-    stars: &[ProjectedStar],
-    size_scale: f32,
-) {
-    if px_per_arcsec <= 0.0 || stars.is_empty() {
-        return;
-    }
-    let scale = px_per_arcsec as f32;
-    let size_scale = size_scale.max(0.25);
-    for star in stars {
-        let (radius, alpha) = style_for_mag(star.mag);
-        let radius = (radius * size_scale * FACTEUR_TAILLE_COEUR_ETOILES).max(0.6);
-        let base = color_for_bv(star.bv);
-        let color = saturate_point_rgb(base, alpha);
-        let pos = center
-            + egui::vec2(
-                east_sign * star.east_arcsec as f32 * scale,
-                north_sign * star.north_arcsec as f32 * scale,
-            );
-        painter.circle_filled(pos, radius, color);
-    }
-}
-
-/// Points sans halo : le facteur 1 garde la teinte B−V actuelle. Au-delà, l'écart au gris suit le facteur.
-fn saturate_point_rgb(color: egui::Color32, alpha: u8) -> egui::Color32 {
-    let r = f32::from(color.r());
-    let g = f32::from(color.g());
-    let b = f32::from(color.b());
-    let gray = (r + g + b) / 3.0;
-    let push = |c: f32| {
-        (gray + (c - gray) * FACTEUR_SATURATION_HALO_ETOILES)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    egui::Color32::from_rgba_unmultiplied(push(r), push(g), push(b), alpha)
 }
 
 /// Demi-diagonale du rectangle visible, en secondes d'arc (+ marge de pan).

@@ -18,7 +18,7 @@ use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::satellite_window::SatelliteWindow;
 use crate::star_catalog;
-use crate::star_sprite::{self, StarSprites};
+use crate::star_draw::{self, StarSprites};
 use crate::state::{Observation, Viewpoint};
 use crate::telescope_optics;
 use crate::vision;
@@ -234,13 +234,14 @@ impl Panel for PlanetsPanel {
                 }
             } else {
                 let [r, g, b] = body.albedo();
-                star_sprite::paint_point(
+                star_draw::paint_point(
                     &self.sprites,
                     &painter.with_clip_rect(sky),
                     center,
                     vision::body_magnitude(*body, jd, app) as f32,
                     egui::Color32::from_rgb(r, g, b),
                     12.0,
+                    star_draw::fov_for_magnification(1.0),
                     parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
                 );
                 let hit = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
@@ -270,6 +271,7 @@ impl Panel for PlanetsPanel {
                     sign,
                     sign,
                     scale,
+                    star_draw::fov_for_magnification(1.0),
                 );
             }
             paint_labels(&painter, slot, app);
@@ -579,7 +581,7 @@ fn paint_slot_stars(
     let half_field = star_catalog::half_field_from_rect(sky, scale, 0.0, 0.0);
     let los = -app.orientation.to_observer;
     let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
-    star_sprite::paint_projected(
+    star_draw::paint_projected(
         sprites,
         &clip,
         center,
@@ -587,7 +589,8 @@ fn paint_slot_stars(
         sign,
         scale,
         &field_stars,
-        star_sprite::catalog_limit(faint),
+        star_draw::catalog_limit(faint),
+        star_draw::fov_for_magnification(1.0),
     );
     field_stars
 }

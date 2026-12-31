@@ -13,6 +13,7 @@ use crate::comet_render::{self, N_TIERS, N_VARIANTS};
 use crate::ephemeris::{Orientation, Vec3};
 use crate::gpu::{self, COLOR_FORMAT, DEPTH_FORMAT, Offscreen};
 use crate::star_catalog;
+use crate::star_draw;
 
 const SPHERE_SLICES: u32 = 48;
 const SPHERE_STACKS: u32 = 24;
@@ -240,7 +241,11 @@ impl SolarSystemGpu {
         });
         let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("solar-sky-layout"),
-            entries: &[gpu::uniform_entry(0)],
+            entries: &[
+                gpu::uniform_entry(0),
+                gpu::texture_entry(1),
+                gpu::sampler_entry(2),
+            ],
         });
         let globe_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("solar-globe-layout"),
@@ -279,7 +284,26 @@ impl SolarSystemGpu {
             uniform_buffer(device, "solar-frame", std::mem::size_of::<FrameUniform>());
         let frame_bind = bind_uniform(device, &frame_layout, &frame_uniform, "solar-frame-bind");
         let sky_uniform = uniform_buffer(device, "solar-sky", std::mem::size_of::<SkyUniform>());
-        let sky_bind = bind_uniform(device, &sky_layout, &sky_uniform, "solar-sky-bind");
+        let star_sampler = gpu::clamp_sampler(device, "solar-star-samp");
+        let star_halo = gpu::upload_rgba(device, queue, star_draw::halo_rgba(), "solar-star-halo");
+        let sky_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("solar-sky-bind"),
+            layout: &sky_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sky_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&star_halo),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&star_sampler),
+                },
+            ],
+        });
         let sun_halo_uniform =
             uniform_buffer(device, "solar-sun-halo", std::mem::size_of::<SunUniform>());
         let sun_halo_bind = bind_uniform(
@@ -434,29 +458,53 @@ impl SolarSystemGpu {
             multiview_mask: None,
             cache: None,
         });
-        let star_pipeline = triangle_pipeline(
-            device,
-            "solar-star-pipe",
-            &sky_pipe_layout,
-            &star_shader,
-            "vs_main",
-            "fs_main",
-            &[
-                wgpu::VertexBufferLayout {
-                    array_stride: 8,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2],
-                },
-                wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<StarInstance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Float32, 3 => Float32x4],
-                },
-            ],
-            None,
-            false,
-            wgpu::CompareFunction::Always,
-        );
+        let star_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("solar-star-pipe"),
+            layout: Some(&sky_pipe_layout),
+            vertex: wgpu::VertexState {
+                module: &star_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 8,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<StarInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Float32, 3 => Float32x4],
+                    }),
+                ],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(false, wgpu::CompareFunction::Always)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &star_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let sun_core_pipeline = triangle_pipeline(
             device,
             "solar-sun-core-pipe",
@@ -1053,22 +1101,26 @@ fn color_to_rgba(image: &egui::ColorImage) -> RgbaImage {
 
 fn build_stars() -> Vec<StarInstance> {
     let mut out = Vec::new();
+    // Fond fixe : le zoom de la carte ne change ni la taille ni la luminance.
+    let fov = star_draw::fov_for_magnification(1.0);
     for star in star_catalog::stars() {
         if star.mag > 8.0 {
             continue;
         }
         let dir = star_catalog::ra_dec_unit(star.ra, star.dec);
-        let (radius, alpha) = star_catalog::style_for_mag(star.mag);
+        let Some(rc) = star_draw::compute_rc_mag(star.mag, fov) else {
+            continue;
+        };
         let rgb = star_catalog::color_for_bv(star.bv);
         let color = [
             f32::from(rgb.r()) / 255.0,
             f32::from(rgb.g()) / 255.0,
             f32::from(rgb.b()) / 255.0,
-            f32::from(alpha) / 255.0,
+            rc.luminance,
         ];
         out.push(StarInstance {
             dir: [dir.x as f32, dir.y as f32, dir.z as f32],
-            size_px: radius.max(0.6),
+            size_px: rc.radius.max(0.6),
             color,
         });
     }

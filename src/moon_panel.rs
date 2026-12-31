@@ -19,7 +19,7 @@ use crate::panel::Panel;
 use crate::parametres_visuels;
 use crate::raster_pump::{self, DiskJob, RasterPump};
 use crate::star_catalog;
-use crate::star_sprite::{self, StarSprites};
+use crate::star_draw::{self, StarSprites};
 use crate::state::{self, LabeledStar, Observation};
 use crate::telescope_optics;
 use crate::view_keys;
@@ -309,8 +309,10 @@ impl Panel for MoonPanel {
             observation.north_down,
             self.pan,
             observation.show_faint_stars,
+            self.zoom,
         );
         let star_sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
+        let star_fov = star_draw::fov_for_magnification(self.zoom as f32);
         crate::star_info::handle_field_click(
             observation,
             &hover,
@@ -319,6 +321,7 @@ impl Panel for MoonPanel {
             star_sign,
             star_sign,
             px_per_as,
+            star_fov,
         );
         let sky = planets_near_moon(jd, stars_los, site.as_ref(), px_per_as, room, self.pan);
         let planets_busy = self.sky_planets.sync(
@@ -345,6 +348,7 @@ impl Panel for MoonPanel {
             &sky,
             app.distance_au,
             true,
+            self.zoom,
         );
         // Marqueur derrière la Lune (occultation) ; le nom est redessiné après le disque.
         let labeled = observation.labeled_star.clone();
@@ -358,6 +362,7 @@ impl Panel for MoonPanel {
                 px_per_as,
                 observation.north_down,
                 star,
+                self.zoom,
             );
         }
 
@@ -387,6 +392,7 @@ impl Panel for MoonPanel {
             &sky,
             app.distance_au,
             false,
+            self.zoom,
         );
         if let Some(star) = labeled.as_ref() {
             paint_labeled_star_name(
@@ -397,6 +403,7 @@ impl Panel for MoonPanel {
                 px_per_as,
                 observation.north_down,
                 star,
+                self.zoom,
             );
         }
         if (self.zoom - self.shown_zoom).abs() > 1.0e-3 {
@@ -844,6 +851,7 @@ fn paint_moon_stars(
     north_down: bool,
     pan: egui::Vec2,
     faint: bool,
+    zoom: f64,
 ) -> Vec<star_catalog::ProjectedStar> {
     if room.width() < 8.0 || room.height() < 8.0 || px_per_arcsec <= 0.0 {
         return Vec::new();
@@ -855,7 +863,7 @@ fn paint_moon_stars(
     let pan_north = f64::from(pan.y.abs()) / px_per_arcsec;
     let half_field = star_catalog::half_field_from_rect(room, px_per_arcsec, pan_east, pan_north);
     let field_stars = star_catalog::stars_in_fov_view(los, half_field, faint);
-    star_sprite::paint_projected(
+    star_draw::paint_projected(
         sprites,
         &clip,
         center,
@@ -863,7 +871,8 @@ fn paint_moon_stars(
         sign,
         px_per_arcsec,
         &field_stars,
-        star_sprite::catalog_limit(faint),
+        star_draw::catalog_limit(faint),
+        star_draw::fov_for_magnification(zoom as f32),
     );
     field_stars
 }
@@ -930,6 +939,7 @@ fn paint_sky_planets(
     planets: &[SkyPlanet],
     moon_distance_au: f64,
     behind_moon: bool,
+    zoom: f64,
 ) {
     let clip = painter.with_clip_rect(room);
     let sign: f32 = if north_down { 1.0 } else { -1.0 };
@@ -963,13 +973,14 @@ fn paint_sky_planets(
             }
         }
         let [r, g, b] = planet.body.albedo();
-        star_sprite::paint_point(
+        star_draw::paint_point(
             sprites,
             &clip,
             at,
             planet.magnitude as f32,
             egui::Color32::from_rgb(r, g, b),
             12.0,
+            star_draw::fov_for_magnification(zoom as f32),
             parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
         );
     }
@@ -981,6 +992,7 @@ fn labeled_star_screen_pos(
     px_per_arcsec: f64,
     north_down: bool,
     star: &LabeledStar,
+    zoom: f64,
 ) -> Option<(egui::Pos2, f32)> {
     if px_per_arcsec <= 0.0 {
         return None;
@@ -993,8 +1005,8 @@ fn labeled_star_screen_pos(
             sign * east_as as f32 * scale,
             sign * north_as as f32 * scale,
         );
-    let (radius, _) = star_catalog::style_for_mag(star.mag);
-    let radius = (radius * 2.6).max(3.5);
+    let fov = star_draw::fov_for_magnification(zoom as f32);
+    let radius = star_draw::display_radius(star.mag, fov).max(3.5);
     Some((pos, radius))
 }
 
@@ -1008,8 +1020,10 @@ fn paint_labeled_star_marker(
     px_per_arcsec: f64,
     north_down: bool,
     star: &LabeledStar,
+    zoom: f64,
 ) {
-    let Some((pos, radius)) = labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    let Some((pos, radius)) =
+        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star, zoom)
     else {
         return;
     };
@@ -1019,13 +1033,14 @@ fn paint_labeled_star_marker(
         radius * 2.4,
         egui::Color32::from_rgba_unmultiplied(40, 220, 80, 70),
     );
-    star_sprite::paint_point(
+    star_draw::paint_point(
         sprites,
         &clip,
         pos,
         star.mag,
         star_catalog::color_for_bv(star.bv),
         12.0,
+        star_draw::fov_for_magnification(zoom as f32),
         1.0,
     );
     clip.circle_stroke(pos, radius + 1.5, egui::Stroke::new(1.5, SKY_GREEN));
@@ -1040,8 +1055,10 @@ fn paint_labeled_star_name(
     px_per_arcsec: f64,
     north_down: bool,
     star: &LabeledStar,
+    zoom: f64,
 ) {
-    let Some((pos, radius)) = labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star)
+    let Some((pos, radius)) =
+        labeled_star_screen_pos(center, los, px_per_arcsec, north_down, star, zoom)
     else {
         return;
     };

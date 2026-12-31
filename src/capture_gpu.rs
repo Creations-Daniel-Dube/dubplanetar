@@ -17,11 +17,9 @@ use crate::ephemerides_gen;
 use crate::ephemeris;
 use crate::geolocation::ObserverSite;
 use crate::gpu::{self, COLOR_FORMAT, DEPTH_FORMAT, Offscreen};
-use crate::parametres_visuels::{self, FACTEUR_TAILLE_COEUR_ETOILES};
+use crate::parametres_visuels;
 use crate::star_catalog;
-use crate::star_sprite;
-
-const SPRITE_PAD: u32 = 256;
+use crate::star_draw;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -41,8 +39,7 @@ struct StarUniform {
     up: [f32; 4],
     lens: [f32; 4],
     site: [f32; 4],
-    optics: [f32; 4],
-    sprite_size: [[f32; 4]; 12],
+    scale: [f32; 4],
 }
 
 #[repr(C)]
@@ -74,7 +71,6 @@ struct PlacedStar {
     mag: f32,
     fade: f32,
     tint: [f32; 4],
-    spikes: f32,
 }
 
 #[repr(C)]
@@ -128,7 +124,6 @@ pub struct CaptureGpu {
     comets: HashMap<String, CachedTex>,
     target: Option<Offscreen>,
     uploaded: HashSet<String>,
-    sprite_size: [[f32; 4]; 12],
 }
 
 impl CaptureGpu {
@@ -203,7 +198,7 @@ impl CaptureGpu {
             "fs_ground",
             true,
         );
-        let star_pipeline = sprite_pipeline(
+        let star_pipeline = make_star_pipeline(
             device,
             "capture-star-pipe",
             &star_pipe_layout,
@@ -227,7 +222,7 @@ impl CaptureGpu {
                 },
             ],
         );
-        let placed_pipeline = sprite_pipeline(
+        let placed_pipeline = make_star_pipeline(
             device,
             "capture-placed-pipe",
             &star_pipe_layout,
@@ -246,8 +241,7 @@ impl CaptureGpu {
                         1 => Float32x2,
                         2 => Float32,
                         3 => Float32,
-                        4 => Float32x4,
-                        5 => Float32
+                        4 => Float32x4
                     ],
                 },
             ],
@@ -317,7 +311,10 @@ impl CaptureGpu {
         );
 
         let sampler = gpu::clamp_sampler(device, "capture-star-samp");
-        let (atlas, sprite_size) = star_atlas();
+        let atlas = [
+            star_draw::halo_rgba().clone(),
+            star_draw::big_halo_rgba().clone(),
+        ];
         let atlas_view = gpu::upload_rgba_array(device, queue, &atlas, "capture-star-atlas");
         let star_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("capture-star-bind"),
@@ -405,7 +402,6 @@ impl CaptureGpu {
             comets,
             target: None,
             uploaded: HashSet::new(),
-            sprite_size,
         })
     }
 
@@ -485,15 +481,14 @@ impl CaptureGpu {
                 ephemerides_gen::local_sidereal_rad(jd, site.lon_deg) as f32,
                 site.lat_deg.to_radians() as f32,
                 scene.sun_alt as f32,
-                parametres_visuels::FACTEUR_TAILLE_HALO_ETOILES,
+                star_draw::capture_fov_deg(fov_deg(camera.zoom), width, height),
             ],
-            optics: [
-                FACTEUR_TAILLE_COEUR_ETOILES,
-                parametres_visuels::FACTEUR_SATURATION_HALO_ETOILES,
-                crate::telescope_optics::spike_gain(1.0),
+            scale: [
+                parametres_visuels::ECHELLE_ABSOLUE_ETOILES,
+                parametres_visuels::ECHELLE_RELATIVE_ETOILES,
+                0.0,
                 0.0,
             ],
-            sprite_size: self.sprite_size,
         };
         self.render_state
             .queue
@@ -519,7 +514,6 @@ impl CaptureGpu {
                     star.color[2] as f32 / 255.0,
                     1.0,
                 ],
-                spikes: if star.spikes { 1.0 } else { 0.0 },
             })
             .collect();
         self.ensure_placed_capacity(placed.len() as u32);
@@ -788,32 +782,6 @@ fn build_stars() -> (Vec<StarInstance>, u32) {
     (out, hyg_count)
 }
 
-fn star_atlas() -> (Vec<RgbaImage>, [[f32; 4]; 12]) {
-    let sprites = star_sprite::sprite_rgba();
-    let mut layers = Vec::with_capacity(12);
-    let mut sizes = [[0.0; 4]; 12];
-    for (i, sprite) in sprites.iter().enumerate().take(12) {
-        let mut layer = RgbaImage::from_pixel(SPRITE_PAD, SPRITE_PAD, image::Rgba([0, 0, 0, 0]));
-        let w = sprite.width().min(SPRITE_PAD);
-        let h = sprite.height().min(SPRITE_PAD);
-        for y in 0..h {
-            for x in 0..w {
-                layer.put_pixel(x, y, *sprite.get_pixel(x, y));
-            }
-        }
-        sizes[i] = [w as f32, h as f32, SPRITE_PAD as f32, 0.0];
-        layers.push(layer);
-    }
-    while layers.len() < 12 {
-        layers.push(RgbaImage::from_pixel(
-            SPRITE_PAD,
-            SPRITE_PAD,
-            image::Rgba([0, 0, 0, 0]),
-        ));
-    }
-    (layers, sizes)
-}
-
 fn color_to_rgba(image: &egui::ColorImage) -> RgbaImage {
     let w = image.size[0] as u32;
     let h = image.size[1] as u32;
@@ -957,6 +925,56 @@ fn sprite_pipeline(
     vs: &str,
     buffers: &[wgpu::VertexBufferLayout<'_>],
 ) -> wgpu::RenderPipeline {
+    blended_pipeline(
+        device,
+        label,
+        layout,
+        module,
+        vs,
+        buffers,
+        wgpu::BlendState::ALPHA_BLENDING,
+    )
+}
+
+fn make_star_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    vs: &str,
+    buffers: &[wgpu::VertexBufferLayout<'_>],
+) -> wgpu::RenderPipeline {
+    blended_pipeline(
+        device,
+        label,
+        layout,
+        module,
+        vs,
+        buffers,
+        wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        },
+    )
+}
+
+fn blended_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    vs: &str,
+    buffers: &[wgpu::VertexBufferLayout<'_>],
+    blend: wgpu::BlendState,
+) -> wgpu::RenderPipeline {
     let owned: Vec<Option<wgpu::VertexBufferLayout<'_>>> =
         buffers.iter().cloned().map(Some).collect();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -983,7 +1001,7 @@ fn sprite_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: COLOR_FORMAT,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(blend),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -1299,10 +1317,10 @@ mod tests {
             let mut red = 0u32;
             let mut blue = 0u32;
             let mut samples = 0u32;
-            for dy in -7..=7 {
-                for dx in -7..=7 {
+            for dy in -5..=5 {
+                for dx in -5..=5 {
                     let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                    if !(4.0..=7.0).contains(&dist) {
+                    if !(2.0..=4.0).contains(&dist) {
                         continue;
                     }
                     let px = star_img
@@ -1316,10 +1334,10 @@ mod tests {
             let (cpu_star, _) = composer.render(width, height, night_jd, &site, aimed, &comets);
             let mut cpu_red = 0u32;
             let mut cpu_blue = 0u32;
-            for dy in -7..=7 {
-                for dx in -7..=7 {
+            for dy in -5..=5 {
+                for dx in -5..=5 {
                     let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                    if !(4.0..=7.0).contains(&dist) {
+                    if !(2.0..=4.0).contains(&dist) {
                         continue;
                     }
                     let px = cpu_star.get_pixel((sx + dx) as u32, (sy + dy) as u32).0;
@@ -1343,8 +1361,8 @@ mod tests {
                     cpu_spike = dx;
                 }
             }
-            let gpu_side = star_img.get_pixel((sx + 6) as u32, (sy + 6) as u32).0;
-            let cpu_side = cpu_star.get_pixel((sx + 6) as u32, (sy + 6) as u32).0;
+            let gpu_side = star_img.get_pixel((sx + 2) as u32, (sy + 2) as u32).0;
+            let cpu_side = cpu_star.get_pixel((sx + 2) as u32, (sy + 2) as u32).0;
             eprintln!(
                 "étoile {} B−V {bv} halo GPU R {red} B {blue} ; CPU R {cpu_red} B {cpu_blue} ; croix GPU {gpu_spike} CPU {cpu_spike} ; pixel GPU {gpu_side:?} CPU {cpu_side:?}",
                 star.display_name()

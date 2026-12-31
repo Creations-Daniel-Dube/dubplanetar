@@ -15,7 +15,7 @@ use crate::parametres_visuels;
 use crate::raster_pump::{DiskJob, RasterPump};
 use crate::satellites::{self, MoonSystem, Satellite};
 use crate::star_catalog;
-use crate::star_sprite::{self, StarSprites};
+use crate::star_draw::{self, StarSprites};
 use crate::state::{self, Observation, Viewpoint};
 use crate::telescope_optics;
 use crate::view_keys;
@@ -306,7 +306,7 @@ impl SatelliteWindow {
         let los = -app.orientation.to_observer;
         let field_stars =
             star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
-        star_sprite::paint_projected(
+        star_draw::paint_projected(
             &self.sprites,
             &painter,
             center,
@@ -314,7 +314,8 @@ impl SatelliteWindow {
             sign,
             scale,
             &field_stars,
-            star_sprite::catalog_limit(observation.show_faint_stars),
+            star_draw::catalog_limit(observation.show_faint_stars),
+            star_draw::fov_for_magnification(self.zoom as f32),
         );
         crate::star_info::handle_field_click(
             observation,
@@ -324,6 +325,7 @@ impl SatelliteWindow {
             sign,
             sign,
             scale,
+            star_draw::fov_for_magnification(self.zoom as f32),
         );
         let label_color = LABEL;
         let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
@@ -341,13 +343,14 @@ impl SatelliteWindow {
             }
         } else {
             let [r, g, b] = planet.albedo();
-            star_sprite::paint_point(
+            star_draw::paint_point(
                 &self.sprites,
                 &painter,
                 center,
                 system.planet_magnitude as f32,
                 egui::Color32::from_rgb(r, g, b),
                 12.0,
+                star_draw::fov_for_magnification(self.zoom as f32),
                 parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
             );
         }
@@ -374,6 +377,7 @@ impl SatelliteWindow {
                 label_color,
                 None,
                 Some(sprites),
+                star_draw::fov_for_magnification(self.zoom as f32),
             );
         }
         paint_scale(&painter, sky, scale, label_color);
