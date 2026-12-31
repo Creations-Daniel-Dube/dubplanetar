@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-10        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Panneau menu « Éphémérides » : tables 365 jours + popup événement.
 
@@ -54,9 +54,9 @@ impl EphemeridesPanel {
         Self {
             geo,
             tables_store: ephemerides_gen::new_store(),
+            event_window: EphemeridesEventWindow::new(Arc::clone(&comet_store)),
             comet_store,
             started_gen: false,
-            event_window: EphemeridesEventWindow::new(),
             last_geo: None,
             clock_day: None,
             tables_from: None,

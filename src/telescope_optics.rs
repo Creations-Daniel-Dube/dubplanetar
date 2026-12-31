@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-20        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Réglages d'un télescope visuel et grandeurs d'oculaire.
 
@@ -138,6 +138,7 @@ impl OpticsResult {
 
 /// Vue à l'œil nu : gain 1, pupille de 7 mm.
 /// `catalog_limit` reste la limite du catalogue affiché, pas 6,5.
+#[cfg(test)]
 pub fn naked_eye(catalog_limit: f64) -> OpticsResult {
     OpticsResult {
         f_ratio: 0.0,

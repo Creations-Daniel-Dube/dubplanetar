@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-05        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Propagation képlérienne des comètes (éléments MPC q, e, i, Ω, ω, T).
 
@@ -59,6 +59,13 @@ pub fn filter_visible(catalog: &[CometElements], jd_ref: f64) -> Vec<CometElemen
         .collect()
 }
 
+/// Distance de la comète à `observer`, en UA.
+pub fn distance_from(c: &CometElements, jd: f64, observer: Body) -> f64 {
+    let comet = heliocentric_ecliptic(c, jd);
+    let site = ephemeris::heliocentric_ecliptic(observer, jd);
+    (comet - site).length()
+}
+
 /// Magnitude totale estimée (formule MPC / planetarium) :
 /// `m ≈ H + 5 log₁₀(Δ) + 2.5 n log₁₀(r)`.
 ///
@@ -66,8 +73,13 @@ pub fn filter_visible(catalog: &[CometElements], jd_ref: f64) -> Vec<CometElemen
 /// Approximation grossière : l'activité réelle d'une comète varie beaucoup.
 /// `r` est plafonné inférieurement à `R_MAG_FLOOR_AU` pour le terme `log r`.
 pub fn predicted_magnitude(c: &CometElements, jd: f64) -> Option<f64> {
+    predicted_magnitude_from(c, jd, Body::Earth)
+}
+
+/// Même formule, avec Δ mesuré depuis `observer`.
+pub fn predicted_magnitude_from(c: &CometElements, jd: f64, observer: Body) -> Option<f64> {
     let r = heliocentric_distance(c, jd);
-    let delta = geocentric_distance(c, jd);
+    let delta = distance_from(c, jd, observer);
     if r <= 1.0e-8 || delta <= 1.0e-8 || !r.is_finite() || !delta.is_finite() {
         return None;
     }
@@ -317,6 +329,10 @@ mod tests {
         assert!(m.is_finite());
         // Près du Soleil et pas trop loin de la Terre : plus brillant que H seul.
         assert!(m < 20.0);
+        assert_eq!(
+            predicted_magnitude(&c, c.tp_jd),
+            predicted_magnitude_from(&c, c.tp_jd, Body::Earth)
+        );
     }
 
     #[test]

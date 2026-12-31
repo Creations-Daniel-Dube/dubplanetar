@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-29        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -156,7 +156,7 @@ impl DubPlanetar {
                     cc.wgpu_render_state.clone(),
                 )),
                 Box::new(EarthMoonPanel::new(cc.wgpu_render_state.clone())),
-                Box::new(PlanetsPanel::default()),
+                Box::new(PlanetsPanel::new(Arc::clone(&comet_store))),
                 Box::new(MoonPanel::new(Arc::clone(&geo))),
                 Box::new(SoleilPanel::default()),
                 Box::new(TelescopePanel::new(Arc::clone(&geo))),

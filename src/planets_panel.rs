@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-09        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Mercure à Neptune, à la même échelle angulaire, à un instant donné.
 
@@ -12,6 +12,7 @@ use image::RgbaImage;
 
 use crate::animation;
 use crate::bodies::{self, Body};
+use crate::comet_catalog::CometStore;
 use crate::ephemeris::{self, Appearance};
 use crate::panel::Panel;
 use crate::parametres_visuels;
@@ -39,15 +40,15 @@ pub struct PlanetsPanel {
     sprites: StarSprites,
 }
 
-impl Default for PlanetsPanel {
-    fn default() -> Self {
+impl PlanetsPanel {
+    pub fn new(comets: CometStore) -> Self {
         Self {
             cache: HashMap::new(),
             maps: HashMap::new(),
             pump: RasterPump::new(),
             requested: None,
             moons: None,
-            satellite_window: SatelliteWindow::new(),
+            satellite_window: SatelliteWindow::new(comets),
             sprites: StarSprites::new(),
         }
     }

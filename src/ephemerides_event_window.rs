@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-23        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Popup d'un événement d'éphémérides : rendu + animation Heures/Minutes.
 
@@ -12,7 +12,7 @@ use image::RgbaImage;
 
 use crate::animation;
 use crate::bodies::{self, Body, HeightMap};
-use crate::comet_catalog::CometElements;
+use crate::comet_catalog::{CometElements, CometStore};
 use crate::comet_view_window::CometViewWindow;
 use crate::ephemerides_gen::{
     self, BrightCometEvent, ConjunctionEvent, JupiterShadowEvent, LunarEclipseEvent,
@@ -527,7 +527,7 @@ pub struct EphemeridesEventWindow {
 }
 
 impl EphemeridesEventWindow {
-    pub fn new() -> Self {
+    pub fn new(comets: CometStore) -> Self {
         Self {
             event: None,
             lunar_moon: LunarMoonRaster::new(),
@@ -541,7 +541,7 @@ impl EphemeridesEventWindow {
             pair_pan_north_arcsec: 0.0,
             place_windows: false,
             layout_gen: 0,
-            sat_view: SatelliteWindow::new(),
+            sat_view: SatelliteWindow::new(comets),
             sprites: StarSprites::new(),
             moons: MoonPainter::new(),
             comet_view: CometViewWindow::new(),

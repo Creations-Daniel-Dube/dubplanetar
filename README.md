@@ -1,6 +1,6 @@
 # dubPlanetar — Mini simulateurs Système Solaire
 
-**Version 3.7.9**
+**Version 3.7.10**
 
 Manuel illustré : [https://creations-daniel-dube.github.io/dubplanetar/documentation/](https://creations-daniel-dube.github.io/dubplanetar/documentation/). La copie du dépôt reste [`documentation/index.html`](documentation/index.html).
 
@@ -203,7 +203,7 @@ Quand **Vu depuis** est la Terre, un double-clic sur Mercure, Vénus, Mars, Jupi
 
 Quand **Vu depuis** est une autre planète, seul un double-clic sur **la Terre** ouvre la fenêtre. Elle montre la Terre et la Lune telles qu'on les voit depuis cette planète : écart, diamètres, phases et orientations.
 
-La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé), avec la même couleur et la même luminosité. Le fond du champ montre les **étoiles** HYG jusqu'à la magnitude 8, plus les étoiles faibles jusqu'à la magnitude 12 si **Étoiles faibles** est cochée, projetées dans le même plan céleste. Le disque de la planète les cache, y compris sur le côté non éclairé. Autour, les satellites les plus lumineux sont à leur place réelle :
+La planète est dessinée comme dans la grille (phase, carte, anneaux, axe si demandé), avec la même couleur et la même luminosité. Le fond du champ montre les **étoiles** HYG jusqu'à la magnitude 8, plus les étoiles faibles jusqu'à la magnitude 12 si **Étoiles faibles** est cochée, projetées dans le même plan céleste. Leur éclat suit le champ réel de la fenêtre, déjà étroit à l'ouverture : les étoiles du catalogue et les lunes faibles, dont Titan, sont visibles sans zoomer. Zoomer rétrécit encore le champ et agrandit les étoiles. Un **clic** sur une étoile ouvre la bulle d'info. Le disque de la planète cache les étoiles, y compris sur le côté non éclairé. Les autres planètes, la Terre et la Lune apparaissent lorsqu'elles sont dans le champ, derrière le disque si elles sont plus lointaines, devant si elles sont plus proches. Les comètes du catalogue courant, hors fragments SOHO, s'affichent de la même façon, jusqu'à la magnitude 8 ou 12 selon **Étoiles faibles** ; le nom s'écrit si la magnitude est au plus 7. Autour, les satellites les plus lumineux sont à leur place réelle :
 
 | Planète | Satellites |
 |---------|------------|
@@ -572,7 +572,7 @@ When **Vu depuis** is Earth, double-click Mercury, Venus, Mars, Jupiter, Saturn,
 
 When **Vu depuis** is another planet, only a double-click on **Earth** opens the window. It shows Earth and the Moon as seen from that planet: separation, diameters, phases, and orientations.
 
-The planet is drawn as on the grid (phase, map, rings, axis if requested), with the same colour and brightness. The field background shows HYG **stars** down to magnitude 8, plus faint stars down to magnitude 12 when **Étoiles faibles** is checked, projected in the same celestial plane. The planet disk hides them, including on the unlit side. Around the planet, the brightest moons sit at their true places:
+The planet is drawn as on the grid (phase, map, rings, axis if requested), with the same colour and brightness. The field background shows HYG **stars** down to magnitude 8, plus faint stars down to magnitude 12 when **Étoiles faibles** is checked, projected in the same celestial plane. Their brightness follows the real field of the window, already narrow at opening: catalog stars and faint moons, including Titan, are visible without zooming. Zooming narrows the field further and enlarges the stars. A **click** on a star opens the info bubble. The planet disk hides the stars, including on the unlit side. Other planets, Earth, and the Moon appear when they are in the field, behind the disk if they are farther, in front if they are closer. Current-catalog comets, excluding SOHO fragments, are drawn the same way, down to magnitude 8 or 12 according to **Étoiles faibles**; the name is written when the magnitude is 7 or brighter. Around the planet, the brightest moons sit at their true places:
 
 | Planet | Satellites |
 |--------|------------|
