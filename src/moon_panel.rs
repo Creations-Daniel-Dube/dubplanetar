@@ -313,16 +313,6 @@ impl Panel for MoonPanel {
         );
         let star_sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         let star_fov = star_draw::fov_for_magnification(self.zoom as f32);
-        crate::star_info::handle_field_click(
-            observation,
-            &hover,
-            &field_stars,
-            moon_center,
-            star_sign,
-            star_sign,
-            px_per_as,
-            star_fov,
-        );
         let sky = planets_near_moon(jd, stars_los, site.as_ref(), px_per_as, room, self.pan);
         let planets_busy = self.sky_planets.sync(
             ui.ctx(),
@@ -366,20 +356,14 @@ impl Panel for MoonPanel {
             );
         }
 
-        if let (Some(cached), Some(size)) = (self.raster.as_ref(), display) {
-            let image_rect = egui::Rect::from_center_size(moon_center, size);
+        let image_rect = display.map(|size| egui::Rect::from_center_size(moon_center, size));
+        if let (Some(cached), Some(image_rect)) = (self.raster.as_ref(), image_rect) {
             ui.painter().with_clip_rect(room).image(
                 cached.texture.id(),
                 image_rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            if ui
-                .input(|i| i.pointer.hover_pos())
-                .is_some_and(|pos| image_rect.contains(pos))
-            {
-                hover.on_hover_text(tooltip(&app));
-            }
         }
         paint_sky_planets(
             ui.painter(),
@@ -415,7 +399,25 @@ impl Panel for MoonPanel {
         if busy && self.raster.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
-        crate::star_info::show_bubble(ui, observation);
+        if let Some(pointer) = crate::star_info::hover_pointer(&hover) {
+            if let Some(bubble) = moon_hover_info(
+                pointer,
+                image_rect,
+                &sky,
+                moon_center,
+                observation.north_down,
+                px_per_as,
+                app.distance_au,
+                jd,
+                &app,
+                &field_stars,
+                star_sign,
+                star_fov,
+                site.as_ref(),
+            ) {
+                crate::star_info::show_hover(ui, &bubble);
+            }
+        }
         animation::bar(ui, observation, full);
     }
 }
@@ -1137,15 +1139,82 @@ fn paint_labels(painter: &egui::Painter, full: egui::Rect, app: &Appearance) {
     );
 }
 
-fn tooltip(app: &Appearance) -> String {
-    let km = app.distance_au * 149_597_870.7;
-    format!(
-        "Distance : {} km\nDiamètre : {}′\nÉclairée : {} %\nPhase : {}°\nLatitude sub-terrestre : {}°",
-        fr_num(km, 0),
-        fr_num(app.eq_diameter_arcsec / 60.0, 1),
-        (app.illuminated * 100.0).round() as i32,
-        fr_num(app.phase_angle_rad.to_degrees(), 1),
-        fr_num(app.sub_observer_lat_rad.to_degrees(), 1),
+fn moon_hover_info(
+    pointer: egui::Pos2,
+    image_rect: Option<egui::Rect>,
+    planets: &[SkyPlanet],
+    moon_center: egui::Pos2,
+    north_down: bool,
+    px_per_as: f64,
+    moon_distance_au: f64,
+    jd: f64,
+    app: &Appearance,
+    stars: &[star_catalog::ProjectedStar],
+    star_sign: f32,
+    star_fov: f32,
+    site: Option<&crate::geolocation::ObserverSite>,
+) -> Option<crate::star_info::InfoBubble> {
+    let sign: f32 = if north_down { 1.0 } else { -1.0 };
+    let mut best_front: Option<(f32, crate::star_info::InfoBubble)> = None;
+    for planet in planets {
+        if planet.distance_au >= moon_distance_au {
+            continue;
+        }
+        let at = moon_center
+            + egui::vec2(
+                sign * planet.east_arcsec as f32 * px_per_as as f32,
+                sign * planet.north_arcsec as f32 * px_per_as as f32,
+            );
+        let radius = ((planet.diameter_arcsec * px_per_as) as f32 * 0.5).max(9.0);
+        let dist = pointer.distance(at);
+        if dist <= radius {
+            let bubble = crate::star_info::from_body(
+                planet.body,
+                jd,
+                crate::state::Viewpoint::Earth,
+                at,
+                false,
+            );
+            if best_front.as_ref().is_none_or(|(d, _)| dist < *d) {
+                best_front = Some((dist, bubble));
+            }
+        }
+    }
+    if let Some((_, bubble)) = best_front {
+        return Some(bubble);
+    }
+    if image_rect.is_some_and(|rect| rect.contains(pointer)) {
+        let mut bubble = crate::star_info::from_appearance(Body::Moon, jd, app, pointer, false);
+        if let Some(site) = site {
+            if let Some((ra, dec, _)) = ephemerides_gen::body_topocentric(jd, site, Body::Moon) {
+                let (az, alt) = ephemerides_gen::horizontal_coords(ra, dec, jd, site);
+                bubble = crate::star_info::with_horizontal(bubble, az, alt);
+            }
+        }
+        return Some(bubble);
+    }
+    for planet in planets {
+        if planet.distance_au < moon_distance_au {
+            continue;
+        }
+        let at = moon_center
+            + egui::vec2(
+                sign * planet.east_arcsec as f32 * px_per_as as f32,
+                sign * planet.north_arcsec as f32 * px_per_as as f32,
+            );
+        let radius = ((planet.diameter_arcsec * px_per_as) as f32 * 0.5).max(9.0);
+        if pointer.distance(at) <= radius {
+            return Some(crate::star_info::from_body(
+                planet.body,
+                jd,
+                crate::state::Viewpoint::Earth,
+                at,
+                false,
+            ));
+        }
+    }
+    crate::star_info::hover_star(
+        pointer, stars, moon_center, star_sign, star_sign, px_per_as, star_fov,
     )
 }
 

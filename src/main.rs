@@ -509,9 +509,6 @@ impl eframe::App for DubPlanetar {
                     &mut manual_open_failed,
                 );
             });
-        if current != self.current {
-            crate::star_info::dismiss(&mut self.observation);
-        }
         self.current = current;
         self.manual_open_failed = manual_open_failed;
         if open_location {
@@ -539,9 +536,6 @@ impl eframe::App for DubPlanetar {
 
         if let Some(id) = self.observation.pending_panel.take() {
             if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
-                if idx != self.current {
-                    crate::star_info::dismiss(&mut self.observation);
-                }
                 self.current = idx;
             }
         }

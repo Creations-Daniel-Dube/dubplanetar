@@ -590,7 +590,6 @@ impl Panel for TelescopePanel {
         if busy && self.cache.is_none() {
             raster_pump::paint_busy(ui.painter(), content);
         }
-        crate::star_info::show_bubble(ui, observation);
         animation::bar(ui, observation, full);
     }
 }
@@ -873,17 +872,6 @@ impl TelescopePanel {
             star_fov,
             self.optics.aperture_mm as f32,
         );
-        crate::star_info::handle_field_click(
-            observation,
-            field_response,
-            &stars,
-            object_center,
-            sign,
-            sign,
-            scale,
-            star_fov,
-        );
-
         let sight = TelescopeSight {
             limiting_mag: optics.limiting_mag,
             light_gain: optics.light_gain,
@@ -991,6 +979,28 @@ impl TelescopePanel {
         }
 
         paint_circle_mask(ui.painter(), ui.ctx(), room, circle, &mut self.mask);
+
+        if let Some(pointer) = crate::star_info::hover_pointer(field_response) {
+            if visible.contains(pointer) {
+                if let Some(bubble) = telescope_hover_info(
+                    pointer,
+                    self.target,
+                    jd,
+                    app,
+                    magnitude,
+                    system,
+                    guests,
+                    &stars,
+                    object_center,
+                    sign,
+                    scale,
+                    star_fov,
+                    optics.limiting_mag,
+                ) {
+                    crate::star_info::show_hover(ui, &bubble);
+                }
+            }
+        }
     }
 
     fn paint_guest(
@@ -1481,6 +1491,114 @@ fn combo_target(ui: &mut egui::Ui, x: f32, y: f32, value: &mut Body) {
                 }
             });
     });
+}
+
+fn telescope_hover_info(
+    pointer: egui::Pos2,
+    target: Body,
+    jd: f64,
+    app: &Appearance,
+    magnitude: f64,
+    system: Option<&MoonSystem>,
+    guests: &[GuestBody],
+    stars: &[star_catalog::ProjectedStar],
+    object_center: egui::Pos2,
+    sign: f32,
+    scale: f64,
+    star_fov: f32,
+    limiting_mag: f64,
+) -> Option<crate::star_info::InfoBubble> {
+    let sky_pos = |east: f64, north: f64| {
+        object_center
+            + egui::vec2(
+                sign * east as f32 * scale as f32,
+                sign * north as f32 * scale as f32,
+            )
+    };
+    let mut best: Option<(u8, f32, crate::star_info::InfoBubble)> = None;
+    let consider = |best: &mut Option<(u8, f32, crate::star_info::InfoBubble)>,
+                    layer: u8,
+                    at: egui::Pos2,
+                    radius: f32,
+                    bubble: crate::star_info::InfoBubble| {
+        let dist = pointer.distance(at);
+        if dist > radius.max(8.0) {
+            return;
+        }
+        match best {
+            None => *best = Some((layer, dist, bubble)),
+            Some((bl, bd, _)) => {
+                if layer > *bl || (layer == *bl && dist < *bd) {
+                    *best = Some((layer, dist, bubble));
+                }
+            }
+        }
+    };
+    let viewpoint = crate::state::Viewpoint::Earth;
+    for guest in guests.iter().filter(|g| g.distance_au < app.distance_au) {
+        if guest.magnitude > limiting_mag {
+            continue;
+        }
+        let at = sky_pos(guest.east_arcsec, guest.north_arcsec);
+        let radius = ((guest.diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+        consider(
+            &mut best,
+            3,
+            at,
+            radius,
+            crate::star_info::from_body(guest.body, jd, viewpoint, at, false),
+        );
+    }
+    if let Some(system) = system {
+        for moon in system.moons.iter().filter(|m| !m.hidden) {
+            if moon.magnitude > limiting_mag {
+                continue;
+            }
+            let at = sky_pos(moon.east_arcsec, moon.north_arcsec);
+            let radius = ((moon.diameter_arcsec * scale) as f32 * 0.5).max(8.0);
+            consider(
+                &mut best,
+                2,
+                at,
+                radius,
+                crate::star_info::from_natural_moon(moon, target, at),
+            );
+        }
+    }
+    let disk_r = ((app.eq_diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+    let target_bubble = if target == Body::Moon {
+        crate::star_info::from_appearance(Body::Moon, jd, app, object_center, false)
+    } else {
+        crate::star_info::from_appearance(target, jd, app, object_center, false)
+    };
+    let _ = magnitude;
+    consider(&mut best, 2, object_center, disk_r, target_bubble);
+    for guest in guests.iter().filter(|g| g.distance_au >= app.distance_au) {
+        if guest.magnitude > limiting_mag {
+            continue;
+        }
+        let at = sky_pos(guest.east_arcsec, guest.north_arcsec);
+        let radius = ((guest.diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+        consider(
+            &mut best,
+            1,
+            at,
+            radius,
+            crate::star_info::from_body(guest.body, jd, viewpoint, at, false),
+        );
+    }
+    if let Some((_, _, bubble)) = best {
+        return Some(bubble);
+    }
+    crate::star_info::hover_star(
+        pointer,
+        stars,
+        object_center,
+        sign,
+        sign,
+        scale,
+        star_fov,
+    )
 }
 
 fn paint_system_moons(

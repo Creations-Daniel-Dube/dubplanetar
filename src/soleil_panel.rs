@@ -173,9 +173,13 @@ impl Panel for SoleilPanel {
             &self.status,
         );
 
-        let tip = self.draw_detailed_sun(ui, room, &sun, &mercury, observation.north_down);
-        if let Some(text) = tip {
-            hover.on_hover_text(text);
+        let sun_rect = self.draw_detailed_sun(ui, room, &sun, &mercury, observation.north_down);
+        if let (Some(rect), Some(pointer)) = (sun_rect, crate::star_info::hover_pointer(&hover)) {
+            if rect.contains(pointer) {
+                let bubble =
+                    crate::star_info::from_sun(&sun, Some(self.filter.label()), pointer);
+                crate::star_info::show_hover(ui, &bubble);
+            }
         }
         paint_labels(&painter, full, &sun);
 
@@ -196,7 +200,7 @@ impl SoleilPanel {
         sun: &SunApparent,
         mercury: &SunApparent,
         north_down: bool,
-    ) -> Option<String> {
+    ) -> Option<egui::Rect> {
         let room_side = room.width().min(room.height());
         let disk = shown_sun_diameter(
             room_side,
@@ -215,12 +219,7 @@ impl SoleilPanel {
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            if ui
-                .input(|i| i.pointer.hover_pos())
-                .is_some_and(|pos| image_rect.contains(pos))
-            {
-                return Some(tooltip(sun));
-            }
+            return Some(image_rect);
         } else if matches!(self.status, Status::Loading) {
             paint_notice(
                 ui.painter(),
@@ -492,14 +491,6 @@ fn paint_labels(painter: &egui::Painter, full: egui::Rect, sun: &SunApparent) {
         egui::FontId::proportional(13.0),
         DIM,
     );
-}
-
-fn tooltip(sun: &SunApparent) -> String {
-    format!(
-        "Distance : {} UA\nDiamètre : {}′\nDisque entier, sans phase",
-        fr_num(sun.distance_au, 4),
-        fr_num(sun.eq_diameter_arcsec / 60.0, 1),
-    )
 }
 
 fn fr_num(value: f64, digits: usize) -> String {

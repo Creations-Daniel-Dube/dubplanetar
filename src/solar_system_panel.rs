@@ -895,6 +895,46 @@ impl Panel for SolarSystemPanel {
             }
         }
 
+        if !response.dragged()
+            && !ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
+        {
+            if let Some(pointer) = response.hover_pos() {
+                let half_fov = (70.0_f32.to_radians() * 0.5).tan();
+                let focal_px = (room.height() * ppp * 0.5) / half_fov;
+                let bubble = if let Some(desig) = hit_comet(pointer, &comet_markers) {
+                    self.visible_comets
+                        .iter()
+                        .find(|c| c.designation == desig)
+                        .map(|comet| {
+                            crate::star_info::from_comet(
+                                comet,
+                                jd,
+                                crate::bodies::Body::Earth,
+                                pointer,
+                            )
+                        })
+                } else if let Some(body) = hit_planet(pointer, &markers) {
+                    Some(crate::star_info::from_body(
+                        body,
+                        jd,
+                        crate::state::Viewpoint::Earth,
+                        pointer,
+                        false,
+                    ))
+                } else if hit_sun(pointer, &markers) {
+                    let sun = ephemeris::sun_apparent_from(jd, crate::state::Viewpoint::Earth);
+                    Some(crate::star_info::from_sun(&sun, None, pointer))
+                } else {
+                    crate::star_info::hover_solar_star(
+                        pointer, room, right_eq, up_eq, look_eq, focal_px, ppp,
+                    )
+                };
+                if let Some(bubble) = bubble {
+                    crate::star_info::show_hover(ui, &bubble);
+                }
+            }
+        }
+
         paint_scale(&clip, room, px_per_au);
         animation::bar(ui, observation, full);
         self.planet_view

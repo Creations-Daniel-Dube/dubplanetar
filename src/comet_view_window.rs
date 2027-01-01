@@ -165,7 +165,7 @@ impl CometViewWindow {
             if sky.width() < 40.0 || sky.height() < 40.0 {
                 return;
             }
-            ui.allocate_rect(sky, egui::Sense::hover());
+            let sky_response = ui.allocate_rect(sky, egui::Sense::hover());
             let painter = ui.painter().with_clip_rect(sky);
             painter.rect_filled(sky, 0.0, egui::Color32::BLACK);
 
@@ -204,6 +204,17 @@ impl CometViewWindow {
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
+                if let Some(pointer) = sky_response.hover_pos() {
+                    if rect.contains(pointer) {
+                        let bubble = crate::star_info::from_comet(
+                            &comet,
+                            jd,
+                            crate::bodies::Body::Earth,
+                            pointer,
+                        );
+                        crate::star_info::show_hover(ui, &bubble);
+                    }
+                }
             }
         });
 

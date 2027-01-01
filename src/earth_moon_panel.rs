@@ -11,7 +11,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{Datelike, Utc};
+use chrono::Utc;
 
 use crate::animation;
 use crate::bodies::Body;
@@ -271,7 +271,13 @@ impl Panel for EarthMoonPanel {
                 self.selected = hit_dot(pos, &dots);
             }
         }
-        let hover = response.hover_pos().and_then(|pos| hit_dot(pos, &dots));
+        let hover = if response.dragged()
+            || ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
+        {
+            None
+        } else {
+            response.hover_pos().and_then(|pos| hit_dot(pos, &dots))
+        };
 
         let painter = ui.painter().clone();
         let clip = painter.with_clip_rect(room);
@@ -408,9 +414,42 @@ impl Panel for EarthMoonPanel {
             "Lune",
         );
 
-        if let Some(id) = hover.or(self.selected) {
-            if let Some(fix) = self.fixes.iter().find(|fix| fix.norad_id == id) {
-                paint_card(&clip, room, fix, when);
+        if !response.dragged()
+            && !ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary))
+        {
+            if let Some(pointer) = response.hover_pos() {
+                let moon_screen = to_screen(cam.project(moon_km).0, cam.project(moon_km).1);
+                let bubble = if let Some(id) = hit_dot(pointer, &dots) {
+                    self.fixes
+                        .iter()
+                        .find(|fix| fix.norad_id == id)
+                        .map(|fix| crate::star_info::from_sat_fix(fix, when, pointer))
+                } else if crate::star_info::hit_circle(
+                    pointer,
+                    to_screen(0.0, 0.0),
+                    earth_r_px.max(10.0),
+                ) {
+                    Some(crate::star_info::from_body(
+                        Body::Earth,
+                        jd,
+                        crate::state::Viewpoint::Earth,
+                        pointer,
+                        false,
+                    ))
+                } else if crate::star_info::hit_circle(pointer, moon_screen, moon_r_px.max(10.0)) {
+                    Some(crate::star_info::from_body(
+                        Body::Moon,
+                        jd,
+                        crate::state::Viewpoint::Earth,
+                        pointer,
+                        false,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(bubble) = bubble {
+                    crate::star_info::show_hover(ui, &bubble);
+                }
             }
         }
         paint_banner(&painter, full, &snap, self.mode);
@@ -988,56 +1027,6 @@ fn hit_dot(pos: egui::Pos2, dots: &[Dot]) -> Option<u64> {
         }
     }
     best.map(|(_, id)| id)
-}
-
-fn paint_card(
-    painter: &egui::Painter,
-    room: egui::Rect,
-    fix: &SatFix,
-    when: chrono::DateTime<Utc>,
-) {
-    let age = sat_propagate::epoch_age_days(fix.epoch, when);
-    let lines = [
-        fix.name.clone(),
-        format!("{} · NORAD {}", fix.kind, fix.norad_id),
-        format!(
-            "altitude {:.0} km · i {:.1}°",
-            fix.alt_km, fix.inclination_deg
-        ),
-        format!(
-            "époque {:04}-{:02}-{:02} · âge {:.1} j",
-            fix.epoch.year(),
-            fix.epoch.month(),
-            fix.epoch.day(),
-            age
-        ),
-    ];
-    let width = 280.0;
-    let height = 18.0 * lines.len() as f32 + 14.0;
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(room.right() - width - 12.0, room.bottom() - height - 28.0),
-        egui::vec2(width, height),
-    );
-    painter.rect_filled(
-        rect,
-        6.0,
-        egui::Color32::from_rgba_unmultiplied(8, 12, 22, 210),
-    );
-    painter.rect_stroke(
-        rect,
-        6.0,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(40, 120, 70)),
-        egui::StrokeKind::Inside,
-    );
-    for (i, line) in lines.iter().enumerate() {
-        painter.text(
-            rect.left_top() + egui::vec2(10.0, 8.0 + 18.0 * i as f32),
-            egui::Align2::LEFT_TOP,
-            line,
-            egui::FontId::proportional(13.0),
-            if i == 0 { LABEL } else { DIM },
-        );
-    }
 }
 
 fn paint_banner(painter: &egui::Painter, full: egui::Rect, snap: &Snapshot, mode: ViewMode) {

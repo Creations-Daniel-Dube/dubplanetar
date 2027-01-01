@@ -77,7 +77,6 @@ impl PlanetViewWindow {
         body: &mut Option<Body>,
     ) {
         if *body != self.shown {
-            crate::star_info::dismiss(observation);
             self.shown = *body;
         }
         let Some(planet) = *body else {
@@ -106,7 +105,6 @@ impl PlanetViewWindow {
         if !open || self.close_request {
             *body = None;
             self.shown = None;
-            crate::star_info::dismiss(observation);
             self.close_request = false;
             self.pending = None;
             self.cache = None;
@@ -200,28 +198,45 @@ impl PlanetViewWindow {
             star_draw::catalog_limit(observation.show_faint_stars),
             fov,
         );
-        crate::star_info::handle_field_click(
-            observation,
-            &response,
-            &field_stars,
-            center,
-            sign,
-            sign,
-            px_per_as,
-            fov,
-        );
-        crate::star_info::show_bubble(ui, observation);
-        if let Some(cached) = &self.cache {
+        let disk_rect = self.cache.as_ref().map(|cached| {
             let [w, h] = cached.texture.size();
             let ppp_f = ui.ctx().pixels_per_point();
             let display = egui::vec2(w as f32 / ppp_f, h as f32 / ppp_f);
-            let rect = egui::Rect::from_center_size(center, display);
+            egui::Rect::from_center_size(center, display)
+        });
+        if let (Some(cached), Some(rect)) = (&self.cache, disk_rect) {
             painter.image(
                 cached.texture.id(),
                 rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
+        }
+        if let Some(pointer) = crate::star_info::hover_pointer(&response) {
+            let bubble = if disk_rect.is_some_and(|rect| rect.contains(pointer))
+                || crate::star_info::hit_circle(pointer, center, 10.0)
+            {
+                Some(crate::star_info::from_body(
+                    planet,
+                    jd,
+                    Viewpoint::Earth,
+                    pointer,
+                    false,
+                ))
+            } else {
+                crate::star_info::hover_star(
+                    pointer,
+                    &field_stars,
+                    center,
+                    sign,
+                    sign,
+                    px_per_as,
+                    fov,
+                )
+            };
+            if let Some(bubble) = bubble {
+                crate::star_info::show_hover(ui, &bubble);
+            }
         }
     }
 

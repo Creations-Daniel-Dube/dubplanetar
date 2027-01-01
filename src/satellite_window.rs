@@ -183,9 +183,6 @@ impl SatelliteWindow {
                 *body = None;
             }
         }
-        if *body != self.shown {
-            crate::star_info::dismiss(observation);
-        }
         let Some(planet) = *body else {
             self.shown = None;
             self.shown_viewpoint = None;
@@ -235,7 +232,6 @@ impl SatelliteWindow {
             *body = None;
             self.shown = None;
             self.shown_viewpoint = None;
-            crate::star_info::dismiss(observation);
             self.close_request = false;
             self.sim_place_pos = None;
             self.sim_size = None;
@@ -400,16 +396,6 @@ impl SatelliteWindow {
             mag_limit,
             star_fov,
         );
-        crate::star_info::handle_field_click(
-            observation,
-            &response,
-            &field_stars,
-            center,
-            sign,
-            sign,
-            scale,
-            star_fov,
-        );
         let label_color = LABEL;
         paint_guests(
             &self.sprites,
@@ -510,7 +496,26 @@ impl SatelliteWindow {
             star_fov,
         );
         paint_scale(&painter, sky, scale, label_color);
-        crate::star_info::show_bubble(ui, observation);
+        if let Some(pointer) = crate::star_info::hover_pointer(&response) {
+            if let Some(bubble) = satellite_hover_info(
+                pointer,
+                planet,
+                viewpoint,
+                jd,
+                app,
+                system,
+                &guests,
+                &comets,
+                &field_stars,
+                center,
+                sign,
+                scale,
+                star_fov,
+                &self.comets,
+            ) {
+                crate::star_info::show_hover(ui, &bubble);
+            }
+        }
     }
 
     fn comets_in_field(
@@ -916,6 +921,147 @@ fn guests_in_field(
         });
     }
     out
+}
+
+fn satellite_hover_info(
+    pointer: egui::Pos2,
+    planet: Body,
+    viewpoint: Viewpoint,
+    jd: f64,
+    app: &Appearance,
+    system: &MoonSystem,
+    guests: &[GuestBody],
+    comets: &[FieldComet],
+    stars: &[star_catalog::ProjectedStar],
+    center: egui::Pos2,
+    sign: f32,
+    scale: f64,
+    star_fov: f32,
+    store: &CometStore,
+) -> Option<crate::star_info::InfoBubble> {
+    let sky_pos = |east: f64, north: f64| {
+        center
+            + egui::vec2(
+                sign * east as f32 * scale as f32,
+                sign * north as f32 * scale as f32,
+            )
+    };
+    let mut best: Option<(u8, f32, crate::star_info::InfoBubble)> = None;
+    let consider = |best: &mut Option<(u8, f32, crate::star_info::InfoBubble)>,
+                    layer: u8,
+                    at: egui::Pos2,
+                    radius: f32,
+                    bubble: crate::star_info::InfoBubble| {
+        let dist = pointer.distance(at);
+        if dist > radius.max(8.0) {
+            return;
+        }
+        match best {
+            None => *best = Some((layer, dist, bubble)),
+            Some((bl, bd, _)) => {
+                if layer > *bl || (layer == *bl && dist < *bd) {
+                    *best = Some((layer, dist, bubble));
+                }
+            }
+        }
+    };
+
+    for guest in guests.iter().filter(|g| g.distance_au < app.distance_au) {
+        let at = sky_pos(guest.east_arcsec, guest.north_arcsec);
+        let radius = ((guest.diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+        consider(
+            &mut best,
+            3,
+            at,
+            radius,
+            crate::star_info::from_body(guest.body, jd, viewpoint, at, false),
+        );
+    }
+    for comet in comets.iter().filter(|c| c.distance_au < app.distance_au) {
+        let at = sky_pos(comet.east_arcsec, comet.north_arcsec);
+        consider(
+            &mut best,
+            3,
+            at,
+            12.0,
+            comet_bubble(store, comet, jd, viewpoint.as_body(), at),
+        );
+    }
+    for moon in system.moons.iter().filter(|m| !m.hidden) {
+        let at = sky_pos(moon.east_arcsec, moon.north_arcsec);
+        let radius = ((moon.diameter_arcsec * scale) as f32 * 0.5).max(8.0);
+        consider(
+            &mut best,
+            2,
+            at,
+            radius,
+            crate::star_info::from_natural_moon(moon, planet, at),
+        );
+    }
+    let disk_r = ((app.eq_diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+    consider(
+        &mut best,
+        2,
+        center,
+        disk_r,
+        crate::star_info::from_appearance(planet, jd, app, center, false),
+    );
+    for guest in guests.iter().filter(|g| g.distance_au >= app.distance_au) {
+        let at = sky_pos(guest.east_arcsec, guest.north_arcsec);
+        let radius = ((guest.diameter_arcsec * scale) as f32 * 0.5).max(9.0);
+        consider(
+            &mut best,
+            1,
+            at,
+            radius,
+            crate::star_info::from_body(guest.body, jd, viewpoint, at, false),
+        );
+    }
+    for comet in comets.iter().filter(|c| c.distance_au >= app.distance_au) {
+        let at = sky_pos(comet.east_arcsec, comet.north_arcsec);
+        consider(
+            &mut best,
+            1,
+            at,
+            12.0,
+            comet_bubble(store, comet, jd, viewpoint.as_body(), at),
+        );
+    }
+    if let Some((_, _, bubble)) = best {
+        return Some(bubble);
+    }
+    crate::star_info::hover_star(pointer, stars, center, sign, sign, scale, star_fov)
+}
+
+fn comet_bubble(
+    store: &CometStore,
+    comet: &FieldComet,
+    jd: f64,
+    observer: Body,
+    at: egui::Pos2,
+) -> crate::star_info::InfoBubble {
+    if let Ok(guard) = store.lock() {
+        if let CatalogStatus::Ready(list) = &*guard {
+            if let Some(full) = list.iter().find(|c| c.designation == comet.designation) {
+                return crate::star_info::from_comet(full, jd, observer, at);
+            }
+        }
+    }
+    let _ = jd;
+    crate::star_info::InfoBubble {
+        title: comet.name.clone(),
+        lines: vec![
+            format!("Désignation  {}", comet.designation),
+            format!(
+                "Magnitude estimée  {}",
+                crate::star_info::fr_num(comet.magnitude, 1)
+            ),
+            format!("Δ  {} UA", crate::star_info::fr_num(comet.distance_au, 3)),
+        ],
+        swatch: Some(egui::Color32::from_rgb(180, 220, 255)),
+        swatch_note: None,
+        anchor: at,
+    }
 }
 
 fn sky_offset(los: Vec3, dir: Vec3) -> Option<(f64, f64)> {

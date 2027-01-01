@@ -183,6 +183,7 @@ impl Panel for PlanetsPanel {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         let mut opened = None;
+        let mut hover_info = None;
         let sign: f32 = if observation.north_down { 1.0 } else { -1.0 };
         for (body, app, _, slot) in &specs {
             let (_, area_h) = image_room(slot.rect);
@@ -208,7 +209,7 @@ impl Panel for PlanetsPanel {
             );
             let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
             let show_disk = disk_pts >= telescope_optics::DISK_VISIBLE_PTS;
-            let mut planet_clicked = false;
+            let mut planet_hovered = false;
             if show_disk {
                 if let Some(cached) = self.cache.get(body) {
                     let [w, h] = cached.texture.size();
@@ -221,17 +222,21 @@ impl Panel for PlanetsPanel {
                             .fit_to_exact_size(display)
                             .sense(egui::Sense::click()),
                     );
-                    planet_clicked = response.clicked() || response.double_clicked();
-                    let mut tip = tooltip(app);
-                    if can_open_satellites(observation.viewpoint, *body) {
-                        tip.push_str("\nDouble-clic : satellites");
-                        if response.double_clicked() {
-                            opened = Some(*body);
-                        }
+                    if can_open_satellites(observation.viewpoint, *body) && response.double_clicked()
+                    {
+                        opened = Some(*body);
                     }
-                    response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(tip);
+                    if let Some(pos) = response.hover_pos() {
+                        hover_info = Some(crate::star_info::from_appearance(
+                            *body,
+                            jd,
+                            app,
+                            pos,
+                            can_open_satellites(observation.viewpoint, *body),
+                        ));
+                        planet_hovered = true;
+                    }
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 }
             } else {
                 let [r, g, b] = body.albedo();
@@ -251,29 +256,35 @@ impl Panel for PlanetsPanel {
                     ui.scope_id().with(("planet-point", body.file_stem())),
                     egui::Sense::click(),
                 );
-                planet_clicked = response.clicked() || response.double_clicked();
-                let mut tip = tooltip(app);
-                if can_open_satellites(observation.viewpoint, *body) {
-                    tip.push_str("\nDouble-clic : satellites");
-                    if response.double_clicked() {
-                        opened = Some(*body);
+                if can_open_satellites(observation.viewpoint, *body) && response.double_clicked() {
+                    opened = Some(*body);
+                }
+                if let Some(pos) = response.hover_pos() {
+                    hover_info = Some(crate::star_info::from_appearance(
+                        *body,
+                        jd,
+                        app,
+                        pos,
+                        can_open_satellites(observation.viewpoint, *body),
+                    ));
+                    planet_hovered = true;
+                }
+                response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+            if !planet_hovered {
+                if let Some(pos) = sky_click.hover_pos() {
+                    if let Some(bubble) = crate::star_info::hover_star(
+                        pos,
+                        &field_stars,
+                        center,
+                        sign,
+                        sign,
+                        scale,
+                        star_draw::fov_for_magnification(1.0),
+                    ) {
+                        hover_info = Some(bubble);
                     }
                 }
-                response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(tip);
-            }
-            if !planet_clicked {
-                crate::star_info::handle_field_click(
-                    observation,
-                    &sky_click,
-                    &field_stars,
-                    center,
-                    sign,
-                    sign,
-                    scale,
-                    star_draw::fov_for_magnification(1.0),
-                );
             }
             paint_labels(&painter, slot, app);
         }
@@ -284,7 +295,9 @@ impl Panel for PlanetsPanel {
         if busy && self.cache.is_empty() {
             raster_pump::paint_busy(ui.painter(), content);
         }
-        crate::star_info::show_bubble(ui, observation);
+        if let Some(bubble) = hover_info.as_ref() {
+            crate::star_info::show_hover(ui, bubble);
+        }
         animation::bar(ui, observation, full);
         self.satellite_window
             .ui(ui.ctx(), observation, &mut self.moons);
@@ -706,27 +719,6 @@ fn paint_labels(painter: &egui::Painter, slot: &Slot, app: &Appearance) {
         egui::FontId::proportional(13.0),
         DIM,
     );
-}
-
-fn tooltip(app: &Appearance) -> String {
-    format!(
-        "Distance : {} UA\nDiamètre : {}\"\nÉclairée : {} %\nPhase : {}°\nLatitude sous l'observateur : {}°\nAxe du pôle : {}°\nLimbe éclairé : {}°",
-        fr_num(app.distance_au, 3),
-        fr_num(app.eq_diameter_arcsec, 1),
-        (app.illuminated * 100.0).round() as i32,
-        fr_num(app.phase_angle_rad.to_degrees(), 1),
-        fr_num(app.sub_observer_lat_rad.to_degrees(), 1),
-        fr_num(wrap_degrees(app.pole_pa_rad.to_degrees()), 1),
-        fr_num(wrap_degrees(app.bright_limb_pa_rad.to_degrees()), 1),
-    )
-}
-
-fn wrap_degrees(mut degrees: f64) -> f64 {
-    degrees %= 360.0;
-    if degrees < 0.0 {
-        degrees += 360.0;
-    }
-    degrees
 }
 
 fn fr_num(value: f64, digits: usize) -> String {

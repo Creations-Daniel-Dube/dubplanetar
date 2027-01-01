@@ -206,16 +206,7 @@ pub struct CaptureWindow {
     last_video: Option<RgbaImage>,
     aimed: bool,
     track: Option<SkyTarget>,
-    info: Option<SkyInfo>,
     selected: Option<SkyTarget>,
-}
-
-#[derive(Clone)]
-struct SkyInfo {
-    title: String,
-    lines: Vec<String>,
-    anchor: egui::Pos2,
-    bv: Option<f32>,
 }
 
 impl CaptureWindow {
@@ -249,7 +240,6 @@ impl CaptureWindow {
             last_video: None,
             aimed: false,
             track: None,
-            info: None,
             selected: None,
         }
     }
@@ -270,7 +260,6 @@ impl CaptureWindow {
         self.stop_recording();
         self.aimed = false;
         self.track = Some(target_from_aim(&launch.aim));
-        self.info = None;
         self.selected = None;
         if let Some(site) = site {
             self.aim_at(&launch.aim, site);
@@ -510,20 +499,14 @@ impl CaptureWindow {
                 self.follow_track(site, comets);
             }
         } else if response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if let Some(hit) = self.hit_or_star(&response, rect, site) {
-                    self.selected = Some(hit.target.clone());
-                    let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
-                    self.info = Some(SkyInfo::from_hit(&hit, pos, jd));
-                } else {
-                    self.info = None;
-                    self.selected = None;
-                }
+            if let Some(hit) = self.hit_or_star(&response, rect, site) {
+                self.selected = Some(hit.target.clone());
+            } else {
+                self.selected = None;
             }
         }
 
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.info = None;
             self.selected = None;
         }
 
@@ -542,21 +525,15 @@ impl CaptureWindow {
                 egui::Color32::WHITE,
             );
         }
-        self.refresh_info();
         self.paint_selection(ui, rect);
-        self.show_info(ui);
-    }
-
-    fn refresh_info(&mut self) {
-        let Some(selected) = self.selected.clone() else {
-            return;
-        };
-        let Some(anchor) = self.info.as_ref().map(|info| info.anchor) else {
-            return;
-        };
-        let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
-        if let Some(hit) = self.hits.iter().find(|hit| hit.target == selected) {
-            self.info = Some(SkyInfo::from_hit(hit, anchor, jd));
+        if !response.dragged() {
+            if let Some(pointer) = response.hover_pos() {
+                if let Some(hit) = self.hover_or_star(pointer, rect, site) {
+                    let jd = ephemeris::julian_day_utc(self.when.with_timezone(&Utc));
+                    let bubble = bubble_from_hit(&hit, pointer, jd, comets);
+                    crate::star_info::show_hover(ui, &bubble);
+                }
+            }
         }
     }
 
@@ -582,8 +559,7 @@ impl CaptureWindow {
         );
     }
 
-    fn hit_at(&self, response: &egui::Response, rect: egui::Rect) -> Option<&SkyHit> {
-        let pos = response.interact_pointer_pos()?;
+    fn hit_at_pos(&self, pos: egui::Pos2, rect: egui::Rect) -> Option<&SkyHit> {
         let (hw, hh) = self.hit_size;
         if hw == 0 || hh == 0 {
             return None;
@@ -599,13 +575,31 @@ impl CaptureWindow {
         rect: egui::Rect,
         site: &ObserverSite,
     ) -> Option<SkyHit> {
-        if let Some(hit) = self.hit_at(response, rect).cloned() {
+        let pos = response.interact_pointer_pos()?;
+        self.pick_at(pos, rect, site)
+    }
+
+    fn hover_or_star(
+        &mut self,
+        pos: egui::Pos2,
+        rect: egui::Rect,
+        site: &ObserverSite,
+    ) -> Option<SkyHit> {
+        self.pick_at(pos, rect, site)
+    }
+
+    fn pick_at(
+        &mut self,
+        pos: egui::Pos2,
+        rect: egui::Rect,
+        site: &ObserverSite,
+    ) -> Option<SkyHit> {
+        if let Some(hit) = self.hit_at_pos(pos, rect).cloned() {
             return Some(hit);
         }
         if self.gpu.is_none() {
             return None;
         }
-        let pos = response.interact_pointer_pos()?;
         let (hw, hh) = self.hit_size;
         if hw == 0 || hh == 0 {
             return None;
@@ -632,63 +626,6 @@ impl CaptureWindow {
                 self.camera.look_alt_deg = alt;
                 self.preview_key = None;
             }
-        }
-    }
-
-    fn show_info(&mut self, ui: &mut egui::Ui) {
-        let Some(info) = self.info.clone() else {
-            return;
-        };
-        let mut close = false;
-        egui::Area::new(ui.make_persistent_id("capture-sky-info"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(info.anchor + egui::vec2(12.0, -8.0))
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .constrain(true)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .fill(egui::Color32::from_rgb(18, 22, 32))
-                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(70, 190, 110)))
-                    .corner_radius(8.0)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.set_min_width(160.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(&info.title)
-                                    .size(15.0)
-                                    .color(LABEL)
-                                    .strong(),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(egui::RichText::new("×").color(DIM))
-                                            .frame(false),
-                                    )
-                                    .clicked()
-                                {
-                                    close = true;
-                                }
-                            });
-                        });
-                        for line in &info.lines {
-                            ui.label(egui::RichText::new(line).size(13.0).color(LABEL));
-                        }
-                        if info.lines.iter().any(|l| l.starts_with("Magnitude")) && info.bv.is_some()
-                        {
-                            let bv = info.bv.unwrap();
-                            ui.label(
-                                egui::RichText::new(format!("B−V = {bv:.2}"))
-                                    .size(13.0)
-                                    .color(DIM),
-                            );
-                        }
-                    });
-            });
-        if close {
-            self.info = None;
-            self.selected = None;
         }
     }
 
@@ -989,24 +926,56 @@ impl CaptureWindow {
     }
 }
 
-impl SkyInfo {
-    fn from_hit(hit: &SkyHit, anchor: egui::Pos2, jd: f64) -> Self {
-        let mut lines = vec![format!("Magnitude  {:.1}", hit.mag)];
-        if matches!(hit.target, SkyTarget::Star { .. }) && hit.bv.is_none() {
-            lines.push("B−V = —".into());
+fn bubble_from_hit(
+    hit: &SkyHit,
+    anchor: egui::Pos2,
+    jd: f64,
+    comets: &CometStore,
+) -> crate::star_info::InfoBubble {
+    let bubble = match &hit.target {
+        SkyTarget::Star { .. } => {
+            crate::star_info::from_star_parts(&hit.name, hit.mag, hit.bv, anchor)
         }
-        if matches!(hit.target, SkyTarget::Body(Body::Moon)) {
-            let (phase, illuminated) = crate::capture_sky::moon_phase_label(jd);
-            lines.push(format!("Phase  {phase}"));
-            lines.push(format!("Éclairée  {:.0} %", illuminated * 100.0));
+        SkyTarget::Sun => {
+            let sun = ephemeris::sun_apparent_from(jd, crate::state::Viewpoint::Earth);
+            crate::star_info::from_sun(&sun, None, anchor)
         }
-        Self {
-            title: hit.name.clone(),
-            lines,
+        SkyTarget::Body(body) => crate::star_info::from_body(
+            *body,
+            jd,
+            crate::state::Viewpoint::Earth,
             anchor,
-            bv: hit.bv,
+            false,
+        ),
+        SkyTarget::MoonOf { planet, name } => {
+            if let Some(system) = crate::satellites::system(*planet, jd) {
+                if let Some(moon) = system.moons.iter().find(|m| m.name == name) {
+                    crate::star_info::from_natural_moon(moon, *planet, anchor)
+                } else {
+                    crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor)
+                }
+            } else {
+                crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor)
+            }
         }
-    }
+        SkyTarget::Comet { designation } => {
+            if let Ok(guard) = comets.lock() {
+                if let crate::comet_catalog::CatalogStatus::Ready(list) = &*guard {
+                    if let Some(comet) = list.iter().find(|c| c.designation == *designation) {
+                        crate::star_info::from_comet(comet, jd, Body::Earth, anchor)
+                    } else {
+                        crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor)
+                    }
+                } else {
+                    crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor)
+                }
+            } else {
+                crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor)
+            }
+        }
+        SkyTarget::Pair(_, _) => crate::star_info::from_star_parts(&hit.name, hit.mag, None, anchor),
+    };
+    crate::star_info::with_horizontal(bubble, hit.az_deg, hit.alt_deg)
 }
 
 fn target_from_aim(aim: &CaptureAim) -> SkyTarget {

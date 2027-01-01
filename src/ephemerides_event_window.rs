@@ -614,7 +614,6 @@ impl EphemeridesEventWindow {
                 observation.when = state::truncate_second(ev.max_local);
             }
         }
-        crate::star_info::dismiss(observation);
         self.event = Some(event);
     }
 
@@ -873,6 +872,14 @@ impl EphemeridesEventWindow {
             egui::FontId::proportional(13.0),
             LABEL,
         );
+        if let Some(pointer) = response.hover_pos() {
+            if crate::star_info::hit_circle(pointer, moon_c, moon_r.max(10.0)) {
+                let app = ephemeris::appearance(Body::Moon, jd);
+                let bubble =
+                    crate::star_info::from_appearance(Body::Moon, jd, &app, pointer, false);
+                crate::star_info::show_hover(ui, &bubble);
+            }
+        }
     }
 
     fn paint_solar_eclipse(
@@ -939,17 +946,6 @@ impl EphemeridesEventWindow {
             star_draw::catalog_limit(false),
             star_draw::fov_for_magnification(self.solar_zoom as f32),
         );
-        crate::star_info::handle_field_click(
-            observation,
-            &response,
-            &field_stars,
-            center,
-            1.0,
-            -1.0,
-            px_per_as,
-            star_draw::fov_for_magnification(self.solar_zoom as f32),
-        );
-
         painter.circle_filled(center, sun_r, SUN);
         painter.circle_filled(moon_c, moon_r, egui::Color32::from_rgb(28, 28, 36));
         painter.text(
@@ -966,11 +962,33 @@ impl EphemeridesEventWindow {
             egui::FontId::proportional(13.0),
             LABEL,
         );
-        crate::star_info::show_bubble(ui, observation);
+        if let Some(pointer) = response.hover_pos() {
+            let bubble = if crate::star_info::hit_circle(pointer, moon_c, moon_r.max(10.0)) {
+                let app = ephemeris::appearance(Body::Moon, jd);
+                Some(crate::star_info::from_appearance(
+                    Body::Moon, jd, &app, pointer, false,
+                ))
+            } else if crate::star_info::hit_circle(pointer, center, sun_r.max(10.0)) {
+                let sun = ephemeris::sun_apparent_from(jd, Viewpoint::Earth);
+                Some(crate::star_info::from_sun(&sun, None, pointer))
+            } else {
+                crate::star_info::hover_star(
+                    pointer,
+                    &field_stars,
+                    center,
+                    1.0,
+                    -1.0,
+                    px_per_as,
+                    star_draw::fov_for_magnification(self.solar_zoom as f32),
+                )
+            };
+            if let Some(bubble) = bubble {
+                crate::star_info::show_hover(ui, &bubble);
+            }
+        }
     }
 
     fn close(&mut self, observation: &mut Observation) {
-        crate::star_info::dismiss(observation);
         observation.playback = Playback::Stopped;
         observation.next_step = None;
         if let Some((unit, amount)) = self.saved_unit.take() {
@@ -1159,17 +1177,6 @@ impl EphemeridesEventWindow {
             star_draw::catalog_limit(observation.show_faint_stars),
             star_draw::fov_for_magnification(self.pair_zoom as f32),
         );
-        crate::star_info::handle_field_click(
-            observation,
-            &response,
-            &field_stars,
-            center_a,
-            sign_f,
-            sign_f,
-            px_per_as,
-            star_draw::fov_for_magnification(self.pair_zoom as f32),
-        );
-
         let dist_a = ephemeris::appearance(body_a, jd).distance_au;
         let dist_b = ephemeris::appearance(body_b, jd).distance_au;
 
@@ -1227,7 +1234,26 @@ impl EphemeridesEventWindow {
             egui::FontId::proportional(12.0),
             LABEL,
         );
-        crate::star_info::show_bubble(ui, observation);
+        if let Some(pointer) = crate::star_info::hover_pointer(&response) {
+            if let Some(bubble) = pair_hover_info(
+                pointer,
+                body_a,
+                body_b,
+                jd,
+                center_a,
+                center_b,
+                a_r,
+                b_r,
+                dist_a,
+                dist_b,
+                sign_f,
+                px_per_as,
+                &field_stars,
+                star_draw::fov_for_magnification(self.pair_zoom as f32),
+            ) {
+                crate::star_info::show_hover(ui, &bubble);
+            }
+        }
     }
 
     fn paint_pair_body(
@@ -1508,4 +1534,76 @@ fn event_summary(event: &SelectedEvent) -> String {
             ev.alt_b_deg
         ),
     }
+}
+
+fn pair_hover_info(
+    pointer: egui::Pos2,
+    body_a: Body,
+    body_b: Body,
+    jd: f64,
+    center_a: egui::Pos2,
+    center_b: egui::Pos2,
+    a_r: f32,
+    b_r: f32,
+    dist_a: f64,
+    dist_b: f64,
+    sign: f32,
+    px_per_as: f64,
+    stars: &[star_catalog::ProjectedStar],
+    fov_deg: f32,
+) -> Option<crate::star_info::InfoBubble> {
+    let mut best: Option<(u8, f32, crate::star_info::InfoBubble)> = None;
+    let consider = |best: &mut Option<(u8, f32, crate::star_info::InfoBubble)>,
+                    layer: u8,
+                    at: egui::Pos2,
+                    radius: f32,
+                    bubble: crate::star_info::InfoBubble| {
+        let dist = pointer.distance(at);
+        if dist > radius.max(8.0) {
+            return;
+        }
+        match best {
+            None => *best = Some((layer, dist, bubble)),
+            Some((bl, bd, _)) => {
+                if layer > *bl || (layer == *bl && dist < *bd) {
+                    *best = Some((layer, dist, bubble));
+                }
+            }
+        }
+    };
+    let front_is_a = dist_a <= dist_b;
+    let bodies = [
+        (body_a, center_a, a_r, if front_is_a { 3 } else { 1 }),
+        (body_b, center_b, b_r, if front_is_a { 1 } else { 3 }),
+    ];
+    for (body, center, radius, layer) in bodies {
+        consider(
+            &mut best,
+            layer,
+            center,
+            radius.max(9.0),
+            crate::star_info::from_body(body, jd, Viewpoint::Earth, center, false),
+        );
+        if let Some(system) = satellites::system(body, jd) {
+            for moon in system.moons.iter().filter(|m| !m.hidden) {
+                let at = center
+                    + egui::vec2(
+                        sign * moon.east_arcsec as f32 * px_per_as as f32,
+                        sign * moon.north_arcsec as f32 * px_per_as as f32,
+                    );
+                let moon_r = ((moon.diameter_arcsec * px_per_as) as f32 * 0.5).max(8.0);
+                consider(
+                    &mut best,
+                    layer,
+                    at,
+                    moon_r,
+                    crate::star_info::from_natural_moon(moon, body, at),
+                );
+            }
+        }
+    }
+    if let Some((_, _, bubble)) = best {
+        return Some(bubble);
+    }
+    crate::star_info::hover_star(pointer, stars, center_a, sign, sign, px_per_as, fov_deg)
 }
