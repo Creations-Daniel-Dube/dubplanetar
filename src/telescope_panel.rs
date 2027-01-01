@@ -3,7 +3,7 @@
 // * Dernières Modifications -->   2026-12-21        *
 // ***************************************************
 //! Vue à l'oculaire : champ réel, disque à l'échelle angulaire, cercle WASD, glisser du ciel.
-//! Les étoiles gardent la taille de leur magnitude ; l'ouverture éclaircit surtout le cœur.
+//! Les étoiles gardent la taille de leur magnitude ; l'ouverture change leur éclat.
 //! Le champ montre aussi les autres planètes et la Lune qui s'y trouvent.
 
 use std::collections::HashMap;
@@ -168,7 +168,10 @@ impl GuestDisks {
 
     fn guest_light(guest: &GuestBody, exit_pupil_mm: f64) -> f32 {
         if guest.body == Body::Moon {
-            parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
+            parametres_visuels::lumiere_lune_hors_ecran_lune(telescope_optics::moon_disk_light(
+                exit_pupil_mm,
+                vision::NORMAL_MOON_LIGHT,
+            ))
         } else {
             parametres_visuels::lumiere_planete(telescope_optics::planet_layer_gain(
                 guest.magnitude,
@@ -813,7 +816,10 @@ impl TelescopePanel {
     fn disk_light(&self, magnitude: f64) -> f32 {
         let result = self.optics.compute();
         if self.target == Body::Moon {
-            parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
+            parametres_visuels::lumiere_lune_hors_ecran_lune(telescope_optics::moon_disk_light(
+                result.exit_pupil_mm,
+                vision::NORMAL_MOON_LIGHT,
+            ))
         } else {
             parametres_visuels::lumiere_planete(telescope_optics::planet_layer_gain(
                 magnitude,
@@ -1244,7 +1250,7 @@ fn circle_mask_image(radius_px: i32) -> egui::ColorImage {
 fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -> egui::ColorImage {
     let mut color = vision::present_disk(north_up, north_down);
     let gain = if body == Body::Moon {
-        parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
+        parametres_visuels::lumiere_lune_hors_ecran_lune(light)
     } else {
         light
     };
@@ -1252,7 +1258,7 @@ fn finish_disk(body: Body, north_up: &RgbaImage, north_down: bool, light: f32) -
     color
 }
 
-/// La Lune : même disque que l'écran Lune, sans halo.
+/// La Lune : même carte que l'écran Lune, sans halo. L'éclat suit la pupille de sortie.
 /// Les planètes : disque net, halo flouté, puis anneaux de Saturne par-dessus.
 fn compose_disk(
     body: Body,
@@ -1638,6 +1644,7 @@ fn paint_system_moons(
             Some(sight),
             Some(sprites),
             star_fov,
+            false,
         );
     }
 }
@@ -1870,6 +1877,51 @@ mod tests {
             image.pixels[beside].a(),
             0,
             "un halo est encore dessiné autour de la Lune"
+        );
+    }
+
+    #[test]
+    fn moon_disk_follows_the_exit_pupil() {
+        let side = 48_u32;
+        let mut north_up = RgbaImage::new(side, side);
+        for y in 0..side {
+            for x in 0..side {
+                let dx = x as i32 - 24;
+                let dy = y as i32 - 24;
+                if dx * dx + dy * dy <= 18 * 18 {
+                    north_up.put_pixel(x, y, image::Rgba([170, 170, 164, 255]));
+                }
+            }
+        }
+        let light_50 = telescope_optics::moon_disk_light(50.0 / 20.0, vision::NORMAL_MOON_LIGHT);
+        let light_400 = telescope_optics::moon_disk_light(400.0 / 20.0, vision::NORMAL_MOON_LIGHT);
+        let dim = compose_disk(Body::Moon, &north_up, None, false, light_50, 18);
+        let bright = compose_disk(Body::Moon, &north_up, None, false, light_400, 18);
+        let day = 24 * dim.size[0] + 32;
+        assert!(
+            bright.pixels[day].r() > dim.pixels[day].r() + 30,
+            "Lune 50 mm {} 400 mm {}",
+            dim.pixels[day].r(),
+            bright.pixels[day].r()
+        );
+        assert!(dim.pixels[day].r() > 40, "Lune trop sombre à 50 mm");
+    }
+
+    #[test]
+    fn planet_disk_gain_separates_fifty_and_four_hundred() {
+        let mag = 1000.0 / 50.0;
+        let gain_50 = telescope_optics::planet_layer_gain(-2.4, 50.0 / mag);
+        let gain_400 = telescope_optics::planet_layer_gain(-2.4, 400.0 / mag);
+        assert!(
+            gain_400 > gain_50 + 0.45,
+            "Jupiter 50 mm {gain_50} 400 mm {gain_400}"
+        );
+        // Un albédo de 180 ne doit pas saturer des deux côtés.
+        let pixel_50 = (180.0 * gain_50).min(255.0);
+        let pixel_400 = (180.0 * gain_400).min(255.0);
+        assert!(
+            pixel_400 > pixel_50 + 25.0,
+            "pixel 50 mm {pixel_50} 400 mm {pixel_400}"
         );
     }
 

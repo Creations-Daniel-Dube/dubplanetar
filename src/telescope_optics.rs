@@ -18,9 +18,12 @@ pub const STAR_LIGHT_MIN: f32 = 0.25;
 pub const STAR_LIGHT_MAX: f32 = 16.0;
 /// Facteur fixe de l'image des planètes, à l'oculaire.
 pub const PLANET_LIGHT: f32 = 1.20;
-pub const APERTURES_MM: [u32; 9] = [50, 75, 100, 127, 150, 200, 254, 305, 400];
-pub const FOCALS_MM: [u32; 14] = [
-    400, 500, 650, 750, 900, 1000, 1200, 1250, 1500, 1800, 2032, 2350, 2800, 3910,
+pub const APERTURES_MM: [u32; 14] = [
+    30, 50, 70, 75, 80, 90, 100, 115, 127, 150, 200, 254, 305, 400,
+];
+pub const FOCALS_MM: [u32; 23] = [
+    14, 20, 28, 35, 50, 70, 100, 200, 300, 400, 500, 650, 750, 900, 1000, 1200, 1250, 1500, 1800,
+    2032, 2350, 2800, 3910,
 ];
 pub const EYEPIECES_MM: [u32; 10] = [4, 6, 8, 10, 12, 15, 20, 25, 32, 40];
 pub const AFOV_DEG: [u32; 8] = [40, 50, 52, 60, 68, 70, 82, 100];
@@ -170,7 +173,7 @@ pub fn resolved_moon_alpha(
     }
     let brightness = brightness.clamp(STAR_LIGHT_MIN, STAR_LIGHT_MAX) / STAR_LIGHT_DEFAULT;
     let aperture = EYE_PUPIL_MM * light_gain.max(1.0).sqrt();
-    let tone = (aperture / 254.0).powf(0.16).clamp(0.70, 1.08);
+    let tone = (aperture / 400.0).powf(0.45).clamp(0.28, 1.0);
     let fade = if mag <= 6.0 {
         1.0
     } else {
@@ -201,6 +204,19 @@ fn pupil_unit(exit_pupil_mm: f64) -> f64 {
     ((pupil / 0.008).ln() / (EYE_PUPIL_MM / 0.008).ln()).clamp(0.0, 1.0)
 }
 
+/// 1 dès que la pupille de sortie atteint 7 mm. En dessous, la luminosité de
+/// surface baisse, sans éteindre le disque. Au-delà, l'œil ne recueille pas plus.
+pub fn exit_pupil_tone(exit_pupil_mm: f64) -> f32 {
+    let pupil = exit_pupil_mm.clamp(0.04, EYE_PUPIL_MM);
+    ((pupil / EYE_PUPIL_MM) as f32).powf(0.90).clamp(0.20, 1.0)
+}
+
+/// Éclat du disque lunaire à l'oculaire. À 7 mm de pupille, l'éclat reste celui
+/// de l'écran Lune hors de cet écran. Une pupille plus petite assombrit la carte.
+pub fn moon_disk_light(exit_pupil_mm: f64, full_light: f32) -> f32 {
+    (full_light * exit_pupil_tone(exit_pupil_mm)).max(0.22)
+}
+
 /// Facteur d'affichage du disque à l'oculaire.
 ///
 /// La magnitude fixe l'éclat de base : la Lune reste plus claire que Vénus, et
@@ -227,18 +243,23 @@ pub fn disk_layer_gain(moon: bool, light: f32) -> f32 {
     }
 }
 
-/// Gain de l'image d'une planète à l'oculaire.
-///
-/// Le plafond précédent laissait le disque presque aussi sage qu'en vue
-/// normale. Ici la magnitude et la pupille de sortie montent l'éclat : à même
-/// grossissement, un 400 mm est nettement plus clair qu'un 50 mm. Le facteur
-/// retenu, ×1,20, s'applique ensuite à tout le disque.
-pub fn planet_layer_gain(magnitude: f64, exit_pupil_mm: f64) -> f32 {
+/// Gain de l'image d'une planète à pupille pleine, 7 mm.
+fn planet_gain_at_full_pupil(magnitude: f64) -> f32 {
     let flux = 10_f64.powf(-0.4 * magnitude);
     let tone = flux.powf(0.10).clamp(0.32, 2.2);
-    let surface = pupil_unit(exit_pupil_mm).powf(1.15);
-    let gain = (0.58 + 1.42 * tone * surface) * f64::from(PLANET_LIGHT);
+    let gain = (0.58 + 1.42 * tone) * f64::from(PLANET_LIGHT);
     gain.clamp(0.16, 4.6) as f32
+}
+
+/// Gain de l'image d'une planète à l'oculaire.
+///
+/// À 7 mm de pupille, l'éclat reste celui d'une pupille pleine. En dessous,
+/// la luminosité de surface suit la pupille : à même grossissement, un 50 mm
+/// reste nettement plus sombre qu'un 400 mm, sans saturer au même blanc.
+/// Le facteur retenu, ×1,20, est déjà compris dans le gain à pupille pleine.
+pub fn planet_layer_gain(magnitude: f64, exit_pupil_mm: f64) -> f32 {
+    let full = planet_gain_at_full_pupil(magnitude);
+    (full * exit_pupil_tone(exit_pupil_mm)).clamp(0.16, 4.6)
 }
 
 /// Champ apparent de référence : son cercle occupe toute la largeur de la zone.
@@ -271,6 +292,14 @@ mod tests {
         assert_eq!(optics.barlow, Barlow::None);
         assert!(APERTURES_MM.contains(&DEFAULT_APERTURE_MM));
         assert!(FOCALS_MM.contains(&DEFAULT_FOCAL_MM));
+        for aperture in [30, 70, 80, 90, 115] {
+            assert!(APERTURES_MM.contains(&aperture), "ouverture {aperture}");
+        }
+        for focal in [14, 20, 28, 35, 50, 70, 100, 200, 300] {
+            assert!(FOCALS_MM.contains(&focal), "focale {focal}");
+        }
+        assert!(APERTURES_MM.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(FOCALS_MM.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(EYEPIECES_MM.contains(&DEFAULT_EYEPIECE_MM));
         assert!(AFOV_DEG.contains(&DEFAULT_AFOV_DEG));
     }
@@ -407,7 +436,7 @@ mod tests {
         let neptune = planet_layer_gain(7.8, 400.0 / mag);
         assert!((PLANET_LIGHT - 1.20).abs() < 1e-4);
         assert!(
-            jupiter_400 > 2.20,
+            jupiter_400 > 1.60,
             "Jupiter trop sombre à 400 mm : {jupiter_400}"
         );
         assert!(
@@ -423,6 +452,33 @@ mod tests {
             "Jupiter {jupiter_400} Neptune {neptune}"
         );
         assert!(planet_layer_gain(-4.5, 400.0 / mag) > jupiter_400);
+        // Captures à 20× : pupille 2,5 mm contre pupille plafonnée à 7 mm.
+        let moon_shot_50 = moon_disk_light(50.0 / 20.0, 1.48);
+        let moon_shot_400 = moon_disk_light(400.0 / 20.0, 1.48);
+        assert!(
+            moon_shot_400 > moon_shot_50 + 0.35,
+            "Lune 20× : 50 mm {moon_shot_50} 400 mm {moon_shot_400}"
+        );
+        assert!((moon_disk_light(7.0, 1.48) - 1.48).abs() < 1e-5);
+        assert!((moon_disk_light(20.0, 1.48) - 1.48).abs() < 1e-5);
+        assert!(moon_shot_50 > 0.45, "Lune trop sombre à 50 mm : {moon_shot_50}");
+    }
+
+    #[test]
+    fn short_focal_below_one_power_keeps_a_finite_field() {
+        let optics = Optics {
+            aperture_mm: 30,
+            focal_mm: 14,
+            eyepiece_mm: 15,
+            afov_deg: 52,
+            barlow: Barlow::None,
+        };
+        let result = optics.compute();
+        assert!(result.magnification < 1.0);
+        assert!(result.true_fov_deg.is_finite() && result.true_fov_deg > 52.0);
+        assert!(result.exit_pupil_mm > EYE_PUPIL_MM);
+        assert!(px_per_arcsec_for_width(900.0, result.magnification) > 0.0);
+        assert!((planet_layer_gain(-2.4, result.exit_pupil_mm) - planet_layer_gain(-2.4, EYE_PUPIL_MM)).abs() < 1e-5);
     }
 
     #[test]

@@ -200,23 +200,30 @@ pub fn telescope_fov_for_stars(optical_magnification: f32) -> f32 {
     fov_for_magnification(optical_magnification.max(1.0).sqrt())
 }
 
-/// 0 pour 50 mm, 1 pour 400 mm. L'échelle est logarithmique, comme le gain de lumière.
+/// 0 pour 30 mm, 1 pour 400 mm. L'échelle est logarithmique, comme le gain de lumière.
 pub fn aperture_unit(aperture_mm: f32) -> f32 {
-    const MIN_MM: f32 = 50.0;
+    const MIN_MM: f32 = 30.0;
     const MAX_MM: f32 = 400.0;
     let aperture = aperture_mm.clamp(MIN_MM, MAX_MM);
     ((aperture / MIN_MM).ln() / (MAX_MM / MIN_MM).ln()).clamp(0.0, 1.0)
 }
 
-/// Halo un peu plus sage à petite ouverture, pour laisser de la place au cœur.
+/// Éclat d'une source ponctuelle à l'oculaire. 400 mm garde l'aspect de référence.
+/// Une ouverture plus petite assombrit le halo et le cœur, sans changer le diamètre.
+pub fn telescope_aperture_gain(aperture_mm: f32) -> f32 {
+    let aperture = aperture_mm.clamp(30.0, 400.0);
+    (aperture / 400.0).powf(0.50).clamp(0.22, 1.0)
+}
+
+/// Halo de l'étoile à l'oculaire. 400 mm reste à l'éclat de référence.
 pub fn telescope_halo_luminance(base: f32, aperture_mm: f32) -> f32 {
-    let scale = 0.62 + 0.20 * aperture_unit(aperture_mm);
+    let scale = 0.82 * telescope_aperture_gain(aperture_mm);
     (base.clamp(0.0, 1.0) * scale).clamp(0.0, 1.0)
 }
 
 /// Éclat du cœur à l'oculaire. 50 mm reste discret, 400 mm concentre la lumière au centre.
 pub fn telescope_core_luminance(base: f32, aperture_mm: f32) -> f32 {
-    let punch = 0.16 + 0.84 * aperture_unit(aperture_mm);
+    let punch = telescope_aperture_gain(aperture_mm);
     (base.clamp(0.0, 1.0) * punch).clamp(0.0, 1.0)
 }
 
@@ -309,6 +316,12 @@ pub fn paint_projected(
             1.0,
         );
     }
+}
+
+/// Luminance d'une comète encore dessinée en vignette dans la fenêtre satellites.
+pub fn chart_luminance(mag: f32) -> f32 {
+    let t = ((mag + 2.5) / 14.5).clamp(0.0, 1.0);
+    (1.0 - 0.78 * t).clamp(0.22, 1.0)
 }
 
 /// Planète ou satellite encore trop petit pour un disque : même halo qu'une étoile.
@@ -761,12 +774,36 @@ mod tests {
             large > small + 20,
             "centre 50 mm {small}, centre 400 mm {large}"
         );
-        let small_span = eyepiece_span(3.6, fov, 50.0);
-        let large_span = eyepiece_span(3.6, fov, 400.0);
+        let radius = display_radius(3.6, fov);
+        assert!(radius > 1.0, "rayon d'étoile {radius}");
+        assert!((aperture_unit(30.0) - 0.0).abs() < 1e-5);
+        assert!((aperture_unit(400.0) - 1.0).abs() < 1e-5);
+        let small_sum = eyepiece_sum(3.6, fov, 50.0);
+        let large_sum = eyepiece_sum(3.6, fov, 400.0);
         assert!(
-            large_span <= small_span + 3,
-            "diamètre 50 mm {small_span}, 400 mm {large_span}"
+            large_sum > small_sum + small_sum / 2,
+            "somme 50 mm {small_sum}, somme 400 mm {large_sum}"
         );
+        assert!(telescope_halo_luminance(1.0, 50.0) < telescope_halo_luminance(1.0, 400.0) * 0.55);
+        assert!((telescope_halo_luminance(1.0, 400.0) - 0.82).abs() < 1e-5);
+    }
+
+    fn eyepiece_sum(mag: f32, fov_deg: f32, aperture_mm: f32) -> u32 {
+        let mut image = RgbaImage::new(64, 64);
+        for pixel in image.pixels_mut() {
+            *pixel = Rgba([0, 0, 0, 255]);
+        }
+        blit_star_eyepiece(
+            &mut image,
+            32.0,
+            32.0,
+            mag,
+            egui::Color32::WHITE,
+            fov_deg,
+            1.0,
+            aperture_mm,
+        );
+        image.pixels().map(|pixel| u32::from(pixel.0[0])).sum()
     }
 
     fn eyepiece_center(mag: f32, fov_deg: f32, aperture_mm: f32) -> u8 {
@@ -785,31 +822,5 @@ mod tests {
             aperture_mm,
         );
         image.get_pixel(32, 32).0[0]
-    }
-
-    fn eyepiece_span(mag: f32, fov_deg: f32, aperture_mm: f32) -> u32 {
-        let mut image = RgbaImage::new(64, 64);
-        for pixel in image.pixels_mut() {
-            *pixel = Rgba([0, 0, 0, 255]);
-        }
-        blit_star_eyepiece(
-            &mut image,
-            32.0,
-            32.0,
-            mag,
-            egui::Color32::WHITE,
-            fov_deg,
-            1.0,
-            aperture_mm,
-        );
-        let mut left = 32u32;
-        let mut right = 32u32;
-        while left > 0 && image.get_pixel(left - 1, 32).0[0] > 40 {
-            left -= 1;
-        }
-        while right + 1 < 64 && image.get_pixel(right + 1, 32).0[0] > 40 {
-            right += 1;
-        }
-        right - left + 1
     }
 }

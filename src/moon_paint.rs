@@ -1,6 +1,6 @@
 // ***************************************************
 // * Créations Daniel Dubé            Daniel Dubé    *
-// * Dernières Modifications -->   2026-12-20        *
+// * Dernières Modifications -->   2026-12-31        *
 // ***************************************************
 //! Dessin des satellites d'une planète, partagé par la fenêtre satellites et l'oculaire.
 
@@ -25,6 +25,22 @@ pub struct TelescopeSight {
     pub brightness: f32,
     /// Pupille de sortie, pour la luminosité de surface des disques résolus.
     pub exit_pupil_mm: f64,
+}
+
+/// Éclat d'un disque de lune dans la fenêtre satellites, calé comme au télescope
+/// sur la pupille de l'œil. La Lune reste plus claire que la Terre.
+fn chart_moon_light(moon: &Satellite) -> f32 {
+    if moon.name == "Lune" {
+        parametres_visuels::lumiere_lune_hors_ecran_lune(
+            telescope_optics::planet_layer_gain(moon.magnitude, telescope_optics::EYE_PUPIL_MM)
+                .max(vision::NORMAL_MOON_LIGHT),
+        )
+    } else {
+        parametres_visuels::lumiere_satellite(telescope_optics::disk_layer_gain(
+            false,
+            telescope_optics::disk_display_light(moon.magnitude, telescope_optics::EYE_PUPIL_MM),
+        ))
+    }
 }
 
 fn opacite_corps(moon: &Satellite) -> f32 {
@@ -118,6 +134,7 @@ impl MoonPainter {
         sight: Option<TelescopeSight>,
         sprites: Option<&StarSprites>,
         fov_deg: f32,
+        chart_view: bool,
     ) {
         if moon.hidden {
             return;
@@ -142,7 +159,7 @@ impl MoonPainter {
                     telescope_optics::disk_layer_gain(
                         false,
                         telescope_optics::disk_display_light(moon.magnitude, sight.exit_pupil_mm),
-                    ),
+                    ) * telescope_optics::exit_pupil_tone(sight.exit_pupil_mm),
                 );
                 let texture =
                     self.moon_disk(ctx, moon, minute, radius_px, gain_q, gain, moon_light, true);
@@ -173,7 +190,11 @@ impl MoonPainter {
                 );
             }
         } else {
-            let gain = point_gain(moon.magnitude);
+            let gain = if chart_view {
+                1.0
+            } else {
+                point_gain(moon.magnitude)
+            };
             if gain <= 0.0 {
                 return;
             }
@@ -181,7 +202,9 @@ impl MoonPainter {
             if diameter_pts >= telescope_optics::DISK_VISIBLE_PTS {
                 let radius_px = (diameter_px * 0.5).round().max(2.0) as i32;
                 let gain_q = (gain * 40.0).round() as i32;
-                let light = if moon.name == "Lune" {
+                let light = if chart_view {
+                    chart_moon_light(moon)
+                } else if moon.name == "Lune" {
                     parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT)
                 } else {
                     parametres_visuels::lumiere_satellite(vision::NORMAL_PLANET_LIGHT)
@@ -199,16 +222,30 @@ impl MoonPainter {
                 );
             } else if let Some(sprites) = sprites {
                 let [r, g, b] = moon.color;
-                crate::star_draw::paint_point(
-                    sprites,
-                    painter,
-                    at,
-                    moon.magnitude as f32,
-                    egui::Color32::from_rgb(r, g, b),
-                    MAG_LIMIT,
-                    fov_deg,
-                    opacite_corps(moon),
-                );
+                if chart_view {
+                    crate::star_draw::paint_point_eyepiece(
+                        sprites,
+                        painter,
+                        at,
+                        moon.magnitude as f32,
+                        egui::Color32::from_rgb(r, g, b),
+                        MAG_LIMIT,
+                        fov_deg,
+                        opacite_corps(moon),
+                        telescope_optics::DEFAULT_APERTURE_MM as f32,
+                    );
+                } else {
+                    crate::star_draw::paint_point(
+                        sprites,
+                        painter,
+                        at,
+                        moon.magnitude as f32,
+                        egui::Color32::from_rgb(r, g, b),
+                        MAG_LIMIT,
+                        fov_deg,
+                        opacite_corps(moon),
+                    );
+                }
             }
         }
         if !show_name {

@@ -76,11 +76,14 @@ struct DiskKey {
     axis: bool,
     /// Longitude JGRS reçue. 0 hors Jupiter.
     grs_gen: u64,
+    /// Éclat du disque, quantifié.
+    light_q: i32,
 }
 
 struct Cached {
     key: DiskKey,
     north_up: RgbaImage,
+    rings_up: Option<RgbaImage>,
     north_down: bool,
     texture: egui::TextureHandle,
 }
@@ -118,6 +121,7 @@ struct GuestKey {
     radius_px: i32,
     stamp: Option<(u64, u64)>,
     viewpoint: Viewpoint,
+    light_q: i32,
 }
 
 struct GuestCached {
@@ -343,8 +347,9 @@ impl SatelliteWindow {
             radius_px,
             observation.north_down,
             show_axis,
+            system.planet_magnitude,
         );
-        let star_fov = field_fov_deg(sky.height(), scale);
+        let star_fov = star_fov_for_field(field_fov_deg(sky.height(), scale));
         let los = -app.orientation.to_observer;
         let half_field = star_catalog::half_field_from_rect(
             sky,
@@ -385,11 +390,10 @@ impl SatelliteWindow {
         let field_stars =
             star_catalog::stars_in_fov_view(los, half_field, observation.show_faint_stars);
         let mag_limit = star_draw::catalog_limit(observation.show_faint_stars);
-        star_draw::paint_projected(
+        paint_field_stars(
             &self.sprites,
             &painter,
             center,
-            sign,
             sign,
             scale,
             &field_stars,
@@ -408,6 +412,7 @@ impl SatelliteWindow {
             app.distance_au,
             true,
             star_fov,
+            mag_limit,
         );
         self.paint_comets(
             ui.ctx(),
@@ -419,6 +424,7 @@ impl SatelliteWindow {
             app.distance_au,
             true,
             star_fov,
+            mag_limit,
         );
         let disk_pts = (app.eq_diameter_arcsec * scale) as f32;
         if disk_pts >= telescope_optics::DISK_VISIBLE_PTS {
@@ -435,7 +441,7 @@ impl SatelliteWindow {
             }
         } else {
             let [r, g, b] = planet.albedo();
-            star_draw::paint_point(
+            star_draw::paint_point_eyepiece(
                 &self.sprites,
                 &painter,
                 center,
@@ -444,6 +450,7 @@ impl SatelliteWindow {
                 mag_limit.max(12.0),
                 star_fov,
                 parametres_visuels::FACTEUR_LUMINOSITE_PLANETES,
+                telescope_optics::DEFAULT_APERTURE_MM as f32,
             );
         }
         for moon in &system.moons {
@@ -470,6 +477,7 @@ impl SatelliteWindow {
                 None,
                 Some(sprites),
                 star_fov,
+                true,
             );
         }
         paint_guests(
@@ -483,6 +491,7 @@ impl SatelliteWindow {
             app.distance_au,
             false,
             star_fov,
+            mag_limit,
         );
         self.paint_comets(
             ui.ctx(),
@@ -494,6 +503,7 @@ impl SatelliteWindow {
             app.distance_au,
             false,
             star_fov,
+            mag_limit,
         );
         paint_scale(&painter, sky, scale, label_color);
         if let Some(pointer) = crate::star_info::hover_pointer(&response) {
@@ -578,6 +588,7 @@ impl SatelliteWindow {
         planet_distance_au: f64,
         behind: bool,
         star_fov: f32,
+        mag_limit: f64,
     ) {
         for comet in comets {
             let farther = comet.distance_au >= planet_distance_au;
@@ -608,23 +619,27 @@ impl SatelliteWindow {
                     let factor = (cap / height.max(1.0)).min(1.0);
                     let size = egui::vec2(width * factor, height * factor);
                     let rect = egui::Rect::from_center_size(at, size);
+                    let tint = (star_draw::chart_luminance(comet.magnitude as f32) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     painter.image(
                         texture.id(),
                         rect,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
+                        egui::Color32::from_rgb(tint, tint, tint),
                     );
                 }
             } else {
-                star_draw::paint_point(
+                star_draw::paint_point_eyepiece(
                     &self.sprites,
                     painter,
                     at,
                     comet.magnitude as f32,
                     egui::Color32::from_rgb(180, 220, 255),
-                    star_draw::catalog_limit(true),
+                    mag_limit,
                     star_fov,
                     1.0,
+                    telescope_optics::DEFAULT_APERTURE_MM as f32,
                 );
             }
             if style.show_label {
@@ -649,12 +664,13 @@ impl SatelliteWindow {
         radius_px: i32,
         north_down: bool,
         show_axis: bool,
+        magnitude: f64,
     ) -> bool {
         for done in self.pump.poll() {
             if self.token == done.token {
                 if let Some(key) = self.pending.clone() {
                     if key.axis == show_axis {
-                        self.install(ctx, key, north_down, done.image);
+                        self.install(ctx, key, north_down, magnitude, done.image, done.rings);
                     }
                 }
             }
@@ -672,11 +688,19 @@ impl SatelliteWindow {
             } else {
                 0
             },
+            light_q: light_quant(planet_disk_light(magnitude)),
         };
         if let Some(cached) = &mut self.cache {
             if cached.key == key {
                 if cached.north_down != north_down {
-                    let color = finish_planet(&cached.north_up, north_down);
+                    let color = finish_planet(
+                        planet,
+                        &cached.north_up,
+                        cached.rings_up.as_ref(),
+                        north_down,
+                        magnitude,
+                        cached.key.radius_px,
+                    );
                     cached.texture.set(color, egui::TextureOptions::LINEAR);
                     cached.north_down = north_down;
                 }
@@ -703,7 +727,7 @@ impl SatelliteWindow {
                 look: crate::disk::look_for(planet, minute as f64 / 1_440.0, app.illuminated),
                 radius_px: f64::from(radius_px),
                 max_side: 1000,
-                split_rings: false,
+                split_rings: planet == Body::Saturn,
             });
             self.pending = Some(key);
         }
@@ -726,19 +750,30 @@ impl SatelliteWindow {
         ctx: &egui::Context,
         key: DiskKey,
         north_down: bool,
+        magnitude: f64,
         north_up: RgbaImage,
+        rings_up: Option<RgbaImage>,
     ) {
-        let color = finish_planet(&north_up, north_down);
+        let color = finish_planet(
+            key.body,
+            &north_up,
+            rings_up.as_ref(),
+            north_down,
+            magnitude,
+            key.radius_px,
+        );
         if let Some(cached) = &mut self.cache {
             cached.texture.set(color, egui::TextureOptions::LINEAR);
             cached.key = key;
             cached.north_up = north_up;
+            cached.rings_up = rings_up;
             cached.north_down = north_down;
         } else {
             let texture = ctx.load_texture("satellite-planet", color, egui::TextureOptions::LINEAR);
             self.cache = Some(Cached {
                 key,
                 north_up,
+                rings_up,
                 north_down,
                 texture,
             });
@@ -789,7 +824,7 @@ impl GuestDisks {
             else {
                 continue;
             };
-            let color = finish_guest(*body, &done.image, north_down);
+            let color = finish_guest(*body, &done.image, north_down, key.light_q, key.radius_px);
             if let Some(cached) = self.cache.get_mut(body) {
                 cached.texture.set(color, egui::TextureOptions::LINEAR);
                 cached.key = key.clone();
@@ -820,16 +855,25 @@ impl GuestDisks {
                 continue;
             }
             let radius_px = ((f64::from(diam_pts) * 0.5 * ppp).round() as i32).clamp(4, 240);
+            let light_q = light_quant(guest_disk_light(guest.body, guest.magnitude));
             let key = GuestKey {
                 minute,
                 radius_px,
                 stamp: bodies::texture_stamp(guest.body),
                 viewpoint,
+                light_q,
             };
             if let Some(cached) = self.cache.get_mut(&guest.body) {
                 if cached.key == key {
                     if cached.north_down != north_down {
-                        let color = finish_guest(guest.body, &cached.north_up, north_down);
+                        let color =
+                            finish_guest(
+                                guest.body,
+                                &cached.north_up,
+                                north_down,
+                                key.light_q,
+                                key.radius_px,
+                            );
                         cached.texture.set(color, egui::TextureOptions::LINEAR);
                         cached.north_down = north_down;
                     }
@@ -1082,6 +1126,7 @@ fn paint_guests(
     planet_distance_au: f64,
     behind: bool,
     star_fov: f32,
+    mag_limit: f64,
 ) {
     for guest in guests {
         let farther = guest.distance_au >= planet_distance_au;
@@ -1113,19 +1158,20 @@ fn paint_guests(
             }
         }
         let [r, g, b] = guest.body.albedo();
-        star_draw::paint_point(
+        star_draw::paint_point_eyepiece(
             sprites,
             painter,
             at,
             guest.magnitude as f32,
             egui::Color32::from_rgb(r, g, b),
-            16.0,
+            mag_limit.max(16.0),
             star_fov,
             if guest.body == Body::Moon {
                 parametres_visuels::FACTEUR_LUMINOSITE_LUNE_HORS_ECRAN_LUNE
             } else {
                 parametres_visuels::FACTEUR_LUMINOSITE_PLANETES
             },
+            telescope_optics::DEFAULT_APERTURE_MM as f32,
         );
     }
 }
@@ -1144,26 +1190,125 @@ fn guest_body_id(body: Body) -> u64 {
     }
 }
 
-fn finish_planet(north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
-    let mut color = vision::present_disk(north_up, north_down);
-    vision::scale_disk(
-        &mut color,
-        parametres_visuels::lumiere_planete(vision::NORMAL_PLANET_LIGHT),
-    );
-    color
+fn planet_disk_light(magnitude: f64) -> f32 {
+    parametres_visuels::lumiere_planete(telescope_optics::planet_layer_gain(
+        magnitude,
+        telescope_optics::EYE_PUPIL_MM,
+    ))
 }
 
-fn finish_guest(body: Body, north_up: &RgbaImage, north_down: bool) -> egui::ColorImage {
+fn guest_disk_light(body: Body, magnitude: f64) -> f32 {
     if body == Body::Moon {
-        let mut color = vision::present_disk(north_up, north_down);
-        vision::scale_disk(
-            &mut color,
-            parametres_visuels::lumiere_lune_hors_ecran_lune(vision::NORMAL_MOON_LIGHT),
-        );
-        color
+        parametres_visuels::lumiere_lune_hors_ecran_lune(
+            telescope_optics::planet_layer_gain(magnitude, telescope_optics::EYE_PUPIL_MM)
+                .max(vision::NORMAL_MOON_LIGHT),
+        )
     } else {
-        finish_planet(north_up, north_down)
+        planet_disk_light(magnitude)
     }
+}
+
+fn light_quant(light: f32) -> i32 {
+    (light * 200.0).round() as i32
+}
+
+fn finish_planet(
+    body: Body,
+    north_up: &RgbaImage,
+    rings_up: Option<&RgbaImage>,
+    north_down: bool,
+    magnitude: f64,
+    radius_px: i32,
+) -> egui::ColorImage {
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, planet_disk_light(magnitude));
+    let radius = crate::disk::fitted_radius(
+        f64::from(radius_px),
+        bodies::outer_radius(body.ring_zones()),
+        1000,
+    );
+    let mut image = if matches!(body, Body::Uranus | Body::Neptune) {
+        crate::halo::pad_like(&color, radius)
+    } else {
+        crate::halo::apply(&color, radius)
+    };
+    if let Some(rings_up) = rings_up {
+        let mut rings = vision::present_disk(rings_up, north_down);
+        vision::scale_disk(&mut rings, planet_disk_light(magnitude));
+        let padded = crate::halo::pad_like(&rings, radius);
+        image = crate::halo::over(&image, &padded);
+    }
+    image
+}
+
+fn finish_guest(
+    body: Body,
+    north_up: &RgbaImage,
+    north_down: bool,
+    light_q: i32,
+    radius_px: i32,
+) -> egui::ColorImage {
+    let light = light_q as f32 / 200.0;
+    let mut color = vision::present_disk(north_up, north_down);
+    vision::scale_disk(&mut color, light);
+    if body == Body::Moon || !body.ring_zones().is_empty() {
+        return color;
+    }
+    let radius = crate::disk::fitted_radius(
+        f64::from(radius_px),
+        bodies::outer_radius(body.ring_zones()),
+        480,
+    );
+    crate::halo::apply(&color, radius)
+}
+
+/// Étoiles du champ, même portrait qu'à l'oculaire.
+fn paint_field_stars(
+    sprites: &StarSprites,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    sign: f32,
+    scale: f64,
+    stars: &[star_catalog::ProjectedStar],
+    mag_limit: f64,
+    star_fov: f32,
+) {
+    if scale <= 0.0 || stars.is_empty() {
+        return;
+    }
+    let scale = scale as f32;
+    let mut order: Vec<usize> = (0..stars.len()).collect();
+    order.sort_by(|&a, &b| stars[b].mag.total_cmp(&stars[a].mag));
+    for index in order {
+        let star = &stars[index];
+        if f64::from(star.mag) > mag_limit {
+            continue;
+        }
+        let pos = center
+            + egui::vec2(
+                sign * star.east_arcsec as f32 * scale,
+                sign * star.north_arcsec as f32 * scale,
+            );
+        star_draw::paint_point_eyepiece(
+            sprites,
+            painter,
+            pos,
+            star.mag,
+            star_catalog::color_for_bv(star.bv),
+            mag_limit,
+            star_fov,
+            1.0,
+            telescope_optics::DEFAULT_APERTURE_MM as f32,
+        );
+    }
+}
+
+/// Champ d'adaptation des étoiles : le champ réel donne le grossissement,
+/// puis le même portrait que **Vues Télescopes**.
+fn star_fov_for_field(field_deg: f32) -> f32 {
+    let magnification =
+        (star_draw::STAR_NAKED_FOV_DEG / field_deg.max(star_draw::MIN_ADAPT_FOV_DEG)).max(1.0);
+    star_draw::telescope_fov_for_stars(magnification)
 }
 
 /// Champ vertical réel de la zone visible, en degrés.
@@ -1216,15 +1361,40 @@ mod tests {
     #[test]
     fn jupiter_window_field_draws_a_magnitude_twelve_star() {
         // Callisto vers 600″, champ d'ouverture ≈ 0,4°.
-        let fov = field_fov_deg(700.0, 700.0 / 1_425.0);
-        assert!((0.3..0.5).contains(&fov), "champ {fov}");
-        assert!(star_draw::compute_rc_mag(12.0, fov).is_some());
+        let field = field_fov_deg(700.0, 700.0 / 1_425.0);
+        assert!((0.3..0.5).contains(&field), "champ {field}");
+        let star_fov = star_fov_for_field(field);
+        assert!(
+            star_fov > 3.0 && star_fov < 8.0,
+            "champ d'étoiles {star_fov}"
+        );
+        let ganymede = star_draw::compute_rc_mag(4.6, star_fov).expect("Ganymède");
+        assert!(
+            ganymede.radius > 6.0,
+            "Ganymède trop petit : {}",
+            ganymede.radius
+        );
+        let faint = star_draw::compute_rc_mag(12.0, star_fov).expect("magnitude 12");
+        assert!(
+            faint.radius < ganymede.radius,
+            "magnitude 12 rayon {}",
+            faint.radius
+        );
+        let jupiter = planet_disk_light(-2.4);
+        let ganymede_disk = telescope_optics::disk_layer_gain(
+            false,
+            telescope_optics::disk_display_light(4.6, telescope_optics::EYE_PUPIL_MM),
+        );
+        assert!(
+            jupiter > ganymede_disk + 0.8,
+            "Jupiter {jupiter} Ganymède {ganymede_disk}"
+        );
     }
 
     #[test]
     fn titan_is_drawn_in_the_saturn_window_field() {
-        let fov = field_fov_deg(700.0, 700.0 / 1_360.0);
-        assert!(star_draw::compute_rc_mag(8.4, fov).is_some());
-        assert!(star_draw::compute_rc_mag(8.4, star_draw::fov_for_magnification(1.0)).is_none());
+        let star_fov = star_fov_for_field(0.4);
+        assert!(star_draw::compute_rc_mag(8.4, star_fov).is_some());
+        assert!(star_draw::compute_rc_mag(12.0, star_fov).is_some());
     }
 }

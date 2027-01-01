@@ -1332,6 +1332,7 @@ impl EphemeridesEventWindow {
                 None,
                 Some(sprites),
                 fov_deg,
+                false,
             );
         }
         for moon in &system.moons {
